@@ -1,0 +1,533 @@
+"""现有一条龙任务组的浏览、排序与单项运行入口。"""
+
+from __future__ import annotations
+
+import contextlib
+import weakref
+from concurrent.futures import CancelledError, Future
+from datetime import datetime
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QHideEvent, QResizeEvent, QShowEvent
+from PySide6.QtWidgets import (
+    QBoxLayout,
+    QHBoxLayout,
+    QListWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+from qfluentwidgets import (
+    BodyLabel,
+    CaptionLabel,
+    ComboBox,
+    FluentIcon,
+    IconWidget,
+    ListWidget,
+    PrimaryPushButton,
+    PushButton,
+    SearchLineEdit,
+    SimpleCardWidget,
+    SubtitleLabel,
+    SwitchButton,
+    TitleLabel,
+)
+
+from one_dragon.base.operation.application.application_const import DEFAULT_GROUP_ID
+from one_dragon.base.operation.application.application_run_context import (
+    ApplicationRunResult,
+    RunFinishReason,
+)
+from one_dragon.base.operation.application_run_record import (
+    AppRunRecord,
+    AppRunRecordPeriod,
+)
+from one_dragon.utils.log_utils import log
+from one_dragon_qt.widgets.base_interface import BaseInterface
+
+if TYPE_CHECKING:
+    from one_dragon.base.operation.application.application_group_config import (
+        ApplicationGroupConfig,
+        ApplicationGroupConfigItem,
+    )
+    from zzz_od.context.zzz_context import ZContext
+
+
+class RemielleTasksInterface(BaseInterface):
+    """读取真实配置和记录，所有执行均交给现有运行上下文。"""
+
+    _run_completed = Signal(object)
+
+    def __init__(self, ctx: ZContext, parent: QWidget | None = None) -> None:
+        super().__init__('tasks_interface', '任务', FluentIcon.CALENDAR, parent)
+        self.ctx: ZContext = ctx
+        self.config: ApplicationGroupConfig | None = None
+        self._instance_idx: int | None = None
+        self._selected_id: str | None = None
+        self._records: dict[str, AppRunRecord | None] = {}
+        self._record_errors: set[str] = set()
+        self._pending_result: str | None = None
+        self._run_completed.connect(
+            self._on_run_completed, Qt.ConnectionType.QueuedConnection
+        )
+        self._timer: QTimer = QTimer(self)
+        self._timer.setInterval(750)
+        self._timer.timeout.connect(self.refresh_status)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 20, 24, 20)
+        root.addWidget(TitleLabel('任务', self))
+        self.account_label: BodyLabel = BodyLabel('', self)
+        root.addWidget(self.account_label)
+        self.content_layout: QBoxLayout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        root.addLayout(self.content_layout, 1)
+
+        self.sidebar: SimpleCardWidget = SimpleCardWidget(self)
+        self.sidebar.setFixedWidth(256)
+        left = QVBoxLayout(self.sidebar)
+        self.search: SearchLineEdit = SearchLineEdit(self.sidebar)
+        self.search.setPlaceholderText('搜索任务')
+        self.category: ComboBox = ComboBox(self.sidebar)
+        self.category.addItems(['全部', '每日', '每周', '未启用'])
+        self.group_label: CaptionLabel = CaptionLabel('', self.sidebar)
+        self.task_list: ListWidget = ListWidget(self.sidebar)
+        self.task_list.setSpacing(4)
+        self.empty_label: BodyLabel = BodyLabel('', self.sidebar)
+        self.empty_label.setWordWrap(True)
+        left.addWidget(self.search)
+        left.addWidget(self.category)
+        left.addWidget(self.group_label)
+        left.addWidget(self.task_list, 1)
+        left.addWidget(self.empty_label)
+        self.content_layout.addWidget(self.sidebar)
+
+        self.detail: SimpleCardWidget = SimpleCardWidget(self)
+        self.detail.setMinimumWidth(0)
+        right = QVBoxLayout(self.detail)
+        self.task_title: SubtitleLabel = SubtitleLabel('请选择任务', self.detail)
+        self.task_title.setWordWrap(True)
+        self.status_label: BodyLabel = BodyLabel('', self.detail)
+        self.status_label.setWordWrap(True)
+        self.description_label: BodyLabel = BodyLabel('', self.detail)
+        self.description_label.setWordWrap(True)
+        self.meta_label: CaptionLabel = CaptionLabel('', self.detail)
+        self.meta_label.setWordWrap(True)
+        self.enable_switch: SwitchButton = SwitchButton('启用', self.detail)
+        self.run_button: PrimaryPushButton = PrimaryPushButton(
+            '运行此任务', self.detail
+        )
+        self.setting_button: PushButton = PushButton('设置', self.detail)
+        self.setting_hint: BodyLabel = BodyLabel('', self.detail)
+        self.setting_hint.setWordWrap(True)
+        self.up_button: PushButton = PushButton('上移', self.detail)
+        self.down_button: PushButton = PushButton('下移', self.detail)
+        heading = QHBoxLayout()
+        self.task_icon: IconWidget = IconWidget(FluentIcon.CALENDAR, self.detail)
+        self.task_icon.setFixedSize(32, 32)
+        heading.addWidget(self.task_icon)
+        heading.addWidget(self.task_title, 1)
+        right.addLayout(heading)
+        right.addWidget(self.status_label)
+        right.addWidget(self.description_label)
+        right.addWidget(self.meta_label)
+        self.result_label: BodyLabel = BodyLabel('', self.detail)
+        self.result_label.setWordWrap(True)
+        right.addWidget(self.result_label)
+        self.action_layout: QBoxLayout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.action_layout.addWidget(self.enable_switch)
+        self.action_layout.addStretch(1)
+        self.action_layout.addWidget(self.run_button)
+        self.action_layout.addWidget(self.setting_button)
+        right.addLayout(self.action_layout)
+        right.addWidget(self.setting_hint)
+        order = QHBoxLayout()
+        order.addWidget(self.up_button)
+        order.addWidget(self.down_button)
+        right.addLayout(order)
+        right.addStretch(1)
+        self.content_layout.addWidget(self.detail, 1)
+        self.search.textChanged.connect(self._filter_tasks)
+        self.category.currentIndexChanged.connect(self._filter_tasks)
+        self.task_list.currentItemChanged.connect(self._selection_changed)
+        self.enable_switch.checkedChanged.connect(self._set_enabled)
+        self.run_button.clicked.connect(self._run_selected)
+        self.setting_button.clicked.connect(self._show_setting)
+        self.up_button.clicked.connect(lambda: self._move_selected(-1))
+        self.down_button.clicked.connect(lambda: self._move_selected(1))
+        self.refresh_status()
+
+    def _error(self, message: str) -> None:
+        """记录失败并给出可见反馈。"""
+        log.exception(message)
+        self.show_info_bar('任务操作失败', message)
+
+    def refresh_status(self) -> None:
+        """在界面线程刷新账号、配置和当前周期的状态，不修改运行记录。"""
+        try:
+            if not self.ctx.ready_for_application:
+                self.config = None
+                self._records.clear()
+                self._record_errors.clear()
+                self._filter_tasks()
+                self.account_label.setText('正在初始化任务，请稍候')
+                self.empty_label.setText('初始化完成后显示任务')
+                return
+            idx = self.ctx.current_instance_idx
+            if idx != self._instance_idx:
+                self._selected_id = None
+                self._instance_idx = idx
+            instance = self.ctx.one_dragon_config.current_active_instance
+            self.account_label.setText(
+                f'当前账号 · {instance.name}' if instance else '未选择账号'
+            )
+            self.config = (
+                self.ctx.app_group_manager.get_one_dragon_group_config(idx)
+                if instance
+                else None
+            )
+            self._records.clear()
+            self._record_errors.clear()
+            for app in self.config.app_list if self.config else []:
+                try:
+                    self._records[app.app_id] = self.ctx.run_context.get_run_record(
+                        app.app_id, idx
+                    )
+                except Exception:
+                    self._record_errors.add(app.app_id)
+            self._filter_tasks()
+        except Exception:
+            self.config = None
+            self._filter_tasks()
+            self.account_label.setText('任务配置读取失败，请重新进入页面重试')
+            log.exception('任务配置读取失败')
+
+    def _name(self, app: ApplicationGroupConfigItem) -> str:
+        return app.app_name or self.ctx.run_context.get_application_name(app.app_id)
+
+    def _status(self, app_id: str) -> str:
+        """列表和详情共享当前周期状态，不重置任何记录。"""
+        run = self.ctx.run_context
+        if (
+            run.is_busy
+            and getattr(run, 'current_app_id', None) == app_id
+            and getattr(run, 'current_instance_idx', None) == self._instance_idx
+            and getattr(run, 'current_application', None) is None
+        ):
+            return '正在初始化'
+        if app_id in self._record_errors:
+            return '运行记录读取失败'
+        record = self._records.get(app_id)
+        statuses = {
+            AppRunRecord.STATUS_WAIT: '未运行',
+            AppRunRecord.STATUS_SUCCESS: '已完成',
+            AppRunRecord.STATUS_FAIL: '失败',
+            AppRunRecord.STATUS_RUNNING: '运行中',
+        }
+        return (
+            statuses.get(record.run_status_under_now, '未知状态')
+            if record
+            else '无运行记录'
+        )
+
+    def _period(self, app_id: str) -> str:
+        record = self._records.get(app_id)
+        return (
+            {AppRunRecordPeriod.DAILY: '每日', AppRunRecordPeriod.WEEKLY: '每周'}.get(
+                record.record_period, '未提供周期'
+            )
+            if record
+            else '未提供周期'
+        )
+
+    def _last_run(self, app_id: str) -> str:
+        record = self._records.get(app_id)
+        timestamp = getattr(record, 'run_time_float', 0)
+        if timestamp:
+            try:
+                return datetime.fromtimestamp(timestamp).strftime('%m-%d %H:%M')
+            except (ValueError, OSError, OverflowError, TypeError):
+                return '时间记录不可用'
+        return '暂无记录'
+
+    def _description(self, app_id: str) -> str:
+        """仅使用插件发现阶段提供的真实描述，不创建应用实例。"""
+        manager = getattr(self.ctx, 'factory_manager', None)
+        infos = getattr(manager, 'plugin_infos', [])
+        return next((info.description for info in infos if info.app_id == app_id), '')
+
+    def _filter_tasks(self, *_args: object) -> None:
+        selected = self._selected_id
+        scroll_position = self.task_list.verticalScrollBar().value()
+        self.task_list.blockSignals(True)
+        self.task_list.clear()
+        query = self.search.text().strip().casefold()
+        category = self.category.currentIndex()
+        visible_enabled = 0
+        for app in self.config.app_list if self.config else []:
+            record = self._records.get(app.app_id)
+            period = record.record_period if record else None
+            if (
+                query
+                and query not in self._name(app).casefold()
+                and query not in app.app_id.casefold()
+            ):
+                continue
+            if category == 1 and period != AppRunRecordPeriod.DAILY:
+                continue
+            if category == 2 and period != AppRunRecordPeriod.WEEKLY:
+                continue
+            if category == 3 and app.enabled:
+                continue
+            marker = '已启用' if app.enabled else '未启用'
+            item = QListWidgetItem(
+                f'{self._name(app)}\n{self._status(app.app_id)} · {self._period(app.app_id)} · {marker}'
+            )
+            item.setSizeHint(QSize(0, 64))
+            item.setToolTip(
+                f'{self._name(app)}\n最近运行：{self._last_run(app.app_id)}\n{marker}'
+            )
+            item.setIcon(
+                (FluentIcon.ACCEPT if app.enabled else FluentIcon.REMOVE).icon()
+            )
+            item.setData(Qt.ItemDataRole.UserRole, app.app_id)
+            self.task_list.addItem(item)
+            visible_enabled += int(app.enabled)
+            if app.app_id == selected:
+                self.task_list.setCurrentItem(item)
+        if self.task_list.currentItem() is None and self.task_list.count():
+            self.task_list.setCurrentRow(0)
+        self.task_list.blockSignals(False)
+        self.task_list.verticalScrollBar().setValue(scroll_position)
+        self.group_label.setText(
+            f'{self.category.currentText()} · {visible_enabled} / {self.task_list.count()} 已开启'
+        )
+        self.empty_label.setText(
+            '暂无任务'
+            if not self.config or not self.config.app_list
+            else '没有匹配的任务'
+        )
+        self.empty_label.setVisible(self.task_list.count() == 0)
+        self._selection_changed()
+
+    def _selected_app(self) -> ApplicationGroupConfigItem | None:
+        if (
+            not self.ctx.ready_for_application
+            or self.ctx.current_instance_idx != self._instance_idx
+        ):
+            return None
+        return (
+            next(
+                (
+                    app
+                    for app in self.config.app_list
+                    if app.app_id == self._selected_id
+                ),
+                None,
+            )
+            if self.config
+            else None
+        )
+
+    def _selection_changed(self, *_args: object) -> None:
+        item = self.task_list.currentItem()
+        self._selected_id = item.data(Qt.ItemDataRole.UserRole) if item else None
+        app = self._selected_app()
+        busy = self.ctx.run_context.is_busy
+        self.task_title.setText(self._name(app) if app else '请选择任务')
+        record = self._records.get(app.app_id) if app else None
+        status = self._status(app.app_id) if app else ''
+        self.status_label.setText(
+            f'当前状态 · {status}' if app else '选择左侧任务查看详情'
+        )
+        description = self._description(app.app_id) if app else ''
+        self.description_label.setText(description)
+        self.description_label.setVisible(bool(description))
+        self.meta_label.setText(
+            f'周期：{self._period(app.app_id)} · 最近运行 {self._last_run(app.app_id)}'
+            if app
+            else ''
+        )
+        self.task_icon.setIcon(
+            FluentIcon.CALENDAR
+            if not record or record.record_period == AppRunRecordPeriod.WEEKLY
+            else FluentIcon.DATE_TIME
+        )
+        self.enable_switch.blockSignals(True)
+        self.enable_switch.setChecked(bool(app and app.enabled))
+        self.enable_switch.blockSignals(False)
+        self.enable_switch.setEnabled(app is not None and not busy)
+        self.run_button.setEnabled(app is not None and not busy)
+        self.run_button.setText('运行中，请稍候' if busy else '运行此任务')
+        apps = self.config.app_list if self.config else []
+        index = apps.index(app) if app else -1
+        self.up_button.setEnabled(index > 0 and not busy)
+        self.down_button.setEnabled(0 <= index < len(apps) - 1 and not busy)
+        manager = getattr(self.window(), 'app_setting_manager', None)
+        settable = (
+            manager is not None
+            and app is not None
+            and app.app_id in manager.settable_app_ids
+        )
+        self.setting_button.setEnabled(bool(settable) and not busy)
+        self.setting_hint.setText('' if settable else '此任务暂无设置，或设置尚未加载')
+
+    def select_task(self, app_id: str) -> bool:
+        """从总览定位任务，只调整筛选与选择，不修改任务配置。"""
+        self.refresh_status()
+        if self.config is None or not any(
+            app.app_id == app_id for app in self.config.app_list
+        ):
+            return False
+        self.search.blockSignals(True)
+        self.category.blockSignals(True)
+        self.search.clear()
+        self.category.setCurrentIndex(0)
+        self.search.blockSignals(False)
+        self.category.blockSignals(False)
+        self._selected_id = app_id
+        self._filter_tasks()
+        self.task_list.scrollToItem(self.task_list.currentItem())
+        return True
+
+    def _set_enabled(self, enabled: bool) -> None:
+        app = self._selected_app()
+        if app is None or self.ctx.run_context.is_busy:
+            self.refresh_status()
+            return
+        try:
+            self.ctx.app_group_manager.set_one_dragon_app_enable(
+                self.config, app.app_id, enabled
+            )
+        except Exception:
+            self._error('保存任务启用状态失败')
+        self.refresh_status()
+
+    def _move_selected(self, offset: int) -> None:
+        app = self._selected_app()
+        if app is None or self.ctx.run_context.is_busy:
+            return
+        ids = [item.app_id for item in self.config.app_list]
+        index = ids.index(app.app_id)
+        target = index + offset
+        if not 0 <= target < len(ids):
+            return
+        ids[index], ids[target] = ids[target], ids[index]
+        try:
+            self.config.set_app_order(ids)
+        except Exception:
+            self._error('保存任务顺序失败')
+        self.refresh_status()
+
+    def _run_selected(self) -> None:
+        if self.ctx.current_instance_idx != self._instance_idx:
+            self.refresh_status()
+            return
+        app = self._selected_app()
+        if app is None:
+            return
+        if self.ctx.run_context.is_busy:
+            self.show_info_bar('暂时无法运行', '已有任务正在运行，请等待结束')
+            return
+        try:
+            future = self.ctx.run_context.submit_application(
+                app.app_id, self._instance_idx, DEFAULT_GROUP_ID
+            )
+            if future is None:
+                self.show_info_bar('任务未启动', '未取得运行权，或任务已不可用')
+            else:
+                self._watch_future(future, self._name(app), self._instance_idx)
+        except Exception:
+            self._error('提交任务失败，请查看日志')
+        self.refresh_status()
+
+    def _watch_future(
+        self, future: Future[ApplicationRunResult], name: str, instance_idx: int
+    ) -> None:
+        """工作线程只发信号；弱引用与销毁检查避免回调持有已关闭页面。"""
+        page_ref = weakref.ref(self)
+
+        def completed(done: Future[ApplicationRunResult]) -> None:
+            try:
+                result = done.result()
+                descriptions = {
+                    RunFinishReason.COMPLETED: '已完成',
+                    RunFinishReason.STOPPED: '已停止',
+                    RunFinishReason.FAILED: '执行失败，请查看运行日志',
+                    RunFinishReason.NOT_STARTED: '未能启动：初始化失败、超时或任务不可用，请查看运行日志',
+                }
+                outcome = descriptions.get(
+                    result.finish_reason, '返回未知运行结果，请查看日志'
+                )
+            except CancelledError:
+                outcome = '提交已取消'
+            except Exception as error:
+                outcome = f'执行异常：{error}'
+            page = page_ref()
+            if page is not None:
+                # Qt 对象可能先于仍待执行的 Future 销毁。
+                with contextlib.suppress(RuntimeError):
+                    page._run_completed.emit(f'账号 {instance_idx} · {name}：{outcome}')
+
+        future.add_done_callback(completed)
+
+    def _on_run_completed(self, message: str) -> None:
+        """主线程显示终态；隐藏期间保留结果，重新进入页面再提醒。"""
+        self._pending_result = message
+        self.result_label.setText(f'最近执行结果 · {message}')
+        self.refresh_status()
+        if self.isVisible():
+            self._show_pending_result()
+
+    def _show_pending_result(self) -> None:
+        if self._pending_result is not None:
+            self.show_info_bar('任务运行结果', self._pending_result)
+            self._pending_result = None
+
+    def _show_setting(self) -> None:
+        app = self._selected_app()
+        manager = getattr(self.window(), 'app_setting_manager', None)
+        if app is None or manager is None or self.ctx.run_context.is_busy:
+            return
+        if app.app_id not in manager.settable_app_ids:
+            return
+        try:
+            manager.show_app_setting(
+                app_id=app.app_id,
+                parent=self,
+                group_id=DEFAULT_GROUP_ID,
+                target=self.setting_button,
+            )
+        except Exception:
+            self._error('打开任务设置失败')
+
+    def on_interface_shown(self) -> None:
+        self.refresh_status()
+        self._timer.start()
+        self._show_pending_result()
+
+    def on_interface_hidden(self) -> None:
+        self._timer.stop()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self.on_interface_shown()
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        self.on_interface_hidden()
+        super().hideEvent(event)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        narrow = self.width() < 680
+        self.content_layout.setDirection(
+            QBoxLayout.Direction.TopToBottom
+            if narrow
+            else QBoxLayout.Direction.LeftToRight
+        )
+        self.sidebar.setFixedWidth(max(0, self.width() - 48) if narrow else 256)
+        self.sidebar.setMaximumHeight(240 if narrow else 16777215)
+        self.action_layout.setDirection(
+            QBoxLayout.Direction.TopToBottom
+            if self.width() < 500
+            else QBoxLayout.Direction.LeftToRight
+        )

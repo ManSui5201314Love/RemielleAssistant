@@ -1,0 +1,22 @@
+sub_dir: agent_state
+template_id: aria_cheer_energy_3_1
+template_name: 角色状态-爱芮-31
+template_shape: multi_rect
+auto_mask: true
+point_list:
+- 110, 115
+- 114, 118
+- 130, 115
+- 132, 118
+- 149, 116
+- 151, 119
+- 167, 116
+- 170, 119
+- 187, 116
+- 189, 119
+- 205, 116
+- 208, 120
+- 225, 116
+- 228, 119
+- 244, 116
+- 247, 119

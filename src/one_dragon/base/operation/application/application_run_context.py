@@ -1,0 +1,714 @@
+from __future__ import annotations
+
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
+from enum import StrEnum
+from threading import Event, Lock, RLock
+from typing import TYPE_CHECKING, TypeVar
+
+from one_dragon.base.operation.context_event_bus import ContextEventBus
+from one_dragon.base.operation.notify_pool import NotifyPool
+from one_dragon.base.operation.operation_base import OperationResult
+from one_dragon.utils import thread_utils
+from one_dragon.utils.i18_utils import gt
+from one_dragon.utils.log_utils import log
+
+if TYPE_CHECKING:
+    from one_dragon.base.operation.application.application_config import (
+        ApplicationConfig,
+    )
+    from one_dragon.base.operation.application.application_factory import (
+        ApplicationFactory,
+    )
+    from one_dragon.base.operation.application_base import Application
+    from one_dragon.base.operation.application_run_record import AppRunRecord
+    from one_dragon.base.operation.one_dragon_context import OneDragonContext
+
+
+class RunFinishReason(StrEnum):
+    """应用结束原因。"""
+
+    COMPLETED = "COMPLETED"  # 正常完成
+    STOPPED = "STOPPED"  # 用户、流程或程序停止
+    FAILED = "FAILED"  # 执行失败或运行异常
+    NOT_STARTED = "NOT_STARTED"  # 初始化失败、超时或未取得运行权
+
+
+@dataclass(slots=True)
+class ApplicationRunResult:
+    """应用运行结果。"""
+
+    finish_reason: RunFinishReason
+    app_id: str
+    instance_idx: int | None
+    group_id: str | None
+
+
+class ApplicationRunContextStateEnum(StrEnum):
+    """应用运行上下文状态枚举。"""
+
+    STOP = "STOP"  # 停止状态
+    RUNNING = "RUNNING"  # 正在运行状态
+    PAUSE = "PAUSE"  # 暂停状态
+
+
+class ApplicationRunContextStateEventEnum(StrEnum):
+    """应用运行上下文状态事件枚举。"""
+
+    START = "start"  # 开始运行事件
+    PAUSE = "pause"  # 暂停运行事件
+    RESUME = "resume"  # 恢复运行事件
+    STOP = "stop"  # 停止运行事件
+    FINISHED = "finished"  # 应用执行真正结束事件（线程收尾完成，可以安全替换模块）
+
+
+CONFIG = TypeVar('CONFIG', bound="ApplicationConfig")
+RECORD = TypeVar('RECORD', bound="AppRunRecord")
+
+class ApplicationRunContext:
+    """应用运行上下文管理类。
+
+    负责管理应用的生命周期、状态转换、实例创建和运行调度。
+    提供应用注册、状态查询、异步运行等功能，并维护当前运行的应用信息。
+
+    Attributes:
+        _application_factory_map: 应用工厂映射表，存储app_id到工厂的对应关系
+        default_group_apps: 默认进入一条龙列表的应用ID列表
+        standalone_apps: 允许用户在通用应用列表中选择的应用ID列表
+        _run_state: 当前运行状态
+        _executor: 线程池执行器，用于异步运行应用
+        current_app_id: 当前运行的应用ID
+        current_instance_idx: 当前运行的实例下标
+        current_group_id: 当前运行的组ID
+    """
+
+    def __init__(
+        self,
+        ctx: OneDragonContext
+    ):
+        """
+        初始化应用运行上下文。
+
+        创建空的工厂映射表、设置初始状态为停止、初始化线程池和事件总线。
+        """
+        self.ctx: OneDragonContext = ctx
+        self._application_factory_map: dict[str, ApplicationFactory] = {}
+        self._run_state: ApplicationRunContextStateEnum = (
+            ApplicationRunContextStateEnum.STOP
+        )
+        self._executor = ThreadPoolExecutor(
+            thread_name_prefix="one_dragon_app_run_context", max_workers=1
+        )
+        self.event_bus: ContextEventBus = ContextEventBus()
+        self.default_group_apps: list[str] = []  # 默认进入一条龙列表的应用ID列表
+        self.standalone_apps: list[str] = []  # 允许在通用应用列表中选择的应用ID列表
+
+        # 当前运行的应用
+        self.current_app_id: str | None = None
+        self.current_instance_idx: int | None = None
+        self.current_group_id: str | None = None
+        self.current_application: Application | None = None
+        self.last_run_result: ApplicationRunResult | None = None
+        # 同步运行应用的最近一次结果，供 backend 运行槽固化终态使用。
+        self.last_application_result: OperationResult | None = None
+        # 运行权覆盖初始化、执行和收尾；STOP 只是停止请求，不能提前释放。
+        self._execution_lock: Lock = Lock()
+        self._state_lock: RLock = RLock()
+        self._cancel_requested: Event = Event()
+        self._shutting_down: bool = False
+
+        # 通知池，应用开始时清空重用
+        self.notify_pool: NotifyPool = NotifyPool()
+
+    def registry_application(
+        self,
+        factory: ApplicationFactory | list[ApplicationFactory],
+    ) -> None:
+        """
+        注册应用工厂。
+
+        将应用工厂或工厂列表注册到上下文中，后续可以通过app_id创建对应的应用实例。
+        同时按工厂的 default_group 和 internal_app 维护两个派生列表。
+
+        Args:
+            factory: 应用工厂实例或工厂列表
+        """
+        factory_list = factory if isinstance(factory, list) else [factory]
+        for f in factory_list:
+            self._application_factory_map[f.app_id] = f
+            if f.internal_app:
+                continue
+            self.standalone_apps.append(f.app_id)
+            if f.default_group:
+                self.default_group_apps.append(f.app_id)
+
+    def clear_applications(self) -> None:
+        """清空所有已注册的应用工厂
+
+        在刷新应用注册前调用，清空现有的注册信息。
+        """
+        self._application_factory_map.clear()
+        self.default_group_apps.clear()
+        self.standalone_apps.clear()
+
+    def clear_application_cache(self) -> None:
+        """清理已注册应用工厂缓存的配置和运行记录。
+
+        外置 backend server 与 GUI 是不同进程；GUI 保存 YAML 后，本进程内
+        已缓存的 ApplicationConfig / AppRunRecord 不会自动刷新，运行前通过
+        这里清理缓存，让后续读取落到最新配置。
+        """
+        for factory in self._application_factory_map.values():
+            factory.clear_cache()
+
+    @property
+    def notify_app_map(self) -> dict[str, str]:
+        """返回需要通知的应用字典: {app_id: app_name}。
+
+        说明:
+            1. 通过工厂的 need_notify 标记判断是否需要通知。
+            2. 若应用没有设置 app_name，则使用 app_id 作为值兜底。
+
+        Returns:
+            dict[str,str]: need_notify 为 True 的应用映射，按 app_id 排序。
+        """
+        tmp: list[tuple[str, str]] = []
+        for app_id, factory in self._application_factory_map.items():
+            if factory.need_notify:
+                app_name = factory.app_name or app_id
+                tmp.append((app_id, app_name))
+
+        return dict(sorted(tmp, key=lambda x: x[0]))
+
+    def is_app_registered(self, app_id: str) -> bool:
+        """
+        检查应用是否已注册。
+
+        Args:
+            app_id: 应用ID
+
+        Returns:
+            bool: 应用是否已注册
+        """
+        return app_id in self._application_factory_map
+
+    def is_app_internal(self, app_id: str) -> bool:
+        """检查应用是否只能由代码固定入口调用。
+
+        未注册应用返回 False，调用方可用 `is_app_registered` 单独区分。
+        """
+        factory = self._application_factory_map.get(app_id)
+        return factory.internal_app if factory else False
+
+    def is_app_standalone_available(self, app_id: str) -> bool:
+        """检查应用是否允许通过通用应用列表选择。"""
+        factory = self._application_factory_map.get(app_id)
+        return factory is not None and not factory.internal_app
+
+    def is_app_need_notify(self, app_id: str) -> bool:
+        """
+        检查应用是否需要通知。
+
+        Args:
+            app_id: 应用ID
+
+        Returns:
+            bool: 应用是否需要通知，如果应用未注册则返回False
+        """
+        factory = self._application_factory_map.get(app_id)
+        return factory.need_notify if factory else False
+
+    def get_application(
+        self, app_id: str, instance_idx: int, group_id: str
+    ) -> Application:
+        """
+        创建应用实例。
+
+        通过已注册的工厂创建指定参数的应用实例。
+
+        Args:
+            app_id: 应用ID
+            instance_idx: 账号实例下标
+            group_id: 应用组ID，可将应用分组运行
+
+        Returns:
+            Application: 创建的应用实例
+        """
+        if app_id not in self._application_factory_map:
+            raise Exception(f"应用未注册 {app_id}")
+        factory = self._application_factory_map[app_id]
+        return factory.create_application(instance_idx=instance_idx, group_id=group_id)
+
+    def get_application_name(self, app_id: str) -> str:
+        """
+        获取应用名称
+
+        Args:
+            app_id: 应用ID
+
+        Returns:
+            str: 应用名称
+        """
+        if app_id not in self._application_factory_map:
+            raise Exception(f"应用未注册 {app_id}")
+
+        return self._application_factory_map[app_id].app_name
+
+    def get_config(
+        self,
+        app_id: str | None = None,
+        instance_idx: int | None = None,
+        group_id: str | None = None,
+    ) -> CONFIG:
+        """
+        获取配置实例。
+
+        通过已注册的工厂获取指定参数的应用配置。
+
+        Args:
+            app_id: 应用ID 为空时使用当前运行的
+            instance_idx: 账号实例下标 为空时使用当前运行的
+            group_id: 应用组ID 为空时使用当前运行的，不同应用组可以有不同的应用配置
+
+        Returns:
+            ApplicationConfig: 应用配置对象
+
+        Raises:
+            Exception: 如果注册应用无需配置(ApplicationFactory.create_config未实现)时，调用本方法会抛出异常
+        """
+        if app_id is None:
+            app_id = self.current_app_id
+        if instance_idx is None:
+            instance_idx = self.current_instance_idx
+        if group_id is None:
+            group_id = self.current_group_id
+
+        if app_id is None or instance_idx is None or group_id is None:
+            raise Exception("参数不能为空")
+
+        if app_id not in self._application_factory_map:
+            raise Exception(f"应用未注册 {app_id}")
+
+        factory = self._application_factory_map[app_id]
+        return factory.get_config(instance_idx, group_id)
+
+    def get_run_record(
+        self,
+        app_id: str | None = None,
+        instance_idx: int | None = None,
+    ) -> RECORD | None:
+        """
+        获取运行记录实例。
+
+        通过已注册的工厂获取指定参数的应用运行记录。
+
+        Args:
+            app_id: 应用ID 为空时使用当前运行的
+            instance_idx: 账号实例下标 为空时使用当前运行的
+
+        Returns:
+            AppRunRecord | None: 运行记录对象；应用没有记录时返回 None
+
+        Raises:
+            Exception: 应用未注册、参数为空或运行记录创建失败时抛出异常
+        """
+        if app_id is None:
+            app_id = self.current_app_id
+        if instance_idx is None:
+            instance_idx = self.current_instance_idx
+
+        if app_id is None or instance_idx is None:
+            raise Exception("参数不能为空")
+
+        if app_id not in self._application_factory_map:
+            raise Exception(f"应用未注册 {app_id}")
+
+        factory = self._application_factory_map[app_id]
+        return factory.get_run_record(instance_idx)
+
+    @property
+    def is_context_stop(self) -> bool:
+        """
+        检查上下文是否处于停止状态。
+
+        Returns:
+            bool: 是否处于停止状态
+        """
+        return self._run_state == ApplicationRunContextStateEnum.STOP
+
+    @property
+    def is_context_running(self) -> bool:
+        """
+        检查上下文是否处于运行状态。
+
+        Returns:
+            bool: 是否处于运行状态
+        """
+        return self._run_state == ApplicationRunContextStateEnum.RUNNING
+
+    @property
+    def is_context_pause(self) -> bool:
+        """
+        检查上下文是否处于暂停状态。
+
+        Returns:
+            bool: 是否处于暂停状态
+        """
+        return self._run_state == ApplicationRunContextStateEnum.PAUSE
+
+    def _create_run_result(
+        self,
+        finish_reason: RunFinishReason,
+        app_id: str | None = None,
+        instance_idx: int | None = None,
+        group_id: str | None = None,
+    ) -> ApplicationRunResult:
+        """创建运行结果对象。"""
+        return ApplicationRunResult(
+            finish_reason=finish_reason,
+            app_id=(self.current_app_id if app_id is None else app_id) or "",
+            instance_idx=self.current_instance_idx if instance_idx is None else instance_idx,
+            group_id=self.current_group_id if group_id is None else group_id,
+        )
+
+    def _finish_running(
+        self,
+        result: ApplicationRunResult,
+        dispatch_event: bool = True,
+    ) -> ApplicationRunResult:
+        """统一收口运行结束逻辑。"""
+        with self._state_lock:
+            if self.is_context_stop:
+                if self.last_run_result is None:
+                    self.last_run_result = result
+                return self.last_run_result
+
+            self.last_run_result = result
+            if self.is_context_running:
+                self.switch_context_pause_and_run()
+
+            self._run_state = ApplicationRunContextStateEnum.STOP
+            if dispatch_event:
+                self.event_bus.dispatch_event(
+                    ApplicationRunContextStateEventEnum.STOP, result
+                )
+            return result
+
+    def start_running(self) -> bool:
+        """
+        开始运行。
+
+        将上下文状态设置为运行，初始化控制器并发送开始事件。
+        只有在停止状态下才能开始运行。
+
+        Returns:
+            bool: 是否成功开始运行
+        """
+        with self._state_lock:
+            if self._shutting_down:
+                return False
+            if self._execution_lock.locked():
+                if self._cancel_requested.is_set():
+                    return False
+            else:
+                # 保留调试 Operation 直接 start/stop 的既有调用方式。
+                self._cancel_requested.clear()
+                self.last_run_result = None
+            if not self.is_context_stop:
+                log.error("请先结束其他运行中的功能 再启动")
+                return False
+            if self.ctx.controller is None:
+                log.error("未初始化控制器")
+                return False
+
+        # 控制器初始化不能占有状态锁，停止请求应立即生效。
+        if self.ctx.controller.init_before_context_run():
+            with self._state_lock:
+                if self._cancel_requested.is_set() or self._shutting_down or not self.is_context_stop:
+                    return False
+                self.last_run_result = None
+                self._run_state = ApplicationRunContextStateEnum.RUNNING
+                self.event_bus.dispatch_event(
+                    ApplicationRunContextStateEventEnum.START, self._run_state
+                )
+                return True
+        else:
+            log.error("运行前初始化失败")
+            return False
+
+    def stop_running(self) -> ApplicationRunResult:
+        """
+        停止运行。
+
+        将上下文状态设置为停止，如果正在运行则先暂停，然后发送停止事件。
+        已经停止时返回首次收口结果，不重复发送停止事件或覆盖结束原因。
+        """
+        with self._state_lock:
+            self._cancel_requested.set()
+            result = self._create_run_result(RunFinishReason.STOPPED)
+            if self.is_context_stop and self._execution_lock.locked() and self.last_run_result is None:
+                self.last_run_result = result
+                self.event_bus.dispatch_event(ApplicationRunContextStateEventEnum.STOP, result)
+                return result
+            return self._finish_running(result)
+
+    def switch_context_pause_and_run(self) -> None:
+        """
+        切换暂停和运行状态。
+
+        根据当前状态在暂停和运行之间切换，并发送相应的事件。
+        """
+        with self._state_lock:
+            if self._run_state == ApplicationRunContextStateEnum.RUNNING:
+                log.info("暂停运行")
+                self._run_state = ApplicationRunContextStateEnum.PAUSE
+                self.event_bus.dispatch_event(
+                    ApplicationRunContextStateEventEnum.PAUSE, self._run_state
+                )
+            elif self._run_state == ApplicationRunContextStateEnum.PAUSE:
+                log.info("恢复运行")
+                self._run_state = ApplicationRunContextStateEnum.RUNNING
+                self.event_bus.dispatch_event(
+                    ApplicationRunContextStateEventEnum.RESUME, self._run_state
+                )
+
+    @property
+    def run_status_text(self) -> str:
+        if self._run_state == ApplicationRunContextStateEnum.STOP:
+            return gt('空闲')
+        elif self._run_state == ApplicationRunContextStateEnum.RUNNING:
+            return gt('运行中')
+        elif self._run_state == ApplicationRunContextStateEnum.PAUSE:
+            return gt('暂停中')
+        else:
+            return gt('未知')
+
+    @property
+    def is_busy(self) -> bool:
+        """是否仍有初始化、运行、暂停或收尾中的任务。"""
+        with self._state_lock:
+            return self._execution_lock.locked() or not self.is_context_stop
+
+    def _claim_execution(self, app_id: str, instance_idx: int, group_id: str) -> bool:
+        """原子取得运行权，拒绝时不改变正在运行的任务。"""
+        with self._state_lock:
+            if self._shutting_down or not self._execution_lock.acquire(blocking=False):
+                return False
+            if not self.is_context_stop:
+                self._execution_lock.release()
+                return False
+            self._cancel_requested.clear()
+            self.last_run_result = None
+            self.last_application_result = None
+            self.current_app_id = app_id
+            self.current_instance_idx = instance_idx
+            self.current_group_id = group_id
+            return True
+
+    def run_application(
+        self,
+        app_id: str,
+        instance_idx: int,
+        group_id: str,
+        init_timeout: int = 60,
+        single_instance: bool = False,
+    ) -> ApplicationRunResult:
+        """
+        同步运行指定的应用。
+
+        设置当前运行信息，创建应用实例并执行，最后清理运行状态。
+
+        Args:
+            app_id: 应用ID
+            instance_idx: 账号实例下标
+            group_id: 应用组ID，可将应用分组运行
+            init_timeout: 等待初始化的超时时间(秒)
+            single_instance: 临时限制一条龙只运行指定账号，不修改持久配置
+
+        Returns:
+            ApplicationRunResult: 应用运行结束结果。
+        """
+        if not self._claim_execution(app_id, instance_idx, group_id):
+            return self._create_run_result(
+                RunFinishReason.NOT_STARTED, app_id, instance_idx, group_id
+            )
+        return self._run_claimed_application(
+            app_id, instance_idx, group_id, init_timeout, single_instance
+        )
+
+    def _run_claimed_application(
+        self,
+        app_id: str,
+        instance_idx: int,
+        group_id: str,
+        init_timeout: int,
+        single_instance: bool,
+    ) -> ApplicationRunResult:
+        """在持有运行权时执行，所有返回路径都经过统一收尾。"""
+        finish_reason = RunFinishReason.NOT_STARTED
+        old_instance_indices = (
+            self.ctx.one_dragon_config.temp_instance_indices if single_instance else None
+        )
+        try:
+            finish_reason = self._execute_claimed_application(
+                app_id, instance_idx, group_id, init_timeout, single_instance
+            )
+        except Exception as e:
+            finish_reason = RunFinishReason.FAILED
+            log.error("运行应用 %s 失败", app_id, exc_info=True)
+            # 异常时固化失败终态，避免 last_application_result 留 None 被误判为成功。
+            self.last_application_result = OperationResult(
+                success=False, status=f'执行异常: {e}'
+            )
+        finally:
+            try:
+                if single_instance:
+                    self.ctx.one_dragon_config.set_temp_instance_indices(old_instance_indices)
+            except Exception:
+                finish_reason = RunFinishReason.FAILED
+                log.error('恢复临时账号运行范围失败', exc_info=True)
+            with self._state_lock:
+                run_result = self.last_run_result or self._finish_running(
+                    self._create_run_result(finish_reason)
+                )
+                self.current_app_id = None
+                self.current_instance_idx = None
+                self.current_group_id = None
+                self.current_application = None
+                self._execution_lock.release()
+            # 线程收尾、临时配置恢复和运行权释放后才能消费结束事件。
+            self.event_bus.dispatch_event(ApplicationRunContextStateEventEnum.FINISHED, run_result)
+
+        return run_result
+
+    def _execute_claimed_application(
+        self,
+        app_id: str,
+        instance_idx: int,
+        group_id: str,
+        init_timeout: int,
+        single_instance: bool,
+    ) -> RunFinishReason:
+        """执行主体只返回原因，由外层统一决定终态和释放运行权。"""
+        deadline = time.monotonic() + init_timeout
+        while not self.ctx.ready_for_application:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                log.error('等待应用 %s 初始化超时', app_id)
+                return RunFinishReason.NOT_STARTED
+            if self._cancel_requested.wait(min(1.0, remaining)):
+                return RunFinishReason.STOPPED
+        if self._cancel_requested.is_set():
+            return RunFinishReason.STOPPED
+        if not self.is_app_registered(app_id):
+            log.error('应用 %s 未注册', app_id)
+            return RunFinishReason.NOT_STARTED
+        if self.ctx.current_instance_idx != instance_idx:
+            self.ctx.switch_instance(instance_idx)
+        if single_instance:
+            self.ctx.one_dragon_config.set_temp_instance_indices([instance_idx])
+        if not self.start_running():
+            return RunFinishReason.NOT_STARTED
+        app = self.get_application(app_id, instance_idx, group_id)
+        self.current_application = app
+        if self._cancel_requested.is_set():
+            return RunFinishReason.STOPPED
+        self.last_application_result = app.execute()
+        return (
+            RunFinishReason.COMPLETED
+            if self.last_application_result.success
+            else RunFinishReason.FAILED
+        )
+
+    def run_application_async(
+        self,
+        app_id: str,
+        instance_idx: int,
+        group_id: str,
+        init_timeout: int = 60,
+    ) -> bool:
+        """
+        异步运行指定的应用。
+
+        使用线程池在后台运行应用，不阻塞主线程。
+        只有在上下文处于停止状态时才能启动异步运行。
+
+        Args:
+            app_id: 应用ID
+            instance_idx: 账号实例下标
+            group_id: 应用组ID，可将应用分组运行
+            init_timeout: 等待初始化的超时时间(秒)
+
+        Returns:
+            bool: 是否成功提交到线程池（不关心运行结果）
+        """
+        return self.submit_application(app_id, instance_idx, group_id, init_timeout) is not None
+
+    def submit_application(
+        self,
+        app_id: str,
+        instance_idx: int,
+        group_id: str,
+        init_timeout: int = 60,
+        single_instance: bool = False,
+    ) -> Future[ApplicationRunResult] | None:
+        """提交前取得运行权；返回 Future，供定时服务可靠观察最终结果。"""
+        if not self.is_app_registered(app_id) or not self._claim_execution(app_id, instance_idx, group_id):
+            return None
+        try:
+            future = self._executor.submit(
+                self._run_claimed_application,
+                app_id, instance_idx, group_id, init_timeout, single_instance,
+            )
+        except RuntimeError:
+            with self._state_lock:
+                self.current_app_id = None
+                self.current_instance_idx = None
+                self.current_group_id = None
+                self._execution_lock.release()
+            raise
+        future.add_done_callback(self._on_submitted_application_done)
+        return future
+
+    def _on_submitted_application_done(self, future: Future[ApplicationRunResult]) -> None:
+        """待执行 Future 被取消时也释放运行权；正常结果沿用原日志处理。"""
+        if not future.cancelled():
+            thread_utils.handle_future_result(future)
+            return
+        with self._state_lock:
+            result = self.last_run_result or self._create_run_result(RunFinishReason.STOPPED)
+            self.last_run_result = result
+            self.current_app_id = None
+            self.current_instance_idx = None
+            self.current_group_id = None
+            self.current_application = None
+            self._execution_lock.release()
+        self.event_bus.dispatch_event(ApplicationRunContextStateEventEnum.FINISHED, result)
+
+    def check_and_update_all_run_record(self, instance_idx: int) -> None:
+        """
+        检查并刷新账号实例下的所有运行记录
+        Args:
+            instance_idx: 账号实例下标
+        """
+        for app_id in self._application_factory_map:
+            run_record = self.get_run_record(app_id=app_id, instance_idx=instance_idx)
+            if run_record is not None:
+                run_record.check_and_update_status()
+
+    def after_app_shutdown(self) -> None:
+        """
+        整个脚本运行结束后的清理
+
+        关闭应用运行上下文，包括停止当前运行任务、清除运行状态。
+        """
+        # 首先停止当前运行的应用，清除运行状态
+        with self._state_lock:
+            self._shutting_down = True
+            if self.is_busy:
+                self.stop_running()
+
+        # 关闭执行器
+        # 已取得运行权的唯一待执行任务必须进入收尾，不能直接取消 Future 遗留锁。
+        self._executor.shutdown(wait=False, cancel_futures=False)
