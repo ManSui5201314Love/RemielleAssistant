@@ -1,16 +1,25 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from PySide6.QtCore import QDate, Qt, QTime, QTimer
-from PySide6.QtGui import QHideEvent
-from PySide6.QtWidgets import QDateEdit, QFormLayout, QTimeEdit, QVBoxLayout, QWidget
+from PySide6.QtGui import QHideEvent, QResizeEvent
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QBoxLayout,
+    QDateEdit,
+    QFormLayout,
+    QHBoxLayout,
+    QTimeEdit,
+    QVBoxLayout,
+    QWidget,
+)
 from qfluentwidgets import (
+    Action,
     BodyLabel,
     CaptionLabel,
     CardWidget,
@@ -23,9 +32,13 @@ from qfluentwidgets import (
     MessageBoxBase,
     PrimaryPushButton,
     PushButton,
+    RoundMenu,
     ScrollArea,
+    SearchLineEdit,
+    StrongBodyLabel,
     SubtitleLabel,
     TitleLabel,
+    TransparentToolButton,
     isDarkTheme,
     qconfig,
 )
@@ -208,62 +221,119 @@ class ScheduleEditor(MessageBoxBase):
 
 
 class ScheduleTaskCard(CardWidget):
-    """计划摘要与直接作用于该计划的操作。"""
+    """以时间和运行目标为重点，更新状态时保留控件与当前焦点。"""
 
     def __init__(self, page: ScheduleInterface, task: ScheduleTask) -> None:
         super().__init__(page)
         self.task: ScheduleTask = task
         self.page: ScheduleInterface = page
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 14, 18, 14)
-        layout.setSpacing(8)
-        self.enabled_check: CheckBox = CheckBox(task.name, self)
-        self.enabled_check.setChecked(task.enabled)
-        self.enabled_check.clicked.connect(lambda checked: page._invoke(page.controller.set_enabled, task.id, checked))
-        layout.addWidget(self.enabled_check)
-        names = {instance.idx: instance.name for instance in page.ctx.one_dragon_config.instance_list}
-        targets = available_targets(page.ctx)
-        account = names.get(task.instance_idx, f'账号已删除（{task.instance_idx}）')
-        target = targets.get(task.app_id, f'目标不可用（{task.app_id}）')
-        period = {'daily': '每天', 'weekly': '每周 ' + '、'.join(WEEKDAYS[day - 1] for day in task.weekdays),
-                  'once': task.date or ''}[task.repeat]
-        self.summary_label: BodyLabel = BodyLabel(
-            f'{account}  ·  {target}\n{period} {task.time}  ·  忙碌时{"排队" if task.busy_policy == "queue" else "跳过"}', self
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(12)
+        header = QHBoxLayout()
+        header.setSpacing(10)
+        self.enabled_check: CheckBox = CheckBox(self)
+        self.enabled_check.setFixedSize(22, 22)
+        self.enabled_check.clicked.connect(
+            lambda checked: page._invoke(page.controller.set_enabled, self.task.id, checked)
         )
+        header.addWidget(self.enabled_check)
+        self.name_label: StrongBodyLabel = StrongBodyLabel('', self)
+        self.name_label.setWordWrap(True)
+        header.addWidget(self.name_label, 1)
+        self.buttons: dict[str, QAbstractButton] = {}
+        run_button = PushButton(FluentIcon.PLAY, '立即运行', self)
+        run_button.clicked.connect(lambda: page._invoke(page.controller.run_now, self.task.id))
+        edit_button = TransparentToolButton(FluentIcon.EDIT, self)
+        edit_button.setToolTip('编辑计划')
+        edit_button.setAccessibleName('编辑计划')
+        edit_button.clicked.connect(lambda: page.open_editor(self.task))
+        self.more_button: TransparentToolButton = TransparentToolButton(FluentIcon.MORE, self)
+        self.more_button.setToolTip('更多操作')
+        self.more_button.setAccessibleName('更多操作')
+        self.more_button.clicked.connect(self._show_more_menu)
+        for button in (run_button, edit_button, self.more_button):
+            header.addWidget(button)
+        self.buttons.update({'立即运行': run_button, '编辑': edit_button})
+        layout.addLayout(header)
+
+        self.more_menu: RoundMenu = RoundMenu(parent=self)
+        self.copy_action: Action = Action(FluentIcon.COPY, '复制计划', self.more_menu)
+        self.copy_action.triggered.connect(lambda: page.open_editor(self.task, duplicate=True))
+        self.delete_action: Action = Action(FluentIcon.DELETE, '删除计划', self.more_menu)
+        self.delete_action.triggered.connect(lambda: page.confirm_delete(self.task))
+        self.more_menu.addAction(self.copy_action)
+        self.more_menu.addSeparator()
+        self.more_menu.addAction(self.delete_action)
+
+        self.detail_layout: QBoxLayout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.detail_layout.setSpacing(20)
+        time_layout = QVBoxLayout()
+        time_layout.setSpacing(2)
+        self.time_label: TitleLabel = TitleLabel('', self)
+        self.repeat_label: CaptionLabel = CaptionLabel('', self)
+        self.repeat_label.setWordWrap(True)
+        time_layout.addWidget(self.time_label)
+        time_layout.addWidget(self.repeat_label)
+        time_layout.addStretch(1)
+        self.detail_layout.addLayout(time_layout, 1)
+        details = QVBoxLayout()
+        details.setSpacing(4)
+        self.summary_label: BodyLabel = BodyLabel('', self)
         self.summary_label.setWordWrap(True)
-        layout.addWidget(self.summary_label)
+        details.addWidget(self.summary_label)
+        self.next_label: CaptionLabel = CaptionLabel('', self)
+        self.next_label.setWordWrap(True)
+        details.addWidget(self.next_label)
         self.status_label: CaptionLabel = CaptionLabel('', self)
         self.status_label.setWordWrap(True)
-        layout.addWidget(self.status_label)
-        actions = FlowLayout(needAni=False)
-        actions.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(actions)
-        self.buttons: dict[str, PushButton] = {}
-        for text, callback in (
-            ('编辑', lambda: page.open_editor(task)),
-            ('复制', lambda: page.open_editor(task, duplicate=True)),
-            ('立即运行', lambda: page._invoke(page.controller.run_now, task.id)),
-            ('取消排队', lambda: page._invoke(page.controller.cancel_pending, task.id)),
-            ('删除', lambda: page.confirm_delete(task)),
-        ):
-            button = PushButton(text, self)
-            button.clicked.connect(callback)
-            actions.addWidget(button)
-            self.buttons[text] = button
+        details.addWidget(self.status_label)
+        self.detail_layout.addLayout(details, 3)
+        layout.addLayout(self.detail_layout)
+        cancel_button = PushButton('取消排队', self)
+        cancel_button.clicked.connect(lambda: page._invoke(page.controller.cancel_pending, self.task.id))
+        layout.addWidget(cancel_button, alignment=Qt.AlignmentFlag.AlignRight)
+        self.buttons['取消排队'] = cancel_button
+        self.search_text: str = ''
         self.refresh_state()
 
+    def _show_more_menu(self) -> None:
+        self.more_menu.exec(self.more_button.mapToGlobal(self.more_button.rect().bottomLeft()))
+
     def refresh_state(self) -> None:
-        """只更新时间与运行按钮，不销毁用户正在操作的卡片。"""
+        """读取当前计划与账号名称，所有回调也使用最新计划对象。"""
         task = self.task
+        names = {instance.idx: instance.name for instance in self.page.ctx.one_dragon_config.instance_list}
+        account = names.get(task.instance_idx, f'账号已删除（{task.instance_idx}）')
+        target = available_targets(self.page.ctx).get(task.app_id, f'目标不可用（{task.app_id}）')
+        period = {'daily': '每天', 'weekly': '每周 ' + '、'.join(WEEKDAYS[day - 1] for day in task.weekdays),
+                  'once': task.date or ''}[task.repeat]
+        self.name_label.setText(task.name)
+        self.enabled_check.setChecked(task.enabled)
+        self.enabled_check.setToolTip('停用计划' if task.enabled else '启用计划')
+        self.enabled_check.setAccessibleName(f'启用计划：{task.name}')
+        self.time_label.setText(task.time)
+        self.repeat_label.setText(period)
+        self.summary_label.setText(f'{account}  ·  {target}')
+        self.search_text = f'{task.name} {account} {target} {task.app_id} {task.id}'.casefold()
         next_run = self.page.controller.service.next_run(task, datetime.now())
         next_text = next_run.strftime('%m-%d %H:%M') if next_run else ('已停用' if not task.enabled else '无后续时间')
+        self.next_label.setText(f'下次 {next_text}  ·  忙碌时{"排队" if task.busy_policy == "queue" else "跳过"}')
+        status = STATUS_TEXT.get(task.last_status, task.last_status or '尚未运行')
         self.status_label.setText(
-            f'下次：{next_text}  ·  最近：{STATUS_TEXT.get(task.last_status, task.last_status or "尚未运行")}\n'
-            f'{task.last_message or "暂无运行记录"}'
+            f'{status}  ·  {task.last_message}' if task.last_message else status
         )
+        self.buttons['取消排队'].setVisible(task.last_status == 'queued')
         self.buttons['取消排队'].setEnabled(task.last_status == 'queued')
         self.buttons['立即运行'].setEnabled(
-            task.id != self.page.controller.service.running_task_id and task.last_status != 'queued'
+            getattr(self.page.ctx, 'ready_for_application', True)
+            and task.id != self.page.controller.service.running_task_id and task.last_status != 'queued'
+        )
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.detail_layout.setDirection(
+            QBoxLayout.Direction.TopToBottom if self.width() < 540 else QBoxLayout.Direction.LeftToRight
         )
 
 
@@ -275,7 +345,6 @@ class ScheduleInterface(BaseInterface):
         self.ctx: ZContext = ctx
         self.controller: Any = controller
         self.cards: list[ScheduleTaskCard] = []
-        self._card_snapshot: tuple | None = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = ScrollArea(self)
@@ -288,32 +357,60 @@ class ScheduleInterface(BaseInterface):
         layout = QVBoxLayout(content)
         layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(14)
-        layout.addWidget(TitleLabel('定时计划', content))
-        explanation = BodyLabel('程序保持开启才会按时运行，错过时段不补跑。计划按电脑本地时间执行。', content)
-        explanation.setWordWrap(True)
-        layout.addWidget(explanation)
-        toolbar = FlowLayout(needAni=False)
-        layout.addLayout(toolbar)
+        heading = QHBoxLayout()
+        heading.addWidget(TitleLabel('定时计划', content), 1)
         self.new_button: PrimaryPushButton = PrimaryPushButton('新建计划', content, FluentIcon.ADD)
         self.new_button.clicked.connect(lambda: self.open_editor())
-        toolbar.addWidget(self.new_button)
-        self.pause_button: PushButton = PushButton('暂停', content)
-        self.stop_button: PushButton = PushButton('停止全部', content)
+        heading.addWidget(self.new_button)
+        layout.addLayout(heading)
+        explanation = CaptionLabel('按电脑本地时间执行。请保持助手开启，错过的时段不会补跑。', content)
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+        filters = QHBoxLayout()
+        self.search: SearchLineEdit = SearchLineEdit(content)
+        self.search.setPlaceholderText('搜索计划、账号或运行目标')
+        self.search.setAccessibleName('搜索定时计划')
+        filters.addWidget(self.search, 1)
+        self.category: ComboBox = ComboBox(content)
+        self.category.addItems(['全部计划', '已启用', '已停用'])
+        self.category.setAccessibleName('筛选定时计划')
+        filters.addWidget(self.category)
+        layout.addLayout(filters)
+        self.run_controls: QWidget = QWidget(content)
+        toolbar = FlowLayout(self.run_controls, needAni=False)
+        toolbar.setContentsMargins(0, 0, 0, 0)
+        self.pause_button: PushButton = PushButton(FluentIcon.PAUSE, '暂停', content)
+        self.stop_button: PushButton = PushButton(FluentIcon.CLOSE, '停止全部', content)
         self.cancel_button: PushButton = PushButton('取消全部排队', content)
-        self.reload_button: PushButton = PushButton('重新加载', content)
+        self.reload_button: TransparentToolButton = TransparentToolButton(FluentIcon.SYNC, content)
+        self.reload_button.setToolTip('重新加载计划')
+        self.reload_button.setAccessibleName('重新加载计划')
+        self.reload_button.clicked.connect(lambda: self._invoke(controller.reload))
+        self.pause_button.setToolTip('暂停或继续当前正在运行的任务')
+        self.stop_button.setToolTip('停止当前任务并取消所有等待中的计划')
         for button, callback in ((self.pause_button, controller.toggle_pause), (self.stop_button, controller.stop_all),
-                                 (self.cancel_button, controller.cancel_pending), (self.reload_button, controller.reload)):
+                                 (self.cancel_button, controller.cancel_pending)):
             button.clicked.connect(lambda _checked=False, action=callback: self._invoke(action))
             toolbar.addWidget(button)
-        self.running_label: BodyLabel = BodyLabel('', content)
-        layout.addWidget(self.running_label)
+        status_row = QHBoxLayout()
+        self.count_label: CaptionLabel = CaptionLabel('', content)
+        status_row.addWidget(self.count_label, 1)
+        self.running_label: CaptionLabel = CaptionLabel('', content)
+        status_row.addWidget(self.running_label)
+        status_row.addWidget(self.reload_button)
+        layout.addLayout(status_row)
+        layout.addWidget(self.run_controls)
         self.error_label: BodyLabel = BodyLabel('', content)
         self.error_label.setWordWrap(True)
         self.error_label.hide()
         layout.addWidget(self.error_label)
         self.empty_label: BodyLabel = BodyLabel('还没有定时计划。点击“新建计划”选择账号和运行时间。', content)
         self.empty_label.setWordWrap(True)
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.empty_label)
+        self.empty_action: PushButton = PushButton('创建第一个计划', content)
+        self.empty_action.clicked.connect(self._on_empty_action)
+        layout.addWidget(self.empty_action, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.cards_layout: QVBoxLayout = QVBoxLayout()
         self.cards_layout.setContentsMargins(0, 0, 0, 0)
         self.cards_layout.setSpacing(12)
@@ -326,6 +423,8 @@ class ScheduleInterface(BaseInterface):
         self.timer.timeout.connect(self.refresh)
         controller.changed.connect(self.refresh)
         controller.error.connect(self._show_error)
+        self.search.textChanged.connect(self._filter_cards)
+        self.category.currentIndexChanged.connect(self._filter_cards)
         self.refresh()
 
     def _show_error(self, message: str) -> None:
@@ -341,32 +440,67 @@ class ScheduleInterface(BaseInterface):
     def refresh(self) -> None:
         tasks = self.controller.service.tasks
         self.new_button.setEnabled(getattr(self.ctx, 'ready_for_application', True))
-        snapshot = (
-            tasks,
-            tuple((instance.idx, instance.name) for instance in self.ctx.one_dragon_config.instance_list),
-            tuple(available_targets(self.ctx).items()),
-        )
-        if snapshot != self._card_snapshot:
-            while self.cards_layout.count():
-                widget = self.cards_layout.takeAt(0).widget()
-                if widget is not None:
-                    widget.hide()
-                    widget.deleteLater()
-            self.cards = [ScheduleTaskCard(self, task) for task in tasks]
-            for card in self.cards:
-                self.cards_layout.addWidget(card)
-            self._card_snapshot = deepcopy(snapshot)
-        for card in self.cards:
+        existing = {card.task.id: card for card in self.cards}
+        cards = []
+        for index, task in enumerate(tasks):
+            card = existing.pop(task.id, None)
+            if card is None:
+                card = ScheduleTaskCard(self, task)
+            card.task = task
             card.refresh_state()
-        self.empty_label.setVisible(not tasks)
+            if self.cards_layout.indexOf(card) != index:
+                self.cards_layout.insertWidget(index, card)
+            cards.append(card)
+        for card in existing.values():
+            self.cards_layout.removeWidget(card)
+            card.more_menu.close()
+            card.hide()
+            card.deleteLater()
+        self.cards = cards
+        self._filter_cards()
         run = self.ctx.run_context
         self.running_label.setText(f'当前状态：{run.run_status_text}  ·  排队 {self.controller.service.pending_count} 项')
         self.pause_button.setText('继续' if run.is_context_pause else '暂停')
+        self.pause_button.setIcon(FluentIcon.PLAY if run.is_context_pause else FluentIcon.PAUSE)
         self.pause_button.setEnabled(run.is_context_running or run.is_context_pause)
         self.stop_button.setEnabled(run.is_busy or bool(self.controller.service.pending_count))
         self.cancel_button.setEnabled(bool(self.controller.service.pending_count))
+        self.pause_button.setVisible(self.pause_button.isEnabled())
+        self.stop_button.setVisible(self.stop_button.isEnabled())
+        self.cancel_button.setVisible(self.cancel_button.isEnabled())
+        self.run_controls.setVisible(self.stop_button.isEnabled() or self.pause_button.isEnabled())
         if self.controller.error_message:
             self._show_error(self.controller.error_message)
+
+    def _filter_cards(self, *_args: object) -> None:
+        query = self.search.text().strip().casefold()
+        category = self.category.currentIndex()
+        count = 0
+        for card in self.cards:
+            visible = (not query or query in card.search_text) and (
+                category == 0 or card.task.enabled == (category == 1)
+            )
+            card.setVisible(visible)
+            count += int(visible)
+        self.count_label.setText(
+            f'{len(self.cards)} 项计划 · {sum(card.task.enabled for card in self.cards)} 项启用'
+            if count == len(self.cards) else f'显示 {count} / {len(self.cards)} 项计划'
+        )
+        self.empty_label.setText(
+            '没有匹配的计划，试试其他关键词或清除筛选。' if self.cards
+            else '还没有定时计划，选择账号和时间，让助手按时开始。'
+        )
+        self.empty_label.setVisible(count == 0)
+        self.empty_action.setText('清除筛选' if self.cards else '创建第一个计划')
+        self.empty_action.setVisible(count == 0)
+        self.empty_action.setEnabled(bool(self.cards) or self.new_button.isEnabled())
+
+    def _on_empty_action(self) -> None:
+        if not self.cards:
+            self.open_editor()
+            return
+        self.search.clear()
+        self.category.setCurrentIndex(0)
 
     def open_editor(self, task: ScheduleTask | None = None, duplicate: bool = False) -> None:
         dialog = ScheduleEditor(self.ctx, self.controller, task, duplicate, self.window())

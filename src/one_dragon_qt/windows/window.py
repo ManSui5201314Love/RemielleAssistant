@@ -141,7 +141,7 @@ class PhosTitleBar(SplitTitleBar):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom,
         )
 
-        self.launcherVersionButton = QPushButton("ⓘ 启动器版本 未知")
+        self.launcherVersionButton = QPushButton("启动器版本 未知")
         self.launcherVersionButton.setObjectName("launcherVersionButton")
         self.launcherVersionButton.clicked.connect(lambda: self.copy_version(self.launcher_version))
         self.launcherVersionButton.setVisible(False)
@@ -151,7 +151,7 @@ class PhosTitleBar(SplitTitleBar):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom,
         )
 
-        self.codeVersionButton = QPushButton("ⓘ 代码版本 未知")
+        self.codeVersionButton = QPushButton("代码版本 未知")
         self.codeVersionButton.setObjectName("codeVersionButton")
         self.codeVersionButton.clicked.connect(lambda: self.copy_version(self.code_version))
         self.codeVersionButton.setVisible(False)
@@ -163,7 +163,6 @@ class PhosTitleBar(SplitTitleBar):
 
         self.downloadQueueButton = QPushButton("下载")
         self.downloadQueueButton.setObjectName("downloadQueueButton")
-        self.downloadQueueButton.setIcon(FluentIcon.DOWNLOAD.icon())
         self.downloadQueueButton.setIconSize(QSize(12, 12))
         self.downloadQueueButton.setToolTip("下载队列")
         self.downloadQueueButton.clicked.connect(self.download_queue_requested.emit)
@@ -173,7 +172,7 @@ class PhosTitleBar(SplitTitleBar):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom,
         )
 
-        self.questionButton = QPushButton("ⓘ 问题反馈")
+        self.questionButton = QPushButton("问题反馈")
         self.questionButton.setObjectName("questionButton")
         self.questionButton.clicked.connect(self.open_github)
         btn_layout.addWidget(
@@ -206,6 +205,20 @@ class PhosTitleBar(SplitTitleBar):
         self.codeVersionButton.clicked.connect(self._record_code_version_click)
 
         self.setProperty("homeMode", "false")
+        self._refresh_action_icons()
+        qconfig.themeChanged.connect(self._refresh_action_icons)
+
+    def _refresh_action_icons(self) -> None:
+        """原生按钮持有静态 QIcon，主题或壁纸模式变化时需要重新着色。"""
+        foreground = QColor('#ffffff' if isDarkTheme() or self._is_home_mode else '#000000')
+        for button, icon in (
+            (self.launcherVersionButton, FluentIcon.INFO),
+            (self.codeVersionButton, FluentIcon.INFO),
+            (self.downloadQueueButton, FluentIcon.DOWNLOAD),
+            (self.questionButton, FluentIcon.INFO),
+        ):
+            button.setIcon(icon.icon(color=foreground))
+            button.setIconSize(QSize(12, 12))
 
     def setIcon(self, icon: QIcon):
         self.iconLabel.setPixmap(icon.pixmap(18, 18))
@@ -220,7 +233,7 @@ class PhosTitleBar(SplitTitleBar):
         @return:
         """
         self.launcher_version = version
-        self.launcherVersionButton.setText(f"ⓘ 启动器版本 {version}")
+        self.launcherVersionButton.setText(f"启动器版本 {version}")
         if version:
             self.launcherVersionButton.setVisible(True)
 
@@ -231,7 +244,7 @@ class PhosTitleBar(SplitTitleBar):
         @return:
         """
         self.code_version = version
-        self.codeVersionButton.setText(f"ⓘ 代码版本 {version}")
+        self.codeVersionButton.setText(f"代码版本 {version}")
         if version:
             self.codeVersionButton.setVisible(True)
 
@@ -280,7 +293,7 @@ class PhosTitleBar(SplitTitleBar):
         @return:
         """
         self.launcher_version = version
-        self.launcherVersionButton.setText(f"ⓘ 安装器版本 {version}")
+        self.launcherVersionButton.setText(f"安装器版本 {version}")
         if version:
             self.launcherVersionButton.setVisible(True)
 
@@ -291,7 +304,7 @@ class PhosTitleBar(SplitTitleBar):
         @return:
         """
         self.launcher_version = version
-        self.launcherVersionButton.setText(f"ⓘ 程序版本 {version}")
+        self.launcherVersionButton.setText(f"程序版本 {version}")
         if version:
             self.launcherVersionButton.setVisible(True)
 
@@ -310,6 +323,7 @@ class PhosTitleBar(SplitTitleBar):
             self._clear_home_shadows()
             self.setProperty("homeMode", "false")
             self.setStyleSheet(self.styleSheet())
+        self._refresh_action_icons()
 
     def _apply_home_shadows(self) -> None:
         """给首页标题栏的文字和按钮补硬阴影，提升海报背景上的可读性。"""

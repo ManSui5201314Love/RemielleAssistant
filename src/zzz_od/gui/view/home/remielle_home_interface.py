@@ -358,18 +358,25 @@ class RemielleHomeInterface(BaseInterface):
         if signature == self._plan_signature:
             return
         self._plan_signature = signature
-        for button in self.plan_rows.values():
-            self._plan_rows_layout.removeWidget(button)
-            button.deleteLater()
+        existing = self.plan_rows.copy()
         self.plan_rows.clear()
-        for app_id, name, status, code in rows:
+        for index, (app_id, name, status, code) in enumerate(rows):
             icon = FluentIcon.ACCEPT if code == AppRunRecord.STATUS_SUCCESS else (
                 FluentIcon.CLOSE if code == AppRunRecord.STATUS_FAIL else FluentIcon.PLAY
             )
-            button = RemielleTaskRow(name, status, icon, self.plan_card)
-            button.clicked.connect(lambda checked=False, key=app_id: self._open_task(key))
-            self._plan_rows_layout.addWidget(button)
+            button = existing.pop(app_id, None)
+            if button is None:
+                button = RemielleTaskRow(name, status, icon, self.plan_card)
+                button.clicked.connect(lambda checked=False, key=app_id: self._open_task(key))
+            else:
+                button.update_content(name, status, icon)
+            if self._plan_rows_layout.indexOf(button) != index:
+                self._plan_rows_layout.insertWidget(index, button)
             self.plan_rows[app_id] = button
+        for button in existing.values():
+            self._plan_rows_layout.removeWidget(button)
+            button.hide()
+            button.deleteLater()
 
     def _open_task(self, app_id: str) -> None:
         if not self.navigate('tasks_interface'):

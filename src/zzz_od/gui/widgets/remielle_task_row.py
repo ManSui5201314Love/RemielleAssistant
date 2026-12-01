@@ -26,8 +26,6 @@ class RemielleTaskRow(TransparentPushButton):
         self._name: str = name
         self.setFixedHeight(36)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setAccessibleName(f'{name}，{status}')
-        self.setToolTip(f'{name}：{status}，点击查看任务')
         row = QHBoxLayout(self)
         row.setContentsMargins(10, 0, 10, 0)
         row.setSpacing(10)
@@ -45,9 +43,22 @@ class RemielleTaskRow(TransparentPushButton):
         ):
             widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             row.addWidget(widget, stretch)
+        self.update_content(name, status, icon)
 
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event)
+    def update_content(self, name: str, status: str, icon: FluentIcon) -> None:
+        """原位更新记录，保持正在使用的鼠标、键盘焦点和整行点击行为。"""
+        self._name = name
+        self.setAccessibleName(f'{name}，{status}')
+        self.setToolTip(f'{name}：{status}，点击查看任务')
+        self.status_icon.setIcon(icon)
+        self.status_label.setText(status)
+        self._update_name()
+
+    def _update_name(self) -> None:
         self.name_label.setText(self.name_label.fontMetrics().elidedText(
             self._name, Qt.TextElideMode.ElideRight, self.name_label.width()
         ))
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._update_name()

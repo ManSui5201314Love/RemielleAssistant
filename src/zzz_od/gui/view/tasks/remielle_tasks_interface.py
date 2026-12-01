@@ -32,6 +32,7 @@ from qfluentwidgets import (
     SwitchButton,
     TitleLabel,
     ToolButton,
+    isDarkTheme,
 )
 
 from one_dragon.base.operation.application.application_const import DEFAULT_GROUP_ID
@@ -278,11 +279,9 @@ class RemielleTasksInterface(BaseInterface):
     def _filter_tasks(self, *_args: object) -> None:
         selected = self._selected_id
         scroll_position = self.task_list.verticalScrollBar().value()
-        self.task_list.blockSignals(True)
-        self.task_list.clear()
         query = self.search.text().strip().casefold()
         category = self.category.currentIndex()
-        visible_enabled = 0
+        visible_apps = []
         for app in self.config.app_list if self.config else []:
             record = self._records.get(app.app_id)
             period = record.record_period if record else None
@@ -298,28 +297,43 @@ class RemielleTasksInterface(BaseInterface):
                 continue
             if category == 3 and app.enabled:
                 continue
-            marker = '已启用' if app.enabled else '未启用'
-            item = QListWidgetItem(
-                f'{self._name(app)}\n{self._status(app.app_id)} · {self._period(app.app_id)} · {marker}'
-            )
-            item.setSizeHint(QSize(0, 64))
-            item.setToolTip(
-                f'{self._name(app)}\n最近运行：{self._last_run(app.app_id)}\n{marker}'
-            )
-            item.setIcon(
-                (FluentIcon.ACCEPT if app.enabled else FluentIcon.REMOVE).icon()
-            )
-            item.setData(Qt.ItemDataRole.UserRole, app.app_id)
-            self.task_list.addItem(item)
-            visible_enabled += int(app.enabled)
-            if app.app_id == selected:
-                self.task_list.setCurrentItem(item)
-        if self.task_list.currentItem() is None and self.task_list.count():
-            self.task_list.setCurrentRow(0)
-        self.task_list.blockSignals(False)
+            visible_apps.append(app)
+        signals_blocked = self.task_list.blockSignals(True)
+        try:
+            current_ids = [
+                self.task_list.item(index).data(Qt.ItemDataRole.UserRole)
+                for index in range(self.task_list.count())
+            ]
+            rebuild = current_ids != [app.app_id for app in visible_apps]
+            if rebuild:
+                self.task_list.clear()
+            selected_row = 0
+            for index, app in enumerate(visible_apps):
+                item = QListWidgetItem() if rebuild else self.task_list.item(index)
+                if rebuild:
+                    item.setSizeHint(QSize(0, 64))
+                    item.setData(Qt.ItemDataRole.UserRole, app.app_id)
+                    self.task_list.addItem(item)
+                marker = '已启用' if app.enabled else '未启用'
+                text = f'{self._name(app)}\n{self._status(app.app_id)} · {self._period(app.app_id)} · {marker}'
+                tooltip = f'{self._name(app)}\n最近运行：{self._last_run(app.app_id)}\n{marker}'
+                if item.text() != text:
+                    item.setText(text)
+                if item.toolTip() != tooltip:
+                    item.setToolTip(tooltip)
+                icon_state = (app.enabled, isDarkTheme())
+                if item.data(Qt.ItemDataRole.UserRole + 1) != icon_state:
+                    item.setIcon((FluentIcon.ACCEPT if app.enabled else FluentIcon.REMOVE).icon())
+                    item.setData(Qt.ItemDataRole.UserRole + 1, icon_state)
+                if app.app_id == selected:
+                    selected_row = index
+            if visible_apps:
+                self.task_list.setCurrentRow(selected_row)
+        finally:
+            self.task_list.blockSignals(signals_blocked)
         self.task_list.verticalScrollBar().setValue(scroll_position)
         self.group_label.setText(
-            f'{self.category.currentText()} · {visible_enabled} / {self.task_list.count()} 已开启'
+            f'{self.category.currentText()} · {sum(app.enabled for app in visible_apps)} / {len(visible_apps)} 已开启'
         )
         self.empty_label.setText(
             '暂无任务'
