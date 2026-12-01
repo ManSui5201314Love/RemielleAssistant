@@ -134,8 +134,14 @@ try:
         def resizeEvent(self, event: QResizeEvent) -> None:
             """标题栏跟随展开的侧栏，避免与账号、搜索区域重叠。"""
             super().resizeEvent(event)
-            width = self.navigationInterface.width()
-            self.titleBar.setGeometry(width, 0, self.width() - width, 32)
+            # 无边框窗口初始化时就会先触发一次 resize，那时 init_window 还没跑，
+            # 侧栏和标题栏都还不存在，这里要能安全地跳过。
+            navigation = getattr(self, 'navigationInterface', None)
+            title_bar = getattr(self, 'titleBar', None)
+            if navigation is None or title_bar is None:
+                return
+            width = navigation.width()
+            title_bar.setGeometry(width, 0, self.width() - width, 32)
 
         def create_sub_interface(self):
             """创建和添加各个子界面"""

@@ -85,8 +85,11 @@ class PhosWindow(MSFluentWindow, PhosFluentWindowBase):
 
     # 调整标题栏位置
     def resizeEvent(self, e):
-        self.titleBar.move(88, 0)
-        self.titleBar.resize(self.width() - 88, self.titleBar.height())
+        # 无边框窗口初始化时就会先触发一次 resize，那时 titleBar 还没建出来
+        title_bar = getattr(self, 'titleBar', None)
+        if title_bar is not None:
+            title_bar.move(88, 0)
+            title_bar.resize(self.width() - 88, title_bar.height())
 
 
 class PhosTitleBar(SplitTitleBar):
