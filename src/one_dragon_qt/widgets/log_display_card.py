@@ -86,6 +86,9 @@ class LogDisplayCard(PlainTextEdit):
         # 限制显示行数
         self.setMaximumBlockCount(192)
 
+        # 没跑任务时这里是一整块空白，给一句话说明这块是干什么的
+        self.setPlaceholderText('运行后这里会显示实时日志')
+
     def init_color(self):
         """根据主题设置颜色"""
         if isDarkTheme():
