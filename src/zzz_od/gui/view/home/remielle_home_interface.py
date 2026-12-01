@@ -32,6 +32,7 @@ from zzz_od.gui.dialog.pre_flight_check_dialog import (
     PreFlightCheckDialog,
     check_pre_flight,
 )
+from zzz_od.gui.widgets.remielle_hero_card import RemielleHeroCard
 from zzz_od.gui.widgets.remielle_mascot import RemielleMascot
 
 if TYPE_CHECKING:
@@ -83,7 +84,7 @@ class RemielleHomeInterface(BaseInterface):
         layout.setContentsMargins(20, 18, 20, 24)
         layout.setSpacing(16)
 
-        hero = SimpleCardWidget(self.view)
+        hero = RemielleHeroCard(self.view)
         hero_layout = QHBoxLayout(hero)
         hero_layout.setContentsMargins(24, 16, 16, 16)
         text = QVBoxLayout()
@@ -103,7 +104,8 @@ class RemielleHomeInterface(BaseInterface):
             links.addWidget(button)
         links.addStretch(1)
         text.addLayout(links)
-        credit = HyperlinkButton('https://www.bilibili.com/opus/1230408362535944196', '角色画作：Seseren', hero)
+        credit = HyperlinkButton('https://www.taptap.cn/moment/829776654774569802?group_id=330333',
+                                 'Q 版形象：绝区零官方表情包', hero)
         text.addWidget(credit, 0, Qt.AlignmentFlag.AlignLeft)
         hero_layout.addLayout(text, 1)
         self.mascot: RemielleMascot = RemielleMascot(hero)

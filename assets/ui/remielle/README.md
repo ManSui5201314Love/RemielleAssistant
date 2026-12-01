@@ -1,14 +1,32 @@
 # 蕾米埃尔人物素材
 
-`seseren-black-white.gif` 是 Seseren 绘制的蕾米埃尔黑白双人 Q 版动图，保留下载原图，不纳入主仓代码的开源许可。
+`official/` 下是绝区零官方公开的活动 Q 版表情包，作为看板娘的形象来源。原生 360×360、
+调色板 GIF、透明索引 0，17 到 61 帧不等，逐帧 70 毫秒，四角全透明，可以直接叠在深浅主题上。
 
-- 作者：**Seseren**。界面保留可点击的作者署名。
-- 原发布：https://www.bilibili.com/opus/1230408362535944196
-- 微博同帖镜像：https://www.sina.cn/news/detail/5326060549836487.html
-- 原始图片：https://wx4.sinaimg.cn/large/007rpRAFly1ifkyprkzmjg30dw0dwtvp.gif
-- 作者使用说明：https://www.sina.cn/media/6818055101
-- 下载与核对日期：2026-12-01。
+- 发布方：**绝区零**（米哈游）
+- 发布页：https://www.taptap.cn/moment/829776654774569802?group_id=330333
+- 官方说明：活动表情包和壁纸已公开，欢迎下载使用
+- 下载与核对日期：2026-12-01
 
-作者公开简介说明，商用表情包以外的作品可以使用，但须保留作者姓名。这不是 MIT、CC0 等完整开放许可；后续分发须保留本说明与署名，商用或其他未明确允许的用途应另行联系作者。
+| 文件 | 帧数 | 对应官方 CDN |
+| --- | --- | --- |
+| `official/01.gif` | 17 | https://img2-tc.tapimg.com/moment/etag/FsxLKrLlfJ7giflKKl0HCyfAgV6U_20260724180427.gif/_tap_ugc.gif |
+| `official/02.gif` | 17 | https://img2-tc.tapimg.com/moment/etag/FuYF2hg14yEbe0BPNnH-pXB3ZTKf_20260724180430.gif/_tap_ugc.gif |
+| `official/03.gif` | 31 | https://img2-tc.tapimg.com/moment/etag/FjgF1LesDSdA9ROrYQtYuMMgMPtb_20260724180433.gif/_tap_ugc.gif |
+| `official/04.gif` | 41 | https://img2-tc.tapimg.com/moment/etag/Fry8o_0_Y59SNWYXrc45ZV-4yFch_20260724180436.gif/_tap_ugc.gif |
+| `official/05.gif` | 41 | https://img2-tc.tapimg.com/moment/etag/Friz6F86M2cdw-mJ6roa9_083MLS_20260724180439.gif/_tap_ugc.gif |
+| `official/06.gif` | 61 | https://img2-tc.tapimg.com/moment/etag/FvzyrlRqj1Yb1PxWh6ic6_zTLy6j_20260724180442.gif/_tap_ugc.gif |
 
-人物与角色名称的相关权利归各自权利人所有。界面使用 Qt 从原图选择左侧黑衣形态或右侧白衣形态，深色与浅色主题实时切换，原素材未改绘。上方共享爱心不在单人绘制范围内。
+`mark.svg` 是侧边导航用的星形标记，随主题取色，不涉及角色形象。
+
+## 使用约定
+
+- 形象与角色名称的权利归米哈游所有，本仓库只做功能演示，未改绘、未生成替代图。
+- 官方正文只说"公开、欢迎下载使用"，不等于 MIT/CC0 这类完整开源许可，
+  商业分发或再发布前仍需按官方条款自行确认。
+- 界面保留可点击的官方发布页署名。
+
+## 替换形象
+
+控件按目录下的 `*.gif` 字典序轮换，丢新的 GIF 进 `official/` 即可参与循环，
+不需要改代码；连点三次换下一张，六张轮完回到第一张。
