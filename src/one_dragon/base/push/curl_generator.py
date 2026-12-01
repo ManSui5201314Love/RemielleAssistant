@@ -73,7 +73,7 @@ class CurlGenerator:
         """
 
         return {
-            "title": "一条龙运行通知",
+            "title": "蕾米埃尔小助手运行通知",
             "content": "这是一条测试消息内容"
         }
 

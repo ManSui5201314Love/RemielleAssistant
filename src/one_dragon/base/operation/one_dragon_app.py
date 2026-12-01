@@ -54,7 +54,7 @@ class OneDragonApp(Application):
                 if current_instance is not None:
                     self._instance_list = [current_instance]
                 else:
-                    raise RuntimeError('未找到可以在一条龙中运行的实例')
+                    raise RuntimeError('未找到可以在蕾米埃尔小助手中运行的实例')
 
             self._instance_start_idx = 0
             if current_instance is not None:

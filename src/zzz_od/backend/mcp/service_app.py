@@ -1,4 +1,4 @@
-"""MCP 应用运行工具：一条龙、独立应用、应用列表与自定义 operation 运行入口。"""
+"""MCP 应用运行工具：蕾米埃尔小助手、独立应用、应用列表与自定义 operation 运行入口。"""
 
 import asyncio
 from collections.abc import Callable
@@ -21,14 +21,14 @@ if TYPE_CHECKING:
 def make_run_one_dragon(backend: ZzzBackendContext) -> Callable:
     """构造 ``run_one_dragon`` tool。"""
     async def run_one_dragon(
-        block: Annotated[bool, Field(description="False=立刻返回用 get_run_status 查进度(默认);True=阻塞到一条龙结束")] = False,
+        block: Annotated[bool, Field(description="False=立刻返回用 get_run_status 查进度(默认);True=阻塞到蕾米埃尔小助手结束")] = False,
     ) -> dict | str:
-        """按当前 GUI/配置的一条龙设置启动完整一条龙运行。
+        """按当前 GUI/配置的蕾米埃尔小助手设置启动完整蕾米埃尔小助手运行。
 
         跑全套已启用应用用本 tool;单个应用用 ``run_standalone_app``;单个 operation 用 ``run_operation``。
 
         block=False(默认)立刻返回,用 get_run_status 查进度;block=True 阻塞到结束。
-        副作用:操作游戏并运行已启用的一条龙应用组;单跑道,已有运行时返回错误。
+        副作用:操作游戏并运行已启用的蕾米埃尔小助手应用组;单跑道,已有运行时返回错误。
         """
         try:
             ok, future = backend.run_one_dragon('mcp')
@@ -56,8 +56,8 @@ def make_run_one_dragon(backend: ZzzBackendContext) -> Callable:
         # block=True 只返回最终摘要，不把运行日志塞进 tool 输出。
         result: OperationResult | None = await asyncio.wrap_future(future)
         if result is None:
-            return '一条龙运行结束,但未返回结果'
-        return '一条龙运行成功' if result.success else f'一条龙运行失败: {result.status}'
+            return '蕾米埃尔小助手运行结束,但未返回结果'
+        return '蕾米埃尔小助手运行成功' if result.success else f'蕾米埃尔小助手运行失败: {result.status}'
     return run_one_dragon
 
 

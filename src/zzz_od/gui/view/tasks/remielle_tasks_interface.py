@@ -1,4 +1,4 @@
-"""现有一条龙任务组的浏览、排序与单项运行入口。"""
+"""现有蕾米埃尔小助手任务组的浏览、排序与单项运行入口。"""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ from qfluentwidgets import (
     SubtitleLabel,
     SwitchButton,
     TitleLabel,
+    ToolButton,
 )
 
 from one_dragon.base.operation.application.application_const import DEFAULT_GROUP_ID
@@ -79,9 +80,12 @@ class RemielleTasksInterface(BaseInterface):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 20, 24, 20)
-        root.addWidget(TitleLabel('任务', self))
+        page_heading = QHBoxLayout()
+        page_heading.addWidget(TitleLabel('任务', self))
         self.account_label: BodyLabel = BodyLabel('', self)
-        root.addWidget(self.account_label)
+        page_heading.addStretch(1)
+        page_heading.addWidget(self.account_label)
+        root.addLayout(page_heading)
         self.content_layout: QBoxLayout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         root.addLayout(self.content_layout, 1)
 
@@ -107,6 +111,8 @@ class RemielleTasksInterface(BaseInterface):
         self.detail: SimpleCardWidget = SimpleCardWidget(self)
         self.detail.setMinimumWidth(0)
         right = QVBoxLayout(self.detail)
+        right.setContentsMargins(16, 16, 16, 12)
+        right.setSpacing(8)
         self.task_title: SubtitleLabel = SubtitleLabel('请选择任务', self.detail)
         self.task_title.setWordWrap(True)
         self.status_label: BodyLabel = BodyLabel('', self.detail)
@@ -124,17 +130,26 @@ class RemielleTasksInterface(BaseInterface):
         self.setting_button: PushButton = PushButton('设置', self.detail)
         self.setting_hint: BodyLabel = BodyLabel('', self.detail)
         self.setting_hint.setWordWrap(True)
-        self.up_button: PushButton = PushButton('上移', self.detail)
-        self.down_button: PushButton = PushButton('下移', self.detail)
+        self.up_button: ToolButton = ToolButton(FluentIcon.UP, self.detail)
+        self.down_button: ToolButton = ToolButton(FluentIcon.DOWN, self.detail)
+        self.up_button.setToolTip('任务上移')
+        self.down_button.setToolTip('任务下移')
+        self.up_button.setAccessibleName('任务上移')
+        self.down_button.setAccessibleName('任务下移')
         heading = QHBoxLayout()
         self.task_icon: IconWidget = IconWidget(FluentIcon.CALENDAR, self.detail)
         self.task_icon.setFixedSize(32, 32)
         heading.addWidget(self.task_icon)
         heading.addWidget(self.task_title, 1)
+        heading.addWidget(self.up_button)
+        heading.addWidget(self.down_button)
         right.addLayout(heading)
-        right.addWidget(self.status_label)
+        state_row = QHBoxLayout()
+        state_row.addWidget(self.status_label)
+        state_row.addStretch(1)
+        state_row.addWidget(self.meta_label)
+        right.addLayout(state_row)
         right.addWidget(self.description_label)
-        right.addWidget(self.meta_label)
         self.result_label: BodyLabel = BodyLabel('', self.detail)
         self.result_label.setWordWrap(True)
         right.addWidget(self.result_label)
@@ -145,10 +160,6 @@ class RemielleTasksInterface(BaseInterface):
         self.action_layout.addWidget(self.setting_button)
         right.addLayout(self.action_layout)
         right.addWidget(self.setting_hint)
-        order = QHBoxLayout()
-        order.addWidget(self.up_button)
-        order.addWidget(self.down_button)
-        right.addLayout(order)
         self.settings_host: QWidget = QWidget(self.detail)
         self.settings_layout: QVBoxLayout = QVBoxLayout(self.settings_host)
         self.settings_layout.setContentsMargins(0, 8, 0, 0)
@@ -385,6 +396,8 @@ class RemielleTasksInterface(BaseInterface):
         )
         self.setting_button.setEnabled(bool(settable) and not busy)
         self.setting_hint.setText('' if settable else '此任务暂无设置，或设置尚未加载')
+        self.setting_hint.setVisible(bool(self.setting_hint.text()))
+        self.result_label.setVisible(bool(self.result_label.text()))
         if self.settings_content is not None:
             self.settings_content.setEnabled(not busy)
         key = (self._instance_idx, self._selected_id)
@@ -397,6 +410,7 @@ class RemielleTasksInterface(BaseInterface):
                 except Exception:
                     self._settings_key = None
                     self.setting_hint.setText('设置加载失败，可点击“设置”重试')
+                    self.setting_hint.show()
                     log.exception('嵌入任务设置失败')
         self.setting_button.setVisible(self.settings_content is None)
 

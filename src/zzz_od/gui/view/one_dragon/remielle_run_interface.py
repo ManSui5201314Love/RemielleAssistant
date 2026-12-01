@@ -1,4 +1,4 @@
-"""三月七式运行页，复用一条龙运行器、热键和结束后操作。"""
+"""三月七式运行页，复用蕾米埃尔小助手运行器、热键和结束后操作。"""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ class RemielleRunInterface(OneDragonRunInterface):
         row.setContentsMargins(20, 18, 20, 18)
         text = QVBoxLayout()
         self.state_text: SubtitleLabel = SubtitleLabel('准备就绪', card)
-        self.run_detail: BodyLabel = BodyLabel('选择需要的任务后，开始一条龙。', card)
+        self.run_detail: BodyLabel = BodyLabel('在「任务」中选择需要的项目，然后开始运行。', card)
         self.run_detail.setWordWrap(True)
         text.addWidget(self.state_text)
         text.addWidget(self.run_detail)

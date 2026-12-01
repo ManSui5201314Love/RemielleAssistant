@@ -13,7 +13,7 @@ from pathlib import Path
 
 _src = Path(sys.executable).parent / "src"
 
-# NOTE: 此处的包名必须与 OneDragon-RuntimeLauncher.spec 中的 KEEP_TREES 顶层包一致。
+# NOTE: 此处的包名必须与 RemielleAssistant-RuntimeLauncher.spec 中的 KEEP_TREES 顶层包一致。
 #       修改 KEEP_TREES 新增不同顶层包前缀时，需同步更新此处。
 # 必须先导入冻结模块。若先把磁盘 src/ 插到 sys.path 前面，
 # PyInstaller 6.10 之后会按搜索路径加载磁盘上的 one_dragon.version，

@@ -7,7 +7,7 @@ class ZLauncher(ExeLauncher):
     """绝区零启动器"""
 
     def __init__(self):
-        ExeLauncher.__init__(self, "绝区零 一条龙 启动器", __version__)
+        ExeLauncher.__init__(self, "蕾米埃尔小助手 启动器", __version__)
 
     def run_onedragon_mode(self, launch_args) -> None:
         python_launcher.run_python(["zzz_od", "application", "zzz_application_launcher"], no_windows=False, args=launch_args, piped=True)

@@ -10,8 +10,8 @@ from one_dragon.utils import os_utils
 
 class RunInOneDragonApp(Enum):
 
-    RUN = ConfigItem('一条龙中运行', value=True)
-    DONT_RUN = ConfigItem('一条龙中不运行', value=False)
+    RUN = ConfigItem('蕾米埃尔小助手中运行', value=True)
+    DONT_RUN = ConfigItem('蕾米埃尔小助手中不运行', value=False)
 
 
 class OneDragonInstance:
@@ -179,11 +179,11 @@ class OneDragonConfig(YamlConfig):
     @property
     def current_instance_should_force_login(self) -> bool:
         """
-        判断当前激活的实例在一条龙运行前是否需要强制重新登录。
+        判断当前激活的实例在蕾米埃尔小助手运行前是否需要强制重新登录。
 
         国服 / B服 / 国际服 是三个不同的游戏客户端, 各自保留一套登录状态,
         跨客户端类型的实例之间不会互相影响登录。
-        只有当一条龙中同客户端类型的实例多于一个时, 才需要强制登录
+        只有当蕾米埃尔小助手中同客户端类型的实例多于一个时, 才需要强制登录
         以保证登录的是该实例配置的账号。
         """
         instance = self.current_active_instance
@@ -209,7 +209,7 @@ class OneDragonConfig(YamlConfig):
     @property
     def instance_list_in_od(self) -> list[OneDragonInstance]:
         """
-        需要在一条龙中运行的实例列表
+        需要在蕾米埃尔小助手中运行的实例列表
         如果设置了临时实例索引，则使用临时配置
         :return:
         """

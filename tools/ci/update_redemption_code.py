@@ -150,7 +150,7 @@ class GameRedeemCode:
         return datetime.now(beijing_tz)
 
     def update_redemption_codes_yml(self) -> bool:
-        """更新 config/redemption_codes.sample.yml 文件（一条龙维护的兑换码）"""
+        """更新 config/redemption_codes.sample.yml 文件（蕾米埃尔小助手维护的兑换码）"""
         codes = self.fetch_redeem_codes()
         if codes is None:
             return False

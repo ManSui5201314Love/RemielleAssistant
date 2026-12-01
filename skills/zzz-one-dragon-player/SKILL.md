@@ -32,9 +32,9 @@ tags: [gaming, automation, zenless-zone-zero, game-bot]
 已有原始启动器的环境可继续使用以下参数。启动器与安装器的内部名称保留兼容，更新来源取决于已有环境配置。
 
 ```
-OneDragon-Launcher.exe -o -c          # 整套任务运行 + 运行后关闭游戏
-OneDragon-Launcher.exe -o -s          # 整套任务运行 + 运行后关机
-OneDragon-Launcher.exe -i 1,2         # 指定账号实例 1 和 2 运行
+RemielleAssistant-Launcher.exe -o -c          # 整套任务运行 + 运行后关闭游戏
+RemielleAssistant-Launcher.exe -o -s          # 整套任务运行 + 运行后关机
+RemielleAssistant-Launcher.exe -i 1,2         # 指定账号实例 1 和 2 运行
 ```
 
 参数说明：`-o` 整套任务运行，`-c` 关闭游戏，`-s [秒数]` 延迟关机，`-i` 指定实例
@@ -104,7 +104,7 @@ uv run --env-file .env src/zzz_od/gui/app.py
 使用原始启动器时，也可配合 Windows 任务计划程序与启动参数运行：
 
 ```
-OneDragon-Launcher.exe -o -c -i 1    # 自动运行账号1后关闭游戏
+RemielleAssistant-Launcher.exe -o -c -i 1    # 自动运行账号1后关闭游戏
 ```
 
 ## 通知推送

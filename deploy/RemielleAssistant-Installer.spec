@@ -2,14 +2,16 @@
 
 
 a = Analysis(
-    ['..\\src\\zzz_od\\win_exe\\launcher.py'],
+    ['..\\src\\zzz_od\\gui\\zzz_installer.py'],
     pathex=[],
     binaries=[],
     datas=[
         ('../config/project.yml', 'resources/config'),
         ('../config/repository.yml', 'resources/config'),
+        ('../assets/text', 'resources/assets/text'),
+        ('../assets/ui', 'resources/assets/ui')
     ],
-    hiddenimports=['_cffi_backend'],
+    hiddenimports=[],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -25,14 +27,14 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='OneDragon-Launcher',
+    name='RemielleAssistant-Installer',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
     upx_exclude=[],
     runtime_tmpdir=None,
-    console=True,
+    console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

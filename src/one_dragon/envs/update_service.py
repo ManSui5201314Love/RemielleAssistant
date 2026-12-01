@@ -17,13 +17,13 @@ from one_dragon.utils.log_utils import log
 LauncherType = Literal['launcher', 'runtime']
 
 # 原始启动器
-LAUNCHER_EXE = 'OneDragon-Launcher.exe'
-LAUNCHER_BACKUP = 'OneDragon-Launcher.bak.exe'
+LAUNCHER_EXE = app_utils.LAUNCHER_EXE
+LAUNCHER_BACKUP = 'RemielleAssistant-Launcher.bak.exe'
 LAUNCHER_ZIP_SUFFIX = 'Launcher.zip'
 
 # 集成启动器
-RUNTIME_LAUNCHER_EXE = 'OneDragon-RuntimeLauncher.exe'
-RUNTIME_LAUNCHER_BACKUP = 'OneDragon-RuntimeLauncher.bak.exe'
+RUNTIME_LAUNCHER_EXE = app_utils.RUNTIME_LAUNCHER_EXE
+RUNTIME_LAUNCHER_BACKUP = 'RemielleAssistant-RuntimeLauncher.bak.exe'
 RUNTIME_LAUNCHER_ZIP_SUFFIX = 'RuntimeLauncher.zip'
 RUNTIME_DIR = '.runtime'
 RUNTIME_DIR_BACKUP = '.runtime.bak'
@@ -64,8 +64,8 @@ class UpdateService:
         cached = self._launcher_version_cache.get(launcher_type)
         if cached is not None:
             return cached
-        exe_path = Path(os_utils.get_work_dir()) / self.get_launcher_exe_name(launcher_type)
-        current_version = app_utils.get_exe_version(str(exe_path)) if exe_path.exists() else ''
+        exe_path = app_utils.find_launcher_path(launcher_type)
+        current_version = app_utils.get_exe_version(str(exe_path)) if exe_path is not None else ''
         try:
             latest_stable, latest_beta = self.git_service.get_latest_tag()
         except Exception:
@@ -112,35 +112,31 @@ class UpdateService:
     def detect_running_launcher_type() -> LauncherType | None:
         """检测当前正在运行的启动器类型。
 
-        集成启动器运行时当前进程是 OneDragon-RuntimeLauncher.exe；
+        集成启动器根据新旧程序文件名识别；
         源码运行和原始启动器 exe 运行都属于原始启动器。
         """
         if not getattr(sys, 'frozen', False):
             return 'launcher'
         exe_name = Path(sys.executable).name
-        if exe_name == RUNTIME_LAUNCHER_EXE:
+        if exe_name in (RUNTIME_LAUNCHER_EXE, app_utils.LEGACY_RUNTIME_LAUNCHER_EXE):
             return 'runtime'
-        if exe_name == LAUNCHER_EXE:
+        if exe_name in (LAUNCHER_EXE, app_utils.LEGACY_LAUNCHER_EXE):
             return 'launcher'
         return None
 
     @staticmethod
     def detect_installed_launcher_type() -> LauncherType | None:
         """检测当前已安装的启动器类型，优先返回集成启动器。"""
-        work_dir = Path(os_utils.get_work_dir())
-        if (work_dir / RUNTIME_LAUNCHER_EXE).exists():
+        if app_utils.find_launcher_path('runtime') is not None:
             return 'runtime'
-        if (work_dir / LAUNCHER_EXE).exists():
+        if app_utils.find_launcher_path('launcher') is not None:
             return 'launcher'
         return None
 
     @staticmethod
     def is_launcher_installed(launcher_type: LauncherType) -> bool:
         """检查指定类型的启动器是否已安装。"""
-        launcher_path = Path(os_utils.get_work_dir()) / UpdateService.get_launcher_exe_name(
-            launcher_type
-        )
-        return launcher_path.exists()
+        return app_utils.find_launcher_path(launcher_type) is not None
 
     def get_launcher_download_param(
         self,
@@ -149,9 +145,8 @@ class UpdateService:
         staging: bool = False,
     ) -> CommonDownloaderParam:
         """构造启动器更新包的下载参数。"""
-        zip_file_name = (
-            f'{self.project_config.project_name}-{self._get_launcher_zip_suffix(launcher_type)}'
-        )
+        prefix = getattr(self.project_config, 'launcher_asset_prefix', self.project_config.project_name)
+        zip_file_name = f'{prefix}-{self._get_launcher_zip_suffix(launcher_type)}'
         target_dir = (
             self.get_launcher_staging_dir(launcher_type, target_version)
             if staging
@@ -222,9 +217,18 @@ class UpdateService:
     def restore_interrupted_launcher_update(self) -> None:
         """启动时回滚中断的更新，或清理上次成功更新保留的备份。"""
         work_dir = Path(os_utils.get_work_dir())
+        # 旧名称的安装若在更新中断后升级源码，先恢复原有启动入口。
+        for name in (app_utils.LEGACY_LAUNCHER_EXE, app_utils.LEGACY_RUNTIME_LAUNCHER_EXE):
+            old_exe = work_dir / name
+            old_backup = old_exe.with_suffix('.bak.exe')
+            if old_backup.is_file() and (not old_exe.is_file() or old_exe.stat().st_size == 0):
+                old_backup.replace(old_exe)
         for launcher_type in ('launcher', 'runtime'):
             exe_path = work_dir / self.get_launcher_exe_name(launcher_type)
             backup_path = work_dir / self._get_launcher_backup_name(launcher_type)
+            if not exe_path.exists() and not backup_path.exists():
+                # 尚未升级启动器名称的安装也可能留下成功更新的运行环境备份。
+                exe_path = app_utils.find_launcher_path(launcher_type) or exe_path
             current_valid = exe_path.is_file() and exe_path.stat().st_size > 0
             has_backup = backup_path.exists()
             if launcher_type == 'runtime':

@@ -392,14 +392,14 @@ except Exception:
     import webbrowser
 
     stack_trace = traceback.format_exc()
-    _init_error = f"启动一条龙失败，报错信息如下:\n{stack_trace}"
+    _init_error = f"启动蕾米埃尔小助手失败，报错信息如下:\n{stack_trace}"
 
 
 # 初始化应用程序，并启动主窗口
 def main() -> None:
     if _init_error is not None:
         # 显示错误弹窗，询问用户是否打开排障文档
-        error_message = f"启动一条龙失败,报错信息如下:\n{stack_trace}\n\n是否打开排障文档查看解决方案?"
+        error_message = f"启动蕾米埃尔小助手失败,报错信息如下:\n{stack_trace}\n\n是否打开排障文档查看解决方案?"
         # MB_ICONERROR | MB_OKCANCEL = 0x10 | 0x01 = 0x11
         # 返回值: IDOK = 1, IDCANCEL = 2
         result = ctypes.windll.user32.MessageBoxW(0, error_message, "错误", 0x11)

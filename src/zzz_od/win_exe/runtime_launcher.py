@@ -11,7 +11,7 @@ if not _SRC_DIR.is_dir():
     ctypes.windll.user32.MessageBoxW(
         None,
         f"缺少 src 目录：\n{_SRC_DIR}\n\n请重新解压完整的 WithRuntime 压缩包。",
-        "OneDragon 集成启动器",
+        "蕾米埃尔小助手集成启动器",
         0x10,  # MB_ICONERROR
     )
     sys.exit(1)
@@ -21,7 +21,7 @@ class ZLauncher(RuntimeLauncher):
     """绝区零启动器"""
 
     def __init__(self) -> None:
-        RuntimeLauncher.__init__(self, "绝区零 一条龙 启动器", __version__)
+        RuntimeLauncher.__init__(self, "蕾米埃尔小助手 启动器", __version__)
 
     def _do_run_onedragon(self, launch_args: list[str]) -> None:
         from zzz_od.application.zzz_application_launcher import main

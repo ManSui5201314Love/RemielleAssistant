@@ -831,7 +831,7 @@ class ZzzBackendContext:
         return self.run_slot._start(source, op_factory=op_factory, display_name=display_name)
 
     def run_one_dragon(self, source: str) -> tuple[bool, Future | None]:
-        """按当前一条龙配置启动完整一条龙运行(app 路径,经 ``_start_app``)。"""
+        """按当前蕾米埃尔小助手配置启动完整蕾米埃尔小助手运行(app 路径,经 ``_start_app``)。"""
         self._ensure_ready()
         return self._start_app(source, application_const.ONE_DRAGON_APP_ID, application_const.DEFAULT_GROUP_ID)
 

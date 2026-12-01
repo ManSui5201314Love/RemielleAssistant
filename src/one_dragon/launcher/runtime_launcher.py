@@ -25,7 +25,7 @@ class RuntimeLauncher(ExeLauncher):
         from one_dragon.utils.i18_utils import gt
         from one_dragon.utils.log_utils import log
         from one_dragon.version import __version__
-        log.info(f"OneDragon 集成启动器 {__version__}")
+        log.info(f"蕾米埃尔小助手集成启动器 {__version__}")
 
         env_context = OneDragonEnvContext()
         env_config = env_context.env_config
@@ -110,7 +110,7 @@ class RuntimeLauncher(ExeLauncher):
         ctypes.windll.user32.MessageBoxW(
             None,
             f"启动失败，报错信息如下:\n{error_info}",
-            "OneDragon 集成启动器",
+            "蕾米埃尔小助手集成启动器",
             0x10,  # MB_ICONERROR
         )
         sys.exit(1)
@@ -133,7 +133,7 @@ class RuntimeLauncher(ExeLauncher):
             self._show_fatal_error(traceback.format_exc())
 
     def _do_run_onedragon(self, launch_args: list[str]) -> None:
-        """运行一条龙模式，子类实现"""
+        """运行蕾米埃尔小助手模式，子类实现"""
         pass
 
     def _do_run_gui(self) -> None:

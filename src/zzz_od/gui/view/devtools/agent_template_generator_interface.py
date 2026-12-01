@@ -723,7 +723,7 @@ class AgentTemplateGeneratorInterface(VerticalScrollInterface):
                 return
 
     def _switch_window(self) -> None:
-        """游戏在前台时切到一条龙，否则切回游戏。"""
+        """游戏在前台时切到蕾米埃尔小助手，否则切回游戏。"""
         controller = self.ctx.controller
         if controller is not None and controller.game_win.is_win_active:
             self._bring_main_window()

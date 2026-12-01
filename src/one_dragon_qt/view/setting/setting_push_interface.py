@@ -94,7 +94,7 @@ class SettingPushInterface(VerticalScrollInterface):
         self.title_opt = TextSettingCard(
             icon=FluentIcon.MESSAGE,
             title='自定义通知标题',
-            input_placeholder='一条龙运行通知'
+            input_placeholder='蕾米埃尔小助手运行通知'
         )
         content_widget.add_widget(self.title_opt)
 

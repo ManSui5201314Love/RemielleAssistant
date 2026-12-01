@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -47,7 +48,7 @@ WEEKDAYS = ('周一', '周二', '周三', '周四', '周五', '周六', '周日'
 
 def available_targets(ctx: ZContext) -> dict[str, str]:
     """只提供现有运行系统允许用户启动的应用。"""
-    result = {ONE_DRAGON_APP_ID: '一条龙'}
+    result = {ONE_DRAGON_APP_ID: '蕾米埃尔小助手 · 日常任务'}
     for app_id in ctx.run_context.standalone_apps:
         if app_id == ONE_DRAGON_APP_ID:
             continue
@@ -73,7 +74,7 @@ class ScheduleEditor(MessageBoxBase):
         form.setContentsMargins(0, 0, 0, 0)
         form.setSpacing(10)
         self.name_edit: LineEdit = LineEdit(self)
-        self.name_edit.setPlaceholderText('例如：晚间一条龙')
+        self.name_edit.setPlaceholderText('例如：晚间日常')
         self.account_combo: ComboBox = ComboBox(self)
         for instance in ctx.one_dragon_config.instance_list:
             self.account_combo.addItem(instance.name, userData=instance.idx)
@@ -212,6 +213,7 @@ class ScheduleTaskCard(CardWidget):
     def __init__(self, page: ScheduleInterface, task: ScheduleTask) -> None:
         super().__init__(page)
         self.task: ScheduleTask = task
+        self.page: ScheduleInterface = page
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 14, 18, 14)
         layout.setSpacing(8)
@@ -225,14 +227,12 @@ class ScheduleTaskCard(CardWidget):
         target = targets.get(task.app_id, f'目标不可用（{task.app_id}）')
         period = {'daily': '每天', 'weekly': '每周 ' + '、'.join(WEEKDAYS[day - 1] for day in task.weekdays),
                   'once': task.date or ''}[task.repeat]
-        label = BodyLabel(f'{account}  ·  {target}\n{period} {task.time}  ·  忙碌时{"排队" if task.busy_policy == "queue" else "跳过"}', self)
-        label.setWordWrap(True)
-        layout.addWidget(label)
-        next_run = page.controller.service.next_run(task, datetime.now())
-        next_text = next_run.strftime('%m-%d %H:%M') if next_run else ('已停用' if not task.enabled else '无后续时间')
-        self.status_label: CaptionLabel = CaptionLabel(
-            f'下次：{next_text}  ·  最近：{STATUS_TEXT.get(task.last_status, task.last_status or "尚未运行")}\n'
-            f'{task.last_message or "暂无运行记录"}', self)
+        self.summary_label: BodyLabel = BodyLabel(
+            f'{account}  ·  {target}\n{period} {task.time}  ·  忙碌时{"排队" if task.busy_policy == "queue" else "跳过"}', self
+        )
+        self.summary_label.setWordWrap(True)
+        layout.addWidget(self.summary_label)
+        self.status_label: CaptionLabel = CaptionLabel('', self)
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
         actions = FlowLayout(needAni=False)
@@ -250,8 +250,21 @@ class ScheduleTaskCard(CardWidget):
             button.clicked.connect(callback)
             actions.addWidget(button)
             self.buttons[text] = button
+        self.refresh_state()
+
+    def refresh_state(self) -> None:
+        """只更新时间与运行按钮，不销毁用户正在操作的卡片。"""
+        task = self.task
+        next_run = self.page.controller.service.next_run(task, datetime.now())
+        next_text = next_run.strftime('%m-%d %H:%M') if next_run else ('已停用' if not task.enabled else '无后续时间')
+        self.status_label.setText(
+            f'下次：{next_text}  ·  最近：{STATUS_TEXT.get(task.last_status, task.last_status or "尚未运行")}\n'
+            f'{task.last_message or "暂无运行记录"}'
+        )
         self.buttons['取消排队'].setEnabled(task.last_status == 'queued')
-        self.buttons['立即运行'].setEnabled(task.id != page.controller.service.running_task_id and task.last_status != 'queued')
+        self.buttons['立即运行'].setEnabled(
+            task.id != self.page.controller.service.running_task_id and task.last_status != 'queued'
+        )
 
 
 class ScheduleInterface(BaseInterface):
@@ -262,6 +275,7 @@ class ScheduleInterface(BaseInterface):
         self.ctx: ZContext = ctx
         self.controller: Any = controller
         self.cards: list[ScheduleTaskCard] = []
+        self._card_snapshot: tuple | None = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = ScrollArea(self)
@@ -325,16 +339,25 @@ class ScheduleInterface(BaseInterface):
         return result
 
     def refresh(self) -> None:
-        while self.cards_layout.count():
-            widget = self.cards_layout.takeAt(0).widget()
-            if widget is not None:
-                widget.hide()
-                widget.deleteLater()
         tasks = self.controller.service.tasks
         self.new_button.setEnabled(getattr(self.ctx, 'ready_for_application', True))
-        self.cards = [ScheduleTaskCard(self, task) for task in tasks]
+        snapshot = (
+            tasks,
+            tuple((instance.idx, instance.name) for instance in self.ctx.one_dragon_config.instance_list),
+            tuple(available_targets(self.ctx).items()),
+        )
+        if snapshot != self._card_snapshot:
+            while self.cards_layout.count():
+                widget = self.cards_layout.takeAt(0).widget()
+                if widget is not None:
+                    widget.hide()
+                    widget.deleteLater()
+            self.cards = [ScheduleTaskCard(self, task) for task in tasks]
+            for card in self.cards:
+                self.cards_layout.addWidget(card)
+            self._card_snapshot = deepcopy(snapshot)
         for card in self.cards:
-            self.cards_layout.addWidget(card)
+            card.refresh_state()
         self.empty_label.setVisible(not tasks)
         run = self.ctx.run_context
         self.running_label.setText(f'当前状态：{run.run_status_text}  ·  排队 {self.controller.service.pending_count} 项')

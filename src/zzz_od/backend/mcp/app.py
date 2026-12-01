@@ -379,7 +379,7 @@ def create_mcp_server(backend: ZzzBackendContext, name: str = "zzz_od") -> MCPSe
 
     # 运行类 / 查询类工厂 tool:annotations(含 title)在注册时传(函数定义在 service_app.py)
     mcp.tool(annotations=ToolAnnotations(title="打开游戏"))(make_open_game(backend))
-    mcp.tool(annotations=ToolAnnotations(title="运行一条龙"))(make_run_one_dragon(backend))
+    mcp.tool(annotations=ToolAnnotations(title="运行蕾米埃尔小助手"))(make_run_one_dragon(backend))
     mcp.tool(annotations=ToolAnnotations(title="运行独立应用"))(make_run_standalone_app(backend))
     mcp.tool(annotations=ToolAnnotations(read_only_hint=True, title="列出可运行应用"))(make_list_applications(backend))
     mcp.tool(annotations=ToolAnnotations(read_only_hint=True, title="读取预备编队列表"))(make_get_predefined_teams(backend))

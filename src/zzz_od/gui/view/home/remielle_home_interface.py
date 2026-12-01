@@ -17,7 +17,6 @@ from qfluentwidgets import (
     SimpleCardWidget,
     SubtitleLabel,
     TitleLabel,
-    TransparentPushButton,
     isDarkTheme,
     qconfig,
 )
@@ -34,6 +33,7 @@ from zzz_od.gui.dialog.pre_flight_check_dialog import (
 )
 from zzz_od.gui.widgets.remielle_hero_card import RemielleHeroCard
 from zzz_od.gui.widgets.remielle_mascot import RemielleMascot
+from zzz_od.gui.widgets.remielle_task_row import RemielleTaskRow
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
@@ -88,16 +88,18 @@ class RemielleHomeInterface(BaseInterface):
         hero_layout = QHBoxLayout(hero)
         hero_layout.setContentsMargins(24, 16, 16, 16)
         text = QVBoxLayout()
+        text.setSpacing(10)
+        text.addStretch(1)
         self.status_label: CaptionLabel = CaptionLabel('正在读取运行状态', hero)
         text.addWidget(self.status_label)
         text.addWidget(TitleLabel('蕾米埃尔小助手', hero))
         description = BodyLabel('把日常交给我，留些时间给喜欢的事。', hero)
         description.setWordWrap(True)
         text.addWidget(description)
-        self.start_button: PrimaryPushButton = PrimaryPushButton(text='启动一条龙', parent=hero, icon=FluentIcon.PLAY)
+        self.start_button: PrimaryPushButton = PrimaryPushButton(text='开始运行', parent=hero, icon=FluentIcon.PLAY)
         self.start_button.clicked.connect(self._start_one_dragon)
-        text.addWidget(self.start_button, 0, Qt.AlignmentFlag.AlignLeft)
         links = QHBoxLayout()
+        links.addWidget(self.start_button)
         for title, target in [('查看任务', 'tasks_interface'), ('定时计划', 'schedule_interface')]:
             button = PushButton(title, hero)
             button.clicked.connect(lambda checked=False, name=target: self.navigate(name))
@@ -107,6 +109,7 @@ class RemielleHomeInterface(BaseInterface):
         credit = HyperlinkButton('https://www.taptap.cn/moment/829776654774569802?group_id=330333',
                                  'Q 版形象：绝区零官方表情包', hero)
         text.addWidget(credit, 0, Qt.AlignmentFlag.AlignLeft)
+        text.addStretch(1)
         hero_layout.addLayout(text, 1)
         self.mascot: RemielleMascot = RemielleMascot(hero)
         hero_layout.addWidget(self.mascot)
@@ -117,16 +120,16 @@ class RemielleHomeInterface(BaseInterface):
         self.stats_grid: QGridLayout = QGridLayout()
         self.stats_grid.setSpacing(12)
         layout.addLayout(self.stats_grid)
-        self.plan_card, plan_layout = self._card('一条龙将执行')
+        self.plan_card, plan_layout = self._card('即将执行的任务')
         self.weekly_text: CaptionLabel = CaptionLabel('', self.plan_card)
         plan_layout.addWidget(self.weekly_text)
         self.plan_text: BodyLabel = BodyLabel('正在读取任务配置', self.plan_card)
         self.plan_text.setWordWrap(True)
         plan_layout.addWidget(self.plan_text)
-        self.plan_rows: dict[str, TransparentPushButton] = {}
+        self.plan_rows: dict[str, RemielleTaskRow] = {}
         self._plan_signature: tuple = ()
         self._plan_rows_layout: QVBoxLayout = QVBoxLayout()
-        self._plan_rows_layout.setSpacing(4)
+        self._plan_rows_layout.setSpacing(2)
         plan_layout.addLayout(self._plan_rows_layout)
         self.side: QWidget = QWidget(self.view)
         side_layout = QVBoxLayout(self.side)
@@ -342,7 +345,7 @@ class RemielleHomeInterface(BaseInterface):
         self._set_plan_rows(rows)
         self.plan_text.setText('部分任务记录暂不可用，可点击任务查看。' if errors else
                                ('按任务页中的顺序执行，点击可查看详情与设置。' if rows else
-                                '还没有启用任务。前往「任务」开启需要的一条龙项目。'))
+                                '还没有启用任务。前往「任务」开启需要的项目。'))
         self.weekly_text.setText(f'周常进度  {weekly_done} / {weekly_total}' if weekly_total else '当前未启用有周常记录的任务')
         self.stats[1].value.setText(f'{daily_done} / {daily_total}')
         self.stats[1].note.setText('已启用且有每日记录的任务；不代表游戏活跃度')
@@ -363,10 +366,7 @@ class RemielleHomeInterface(BaseInterface):
             icon = FluentIcon.ACCEPT if code == AppRunRecord.STATUS_SUCCESS else (
                 FluentIcon.CLOSE if code == AppRunRecord.STATUS_FAIL else FluentIcon.PLAY
             )
-            button = TransparentPushButton(icon=icon, text=f'{name}    ·    {status}', parent=self.plan_card)
-            button.setFixedHeight(42)
-            button.setStyleSheet('text-align: left; padding-left: 10px;')
-            button.setToolTip(f'{name}：{status}，点击查看任务')
+            button = RemielleTaskRow(name, status, icon, self.plan_card)
             button.clicked.connect(lambda checked=False, key=app_id: self._open_task(key))
             self._plan_rows_layout.addWidget(button)
             self.plan_rows[app_id] = button

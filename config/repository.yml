@@ -5,22 +5,11 @@ repositories:
     main:
       label: 主分支
       desc: 选择后请点击同步最新代码
-    test:
-      label: 测试分支
-      desc: 选择后请点击同步最新代码
   options:
     github:
       label: GitHub
-      url: "https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon.git"
+      url: "https://github.com/ManSui5201314Love/RemielleAssistant.git"
       use_proxy: true
-    cnb:
-      label: CNB
-      url: "https://cnb.cool/OneDragon-Anything/ZenlessZoneZero-OneDragon.git"
-      use_proxy: false
-    gitee:
-      label: Gitee
-      url: "https://gitee.com/OneDragon-Anything/ZenlessZoneZero-OneDragon.git"
-      use_proxy: false
 env_source:
   default: cnb
   options:
@@ -78,8 +67,7 @@ resource_download:
     en: github
   repos:
     main:
-      github: "https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/releases"
-      cnb: "https://cnb.cool/OneDragon-Anything/ZenlessZoneZero-OneDragon/-/releases"
+      github: "https://github.com/ManSui5201314Love/RemielleAssistant/releases"
     env:
       github: "https://github.com/OneDragon-Anything/OneDragon-Env/releases"
       cnb: "https://cnb.cool/OneDragon-Anything/OneDragon-Env/-/releases"
@@ -123,16 +111,16 @@ resource_download:
         - labels.csv
 regions:
   china_cnb:
-    label: 中国 - CNB
-    repository: cnb
+    label: 中国 - CNB 资源
+    repository: github
     values:
       env_source: "https://cnb.cool/OneDragon-Anything/OneDragon-Env/-/releases/download"
       pip_source: "https://mirrors.aliyun.com/pypi/simple"
       proxy_type: "None"
       resource_source: cnb
   china_gitee:
-    label: 中国 - Gitee
-    repository: gitee
+    label: 中国 - Gitee 资源
+    repository: github
     values:
       env_source: "https://gitee.com/OneDragon-Anything/OneDragon-Env/releases/download"
       pip_source: "https://mirrors.aliyun.com/pypi/simple"

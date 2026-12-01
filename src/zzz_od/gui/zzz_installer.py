@@ -35,7 +35,7 @@ if __name__ == '__main__':
     _ctx = OneDragonEnvContext()
     _ctx.installer_dir = str(installer_dir)
     detect_and_set_default_language()
-    w = ZInstallerWindow(_ctx, gt(f'{_ctx.project_config.project_name}-installer'))
+    w = ZInstallerWindow(_ctx, f'{_ctx.project_config.display_name} · {gt("安装器")}')
     w.show()
     app.exec()
     _ctx.after_app_shutdown()

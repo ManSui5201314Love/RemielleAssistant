@@ -5,10 +5,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
+    CaptionLabel,
     FluentIcon,
+    IconWidget,
     PushButton,
     ScrollArea,
     SimpleCardWidget,
@@ -21,6 +24,35 @@ from one_dragon_qt.widgets.base_interface import BaseInterface
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
+
+
+class ToolEntryButton(PushButton):
+    """整张卡片承载入口，鼠标与键盘都可以打开原页面。"""
+
+    def __init__(self, name: str, description: str, icon: FluentIcon,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent=parent)
+        self.setMinimumHeight(88)
+        self.setAccessibleName(name)
+        self.setToolTip(description)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(16, 14, 16, 14)
+        row.setSpacing(14)
+        picture = IconWidget(icon, self)
+        picture.setFixedSize(26, 26)
+        text = QWidget(self)
+        column = QVBoxLayout(text)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(4)
+        column.addWidget(BodyLabel(name, text))
+        caption = CaptionLabel(description, text)
+        caption.setWordWrap(True)
+        column.addWidget(caption)
+        arrow = IconWidget(FluentIcon.CHEVRON_RIGHT, self)
+        arrow.setFixedSize(12, 12)
+        for widget, stretch in ((picture, 0), (text, 1), (arrow, 0)):
+            widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            row.addWidget(widget, stretch)
 
 
 class RemielleToolsInterface(BaseInterface):
@@ -42,7 +74,22 @@ class RemielleToolsInterface(BaseInterface):
         layout.setSpacing(16)
         layout.addWidget(TitleLabel('工具箱', content))
         layout.addWidget(BodyLabel('游戏辅助、运行配置与资源管理。', content))
-        self.buttons: dict[str, PushButton] = {}
+        self.buttons: dict[str, ToolEntryButton] = {}
+        self._grids: list[QGridLayout] = []
+        self._columns: int = 0
+        icons = {
+            'game_assistant_interface': FluentIcon.GAME,
+            'standalone_interface': FluentIcon.APPLICATION,
+            'zzz_charge_plan_interface': FluentIcon.CALENDAR,
+            'predefined_team_interface': FluentIcon.PEOPLE,
+            'mouse_sensitivity_checker_interface': FluentIcon.MOVE,
+            'plugin_interface': FluentIcon.APPLICATION,
+            'resource_manager_interface': FluentIcon.DOWNLOAD,
+            'app_accounts_interface': FluentIcon.PEOPLE,
+            'home_interface': FluentIcon.PHOTO,
+            'like_interface': FluentIcon.INFO,
+            'app_devtools_interface': FluentIcon.DEVELOPER_TOOLS,
+        }
         groups = [
             ('游戏与任务', [('游戏助手', '战斗、空洞与其他游戏辅助', 'game_assistant_interface'),
                         ('独立应用', '单独运行已注册应用', 'standalone_interface'),
@@ -53,7 +100,7 @@ class RemielleToolsInterface(BaseInterface):
                         ('资源管理', '模型、模板与资源下载', 'resource_manager_interface'),
                         ('账号管理', '账号切换与多账号配置', 'app_accounts_interface'),
                         ('壁纸模式', '保留已有壁纸与背景配置', 'home_interface'),
-                        ('支持上游', '原项目说明与支持入口', 'like_interface'),
+                        ('关于与鸣谢', '项目说明、帮助与原始作者署名', 'like_interface'),
                         ('开发工具', '仅开发者模式显示', 'app_devtools_interface')]),
         ]
         for heading, entries in groups:
@@ -61,17 +108,13 @@ class RemielleToolsInterface(BaseInterface):
             grid = QGridLayout()
             grid.setSpacing(12)
             for index, (name, detail, route) in enumerate(entries):
-                card = SimpleCardWidget(content)
-                row = QVBoxLayout(card)
-                row.setContentsMargins(16, 12, 16, 12)
-                button = PushButton(name, card)
+                button = ToolEntryButton(name, detail, icons[route], content)
                 button.clicked.connect(lambda _checked=False, target=route: self.open_route(target))
-                caption = BodyLabel(detail, card)
-                caption.setWordWrap(True)
-                row.addWidget(button)
-                row.addWidget(caption)
-                grid.addWidget(card, index // 2, index % 2)
+                grid.addWidget(button, index // 2, index % 2)
                 self.buttons[route] = button
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 1)
+            self._grids.append(grid)
             layout.addLayout(grid)
         pip = SimpleCardWidget(content)
         pip_row = QHBoxLayout(pip)
@@ -101,8 +144,22 @@ class RemielleToolsInterface(BaseInterface):
             button.on_click()
 
     def on_interface_shown(self) -> None:
-        self.buttons['app_devtools_interface'].parentWidget().setVisible(self.ctx.env_config.developer_mode)
+        self.buttons['app_devtools_interface'].setVisible(self.ctx.env_config.developer_mode)
         button = getattr(self.window(), 'pip_btn', None)
         self.pip_switch.blockSignals(True)
         self.pip_switch.setChecked(bool(button and button.active))
         self.pip_switch.blockSignals(False)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        columns = 2 if self.width() >= 720 else 1
+        if columns == self._columns:
+            return
+        self._columns = columns
+        for grid in self._grids:
+            buttons = [grid.itemAt(index).widget() for index in range(grid.count())]
+            for button in buttons:
+                grid.removeWidget(button)
+            for index, button in enumerate(buttons):
+                grid.addWidget(button, index // columns, index % columns)
+            grid.setColumnStretch(1, 1 if columns == 2 else 0)

@@ -1,14 +1,15 @@
-import os
-
-from PySide6.QtGui import QImage, Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
-from qfluentwidgets import FluentIcon, HyperlinkCard, ImageLabel
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QVBoxLayout, QWidget
+from qfluentwidgets import (
+    BodyLabel,
+    FluentIcon,
+    HyperlinkCard,
+    SubtitleLabel,
+    TitleLabel,
+)
 
 from one_dragon.base.operation.one_dragon_env_context import OneDragonEnvContext
-from one_dragon.utils import cv2_utils, os_utils
-from one_dragon.utils.i18_utils import gt
-from one_dragon_qt.widgets.cv2_image import Cv2Image
-from one_dragon_qt.widgets.scroll_credits import ScrollCreditsWidget
+from one_dragon.version import __version__
 from one_dragon_qt.widgets.vertical_scroll_interface import VerticalScrollInterface
 
 
@@ -17,77 +18,48 @@ class LikeInterface(VerticalScrollInterface):
     def __init__(self, ctx: OneDragonEnvContext, parent=None):
         VerticalScrollInterface.__init__(self, object_name='like_interface',
                                          parent=parent, content_widget=None,
-                                         nav_text_cn='点赞', nav_icon=FluentIcon.HEART)
+                                         nav_text_cn='关于与鸣谢', nav_icon=FluentIcon.INFO)
         self.ctx: OneDragonEnvContext = ctx
 
     def get_content_widget(self) -> QWidget:
-        # 主容器
         main_widget = QWidget()
-        main_layout = QHBoxLayout(main_widget)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(40)
-
-        # 左侧栏
-        left_widget = QWidget()
-        left_layout = QVBoxLayout(left_widget)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-
-        star_opt = HyperlinkCard(icon=FluentIcon.HOME, title='Star', text=gt('前往'),
-                                 content=gt('GitHub主页右上角点一个星星是最简单直接的'),
-                                 url=self.ctx.project_config.github_homepage)
-        star_opt.setFixedHeight(50)
-        left_layout.addWidget(star_opt)
-
-        help_opt = HyperlinkCard(icon=FluentIcon.HELP, title='访问GitHub指南', text=gt('前往'),
-                                 content=gt('没法访问GitHub可以查看帮助文档'),
-                                 url='https://one-dragon.com/other/zh/visit_github.html')
-        help_opt.setFixedHeight(50)
-        left_layout.addWidget(help_opt)
-
-        cafe_opt = HyperlinkCard(icon=FluentIcon.CAFE, title='赞赏', text=gt('前往'),
-                                 content=gt('如果喜欢本项目，你也可以为作者赞助一点维护费用~'),
-                                 url='https://one-dragon.com/like/like.html')
-        cafe_opt.setFixedHeight(50)
-        left_layout.addWidget(cafe_opt)
-
-        # 左侧图片和遥测说明容器
-        left_content_widget = QWidget()
-        left_content_layout = QVBoxLayout(left_content_widget)
-        left_content_layout.setContentsMargins(0, 0, 0, 0)
-        left_content_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
-        left_content_layout.setSpacing(20)
-
-        img_label = ImageLabel()
-        img = cv2_utils.read_image(os_utils.get_resource_path('assets', 'ui', 'sponsor_wechat.png'))
-        image = Cv2Image(img) if img is not None else QImage()
-        img_label.setImage(image)
-        img_label.setFixedWidth(250)
-        img_label.setFixedHeight(250)
-        left_content_layout.addWidget(img_label, alignment=Qt.AlignmentFlag.AlignHCenter)
-
-        # 添加遥测说明文字
-        telemetry_label = QLabel(gt('我们匿名收集你的信息用于改进我们的产品，感谢您的参与！'))
-        telemetry_label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
-        telemetry_label.setStyleSheet("""
-            QLabel {
-                color: #666666;
-                font-size: 12px;
-                padding: 10px;
-                background-color: transparent;
-            }
-        """)
-        left_content_layout.addWidget(telemetry_label)
-
-        left_layout.addWidget(left_content_widget)
-        left_layout.addStretch(1)
-
-        # 右侧栏 - 滚动字幕
-        scroll_credits = ScrollCreditsWidget(self.ctx)
-        scroll_credits.setMinimumWidth(400)
-
-        # 添加到主布局
-        main_layout.addWidget(left_widget, 1)
-        main_layout.addWidget(scroll_credits, 2)
-
+        main_layout = QVBoxLayout(main_widget)
+        main_layout.setContentsMargins(20, 18, 20, 24)
+        main_layout.setSpacing(14)
+        main_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        main_layout.addWidget(TitleLabel(self.ctx.project_config.display_name, main_widget))
+        main_layout.addWidget(BodyLabel(f'绝区零日常与战斗辅助 · {__version__}', main_widget))
+        links = (
+            (FluentIcon.HOME, '项目主页', '更新记录、源码和使用说明',
+             self.ctx.project_config.github_homepage),
+            (FluentIcon.HELP, '使用指南', '配置、日常任务和定时运行',
+             self.ctx.project_config.quick_start_link),
+            (FluentIcon.FEEDBACK, '反馈问题', '提交复现步骤、截图与运行日志',
+             f'{self.ctx.project_config.github_homepage}/issues'),
+        )
+        for icon, title, content, url in links:
+            main_layout.addWidget(HyperlinkCard(
+                icon=icon, title=title, content=content, text='打开', url=url,
+                parent=main_widget,
+            ))
+        main_layout.addSpacing(8)
+        main_layout.addWidget(SubtitleLabel('开源致谢', main_widget))
+        credits = BodyLabel(
+            '感谢原始项目的开发者与贡献者提供自动化框架，感谢三月七小助手提供界面与调度设计参考。'
+            '代码继续遵循原有开源许可；人物素材的来源与署名见仓库说明。',
+            main_widget,
+        )
+        credits.setWordWrap(True)
+        main_layout.addWidget(credits)
+        references = (
+            ('原始项目', '自动化框架与游戏辅助能力',
+             'https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon'),
+            ('参考项目', '三月七小助手', 'https://github.com/moesnow/March7thAssistant'),
+            ('支持原始作者', '前往原作者的赞助说明', 'https://one-dragon.com/like/like.html'),
+        )
+        for title, content, url in references:
+            main_layout.addWidget(HyperlinkCard(
+                icon=FluentIcon.LINK, title=title, content=content, text='打开',
+                url=url, parent=main_widget,
+            ))
         return main_widget

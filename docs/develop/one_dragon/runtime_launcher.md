@@ -6,6 +6,10 @@
 
 ## 整体架构
 
+发行文件统一使用 `RemielleAssistant-` 前缀，框架包名与环境压缩包的技术名称保持兼容。
+重启时优先查找新名称启动器，继续识别已有的旧名称；仅源码环境可回到当前 Python 与 GUI 入口。
+启动失败时保留当前进程。更新恢复同时识别新旧启动器及备份，避免把有效的旧名称安装误判为损坏而回滚运行时。
+
 ### 两种启动器对比
 
 | 特性 | 原始启动器 | 集成启动器 |
@@ -37,7 +41,7 @@ LauncherBase          → 基础参数解析、run() 入口
 
 ```
 安装目录/
-├── OneDragon-RuntimeLauncher.exe    ← 启动入口
+├── RemielleAssistant-RuntimeLauncher.exe    ← 启动入口
 ├── .runtime/                        ← Python 运行时 + 冻结模块
 │   ├── module_manifest.py           ← 外部依赖清单
 │   ├── config/project.yml           ← 项目配置与运行时协议字段
@@ -147,7 +151,7 @@ LauncherBase          → 基础参数解析、run() 入口
 
 ## 界面重启
 
-代码同步完成后的“立即重启”、语言切换等入口统一通过 `app_utils.start_one_dragon()` 启动新进程。集成启动器重新运行当前 exe；源码模式运行工作目录中的 `OneDragon-Launcher.exe`。
+代码同步完成后的“立即重启”、语言切换等入口统一通过 `app_utils.start_one_dragon()` 启动新进程。集成启动器重新运行当前 exe；源码模式运行工作目录中的 `RemielleAssistant-Launcher.exe`。
 
 启动时直接传递可执行文件参数列表，以项目目录作为工作目录，并创建独立控制台，避免路径中的空格或特殊字符被命令解释器处理。仅在创建进程成功后退出当前程序；创建失败时保留当前程序并抛出异常。
 

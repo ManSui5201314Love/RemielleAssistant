@@ -5,7 +5,7 @@ from one_dragon.utils.i18_utils import gt, get_default_lang
 class WelcomeDialog(MessageBoxBase):
     """首次运行时显示的欢迎对话框"""
 
-    def __init__(self, parent=None, title="欢迎使用一条龙"):
+    def __init__(self, parent=None, title="欢迎使用蕾米埃尔小助手"):
         super().__init__(parent)
 
         self.cancelButton.hide()

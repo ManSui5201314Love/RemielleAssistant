@@ -50,7 +50,7 @@ class OneDragonRunInterface(SplitAppRunInterface):
     def __init__(
         self,
         ctx: OneDragonContext,
-        nav_text_cn: str = '一条龙运行',
+        nav_text_cn: str = '蕾米埃尔小助手运行',
         object_name: str = 'one_dragon_run_interface',
         need_multiple_instance: bool = True,
         help_url: str | None = None,

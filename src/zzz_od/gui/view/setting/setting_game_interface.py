@@ -102,7 +102,7 @@ class SettingGameInterface(VerticalScrollInterface):
         self.hdr_btn_disable = PushButton(text=gt('禁用 HDR'), icon=FluentIcon.SETTING, parent=self)
         self.hdr_btn_disable.clicked.connect(self._on_hdr_disable_clicked)
         self.hdr_btn = MultiPushSettingCard(icon=FluentIcon.SETTING, title='切换 HDR 状态',
-                                            content='仅影响手动启动游戏，一条龙启动游戏会自动禁用 HDR',
+                                            content='仅影响手动启动游戏，蕾米埃尔小助手启动游戏会自动禁用 HDR',
                                             btn_list=[self.hdr_btn_disable, self.hdr_btn_enable])
         basic_group.addSettingCard(self.hdr_btn)
 

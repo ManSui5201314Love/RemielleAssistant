@@ -390,7 +390,7 @@ class HomeInterface(BaseInterface):
         h2_layout.addStretch()
 
         # 启动游戏按钮布局
-        self.start_button = PillPushButton(FluentIcon.PLAY_SOLID, '启动一条龙')
+        self.start_button = PillPushButton(FluentIcon.PLAY_SOLID, '启动蕾米埃尔小助手')
         self.start_button.setObjectName("start_button")
         self.start_button.setFont(QFont("Microsoft YaHei", 16, QFont.Weight.Bold))
         self.start_button.setFixedHeight(48)
@@ -563,7 +563,7 @@ class HomeInterface(BaseInterface):
         self._ready = len(issues) == 0
         self._apply_button_icon()
         if self._ready:
-            self.start_button.setText('启动一条龙')
+            self.start_button.setText('启动蕾米埃尔小助手')
         else:
             self.start_button.setText(f'{len(issues)} 项待配置 ')
 
@@ -584,7 +584,7 @@ class HomeInterface(BaseInterface):
         return None
 
     def _on_start_game(self):
-        """启动一条龙按钮点击事件处理"""
+        """启动蕾米埃尔小助手按钮点击事件处理"""
         self._refresh_ready_state()
         issues = check_pre_flight(self.ctx)
         if issues:

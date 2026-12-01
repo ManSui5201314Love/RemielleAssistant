@@ -79,13 +79,13 @@ uv run --env-file .env pytest zzz-od-test/
 生成spec文件并打包
 
 ```shell
-uv run pyinstaller --onefile --windowed --uac-admin --icon="../assets/ui/installer_logo.ico" --add-data "../config/project.yml;config" --add-data "../config/repository.yml;config" ../src/zzz_od/gui/zzz_installer.py -n "OneDragon-Installer"
+uv run pyinstaller --onefile --windowed --uac-admin --icon="../assets/ui/installer_logo.ico" --add-data "../config/project.yml;config" --add-data "../config/repository.yml;config" ../src/zzz_od/gui/zzz_installer.py -n "RemielleAssistant-Installer"
 ```
 
 使用spec打包
 
 ```shell
-uv run pyinstaller --noconfirm --clean "OneDragon-Installer.spec"
+uv run pyinstaller --noconfirm --clean "RemielleAssistant-Installer.spec"
 ```
 
 ### 3.2.启动器（原始）
@@ -93,7 +93,7 @@ uv run pyinstaller --noconfirm --clean "OneDragon-Installer.spec"
 使用 spec 打包。`project.yml` 和 `repository.yml` 会随启动器写入 `resources/config`；原始启动器创建环境上下文时显式开启包内配置优先，其他入口仍读取仓库配置。
 
 ```shell
-uv run pyinstaller --noconfirm --clean "OneDragon-Launcher.spec"
+uv run pyinstaller --noconfirm --clean "RemielleAssistant-Launcher.spec"
 ```
 
 启动器的 `--version` 固定按 UTF-8 输出：版本描述含中文，按系统本地编码输出时，英文、日文、韩文等系统的本地编码无法表示这些字符，启动器会直接报错退出。旧版启动器仍按系统本地编码输出，因此版本查询先捕获原始字节，再依次尝试 UTF-8 与本地编码；不能依赖父 Python 的默认文本编码，也不要求用户关闭全局 UTF-8 模式。该路径只解析 stdout，stderr 的编码不应影响版本识别。
@@ -115,14 +115,14 @@ uv run pyinstaller --noconfirm --clean "OneDragon-Launcher.spec"
 #### 打包命令
 
 ```shell
-uv run pyinstaller --noconfirm --clean "OneDragon-RuntimeLauncher.spec"
+uv run pyinstaller --noconfirm --clean "RemielleAssistant-RuntimeLauncher.spec"
 ```
 
 #### 关键文件
 
 | 文件 | 说明 |
 |------|------|
-| `deploy/OneDragon-RuntimeLauncher.spec` | PyInstaller 打包配置 |
+| `deploy/RemielleAssistant-RuntimeLauncher.spec` | PyInstaller 打包配置 |
 | `deploy/hook_path_inject.py` | 运行时钩子，注入 `src/` 到 `sys.path` |
 | `deploy/generate_module_manifest.py` | 生成外部依赖清单 |
 | `deploy/module_manifest.py` | 自动生成的依赖清单（打包时生成） |

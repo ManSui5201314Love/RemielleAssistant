@@ -38,7 +38,7 @@ class OverlayWindow(QWidget):
         self._vision_scale_x = 1.0
         self._vision_scale_y = 1.0
 
-        self.setWindowTitle("OneDragon Overlay")
+        self.setWindowTitle("蕾米埃尔小助手 · 战斗悬浮窗")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.Tool

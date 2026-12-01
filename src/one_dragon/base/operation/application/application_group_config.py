@@ -76,7 +76,7 @@ class ApplicationGroupConfig(YamlOperator):
     def update_full_app_list(self, app_id_list: list[str]) -> None:
         """
         更新完整的应用ID列表
-        只应该被默认组使用 用于填充一条龙默认应用
+        只应该被默认组使用 用于填充蕾米埃尔小助手默认应用
 
         在 _all_apps 中保留所有已保存配置项（含未注册的），保持原有顺序。
         新注册的应用按默认顺序显示在头部，初始为禁用状态，但不立即保存。

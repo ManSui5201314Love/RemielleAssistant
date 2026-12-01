@@ -54,6 +54,9 @@
 
 每日任务、每周任务、战斗与空洞辅助等能力继续使用现有应用系统。各账号的任务配置与运行记录保持独立。
 
+任务列表支持整行进入设置，详情区收紧头部，工具箱按图标卡片排列；「关于与鸣谢」集中放置帮助与署名。
+战斗识别限制同类未完成任务的数量，减少慢识别时的历史帧排队；连招与按键时序沿用原配置。
+
 ## 开始使用
 
 需要 **Windows 10 / 11、Python 3.11 与 uv**，游戏画面按 **1920 × 1080** 配置。
@@ -107,7 +110,7 @@ $env:PYTHONPATH = 'src'
 
 ## 开发与致谢
 
-本项目在 [ZenlessZoneZero-OneDragon](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon) 的基础上继续开发，界面排布参考 [March7thAssistant](https://github.com/moesnow/March7thAssistant)。感谢原作者与所有贡献者。
+本项目在 [原始项目](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon) 的基础上继续开发，界面排布参考 [March7thAssistant](https://github.com/moesnow/March7thAssistant)。感谢原作者与所有贡献者。
 
 图像识别、自动战斗、寻路与游戏操作沿用原有实现；桌面界面重新组织，并接入可持久保存的调度与共享运行状态。现有模块名、配置键及接口继续保留，方便兼容已有配置。
 

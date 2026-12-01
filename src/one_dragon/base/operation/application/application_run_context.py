@@ -74,7 +74,7 @@ class ApplicationRunContext:
 
     Attributes:
         _application_factory_map: 应用工厂映射表，存储app_id到工厂的对应关系
-        default_group_apps: 默认进入一条龙列表的应用ID列表
+        default_group_apps: 默认进入蕾米埃尔小助手列表的应用ID列表
         standalone_apps: 允许用户在通用应用列表中选择的应用ID列表
         _run_state: 当前运行状态
         _executor: 线程池执行器，用于异步运行应用
@@ -101,7 +101,7 @@ class ApplicationRunContext:
             thread_name_prefix="one_dragon_app_run_context", max_workers=1
         )
         self.event_bus: ContextEventBus = ContextEventBus()
-        self.default_group_apps: list[str] = []  # 默认进入一条龙列表的应用ID列表
+        self.default_group_apps: list[str] = []  # 默认进入蕾米埃尔小助手列表的应用ID列表
         self.standalone_apps: list[str] = []  # 允许在通用应用列表中选择的应用ID列表
 
         # 当前运行的应用
@@ -524,7 +524,7 @@ class ApplicationRunContext:
             instance_idx: 账号实例下标
             group_id: 应用组ID，可将应用分组运行
             init_timeout: 等待初始化的超时时间(秒)
-            single_instance: 临时限制一条龙只运行指定账号，不修改持久配置
+            single_instance: 临时限制蕾米埃尔小助手只运行指定账号，不修改持久配置
 
         Returns:
             ApplicationRunResult: 应用运行结束结果。

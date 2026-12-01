@@ -19,7 +19,7 @@ class ContextLazySignal:
     @property
     def start_onedragon(self) -> bool:
         """
-        启动一条龙
+        启动蕾米埃尔小助手
         """
         return self._signals.get('start_onedragon', False)
 

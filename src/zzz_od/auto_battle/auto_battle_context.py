@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
@@ -62,6 +63,9 @@ class AutoBattleContext:
         self._check_switch_backup_lock = threading.Lock()
         self._check_end_lock = threading.Lock()
         self._check_distance_lock = threading.Lock()
+        # 提交前去重，避免慢识别/GPU 忙碌时将每一帧都堆入无界线程队列。
+        self._state_check_submit_lock = threading.Lock()
+        self._state_check_futures: dict[str, list[Future]] = {}
 
         # 识别间隔
         self._check_chain_interval: float | list[float] = 0
@@ -546,6 +550,31 @@ class AutoBattleContext:
         state_records.append(StateRecord(btn_name, finish_time))
         self.state_record_service.batch_update_states(state_records)
 
+    def _schedule_state_checks(
+        self,
+        kind: str,
+        submit_checks: Callable[[], list[Future]],
+        sync: bool,
+    ) -> list[Future]:
+        """每类最多保留一组识别；完成后由下一帧提交最新截图。
+
+        各类独立，较慢的目标/OCR 识别不会阻塞闪避。同步调用会先等待
+        上一组结束，再识别本次截图；等待期间不占用提交锁。
+        """
+        while True:
+            with self._state_check_submit_lock:
+                previous = self._state_check_futures.get(kind, [])
+                if all(future.done() for future in previous):
+                    futures = submit_checks()
+                    self._state_check_futures[kind] = futures
+                    for future in futures:
+                        future.add_done_callback(thread_utils.handle_future_result)
+                    return futures
+                if not sync:
+                    return previous
+            for future in previous:
+                future.result()
+
     def check_battle_state(
         self,
         screen: MatLike,
@@ -598,33 +627,44 @@ class AutoBattleContext:
 
         # 统一提交检测任务
         if in_battle:
-            # 闪避相关
-            audio_future = _battle_state_check_executor.submit(self.dodge_context.check_dodge_audio, screenshot_time)
-            future_list.append(audio_future)
-            if self.ctx.model_config.flash_classifier_gpu:
-                future_list.append(gpu_executor.submit(self.dodge_context.check_dodge_flash, screen, screenshot_time, audio_future))
-            else:
-                future_list.append(_battle_state_check_executor.submit(self.dodge_context.check_dodge_flash, screen, screenshot_time, audio_future))
+            # 声音和闪光作为同一帧的一组提交，避免快慢不一时混用两帧结果。
+            def submit_dodge_checks() -> list[Future]:
+                audio_future = _battle_state_check_executor.submit(self.dodge_context.check_dodge_audio, screenshot_time)
+                flash_executor = gpu_executor if self.ctx.model_config.flash_classifier_gpu else _battle_state_check_executor
+                flash_future = flash_executor.submit(self.dodge_context.check_dodge_flash, screen, screenshot_time, audio_future)
+                return [audio_future, flash_future]
+
+            future_list.extend(self._schedule_state_checks('dodge', submit_dodge_checks, sync))
 
             # 角色状态
-            future_list.append(_battle_state_check_executor.submit(self.agent_context.check_agent_related, screen, screenshot_time))
+            future_list.extend(self._schedule_state_checks('agent', lambda: [
+                _battle_state_check_executor.submit(self.agent_context.check_agent_related, screen, screenshot_time),
+            ], sync))
 
             # 目标状态
-            future_list.append(_battle_state_check_executor.submit(self.target_context.run_all_checks, screen, screenshot_time))
+            future_list.extend(self._schedule_state_checks('target', lambda: [
+                _battle_state_check_executor.submit(self.target_context.run_all_checks, screen, screenshot_time),
+            ], sync))
 
             # 快速支援
-            future_list.append(_battle_state_check_executor.submit(self.check_quick_assist, screen, screenshot_time))
-            future_list.append(_battle_state_check_executor.submit(self.check_switch_backup, screen, screenshot_time))
+            future_list.extend(self._schedule_state_checks('quick_assist', lambda: [
+                _battle_state_check_executor.submit(self.check_quick_assist, screen, screenshot_time),
+            ], sync))
+            future_list.extend(self._schedule_state_checks('switch_backup', lambda: [
+                _battle_state_check_executor.submit(self.check_switch_backup, screen, screenshot_time),
+            ], sync))
 
             # 距离
             if check_distance:
-                if self.ctx.model_config.ocr_use_gpu:
-                    future_list.append(gpu_executor.submit(self._check_distance_with_lock, screen, screenshot_time))
-                else:
-                    future_list.append(_battle_state_check_executor.submit(self._check_distance_with_lock, screen, screenshot_time))
+                executor = gpu_executor if self.ctx.model_config.ocr_use_gpu else _battle_state_check_executor
+                future_list.extend(self._schedule_state_checks('distance', lambda: [
+                    executor.submit(self._check_distance_with_lock, screen, screenshot_time),
+                ], sync))
         else:
             # 连携
-            future_list.append(_battle_state_check_executor.submit(self.check_chain_attack, screen, screenshot_time))
+            future_list.extend(self._schedule_state_checks('chain', lambda: [
+                _battle_state_check_executor.submit(self.check_chain_attack, screen, screenshot_time),
+            ], sync))
 
             # 战斗结束
             check_battle_end = check_battle_end_normal_result or check_battle_end_hollow_result or check_battle_end_defense_result
@@ -633,15 +673,11 @@ class AutoBattleContext:
                     executor = gpu_executor
                 else:
                     executor = _battle_state_check_executor
-                future_list.append(executor.submit(
+                future_list.extend(self._schedule_state_checks('battle_end', lambda: [executor.submit(
                     self._check_battle_end,
                     screen, screenshot_time,
                     check_battle_end_normal_result, check_battle_end_hollow_result, check_battle_end_defense_result
-                ))
-
-        # 统一处理结果
-        for future in future_list:
-            future.add_done_callback(thread_utils.handle_future_result)
+                )], sync))
 
         if sync:
             for future in future_list:
@@ -1189,6 +1225,10 @@ class AutoBattleContext:
         :return:
         """
         self.dodge_context.stop_context()
+
+        # 初始化尚未完成或失败时没有控制器，也没有需要释放的按键。
+        if self.ctx.controller is None:
+            return
 
         log.info('松开所有按键')
         self._release_keys()

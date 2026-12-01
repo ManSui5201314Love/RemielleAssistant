@@ -22,7 +22,7 @@ class AllInstallCard(BaseInstallCard):
             text=gt('安装指南')
         )
 
-        self.run_btn = PushButton(text=gt('启动一条龙'))
+        self.run_btn = PushButton(text=gt('启动蕾米埃尔小助手'))
         self.run_btn.clicked.connect(self._on_run_clicked)
 
         BaseInstallCard.__init__(
@@ -87,7 +87,7 @@ class AllInstallCard(BaseInstallCard):
 
     def _on_run_clicked(self) -> None:
         """
-        启动一条龙脚本
+        启动蕾米埃尔小助手脚本
         :return:
         """
         log.info('启动中...大约需要10+秒')

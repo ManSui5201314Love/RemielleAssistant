@@ -79,7 +79,7 @@ class GroupApplication(Application):
             app_id=app.app_id,
             instance_idx=self.ctx.current_instance_idx,
         )
-        # 一条龙应用默认有每日记录；非一条龙应用可以没有记录。
+        # 蕾米埃尔小助手应用默认有每日记录；非蕾米埃尔小助手应用可以没有记录。
         if run_record is not None:
             run_record.check_and_update_status()
             if run_record.is_done:

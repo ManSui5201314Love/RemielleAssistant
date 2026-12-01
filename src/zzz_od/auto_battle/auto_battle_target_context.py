@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import threading
-from concurrent.futures import ThreadPoolExecutor, Future
-from typing import List, Any, Tuple, Dict, TYPE_CHECKING
+from concurrent.futures import Future, ThreadPoolExecutor
+from copy import deepcopy
+from typing import TYPE_CHECKING, Any
 
 from cv2.typing import MatLike
 
@@ -36,11 +37,11 @@ class AutoBattleTargetContext:
         self._check_lock = threading.Lock()
 
         # 从数据定义加载所有启用的检测任务
-        self.tasks: List[DetectionTask] = [task for task in DETECTION_TASKS if task.enabled]
+        self.tasks: list[DetectionTask] = deepcopy([task for task in DETECTION_TASKS if task.enabled])
 
         # 动态初始化计时器和间隔
-        self._last_check_times: Dict[str, float] = {task.task_id: 0 for task in self.tasks}
-        self._current_intervals: Dict[str, float] = {task.task_id: task.interval for task in self.tasks}
+        self._last_check_times: dict[str, float] = {task.task_id: 0 for task in self.tasks}
+        self._current_intervals: dict[str, float] = {task.task_id: task.interval for task in self.tasks}
 
     def init_auto_op(
             self,
@@ -58,6 +59,8 @@ class AutoBattleTargetContext:
         """
         使用战斗配置文件中的值，覆盖任务的默认间隔
         """
+        # 配置切换从默认值重新覆盖，避免修改共享注册表或继承上个配队的检测频率。
+        self.tasks = deepcopy([task for task in DETECTION_TASKS if task.enabled])
         for task in self.tasks:
             if task.task_id == 'lock_on' and target_lock_interval > 0:
                 task.interval = target_lock_interval
@@ -71,7 +74,7 @@ class AutoBattleTargetContext:
                 log.info(f"已从配置加载 [异常状态] 检测间隔: {abnormal_status_interval}s")
 
         # 更新当前的计时器间隔
-        self._current_intervals: Dict[str, float] = {task.task_id: task.interval for task in self.tasks}
+        self._current_intervals: dict[str, float] = {task.task_id: task.interval for task in self.tasks}
 
     def run_all_checks(self, screen: MatLike, screenshot_time: float):
         """
@@ -83,8 +86,8 @@ class AutoBattleTargetContext:
 
         try:
             now = screenshot_time
-            records_to_update: List[StateRecord] = []
-            futures: Dict[Future, DetectionTask] = {}
+            records_to_update: list[StateRecord] = []
+            futures: dict[Future, DetectionTask] = {}
 
             # 遍历并执行所有到期的任务
             for task in self.tasks:
@@ -116,8 +119,8 @@ class AutoBattleTargetContext:
         finally:
             self._check_lock.release()
 
-    def _handle_results(self, records_list: List[StateRecord],
-                        results: List[Tuple[str, Any]],
+    def _handle_results(self, records_list: list[StateRecord],
+                        results: list[tuple[str, Any]],
                         screenshot_time: float,
                         task: DetectionTask):
         """
