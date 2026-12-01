@@ -29,7 +29,7 @@
 
 **采集 + 复现**:在 handle_interact(路由节点)加 `is_debug` 门控的 `save_screenshot`,采到各选择画面真实帧 → 离线脚本遍历 crop_first / lcs / rect 锁定根因 → 收紧 rect 到 `[855,795,1165,975]` + lcs 0.7。→ SKILL 判据 4(识别时刻截图 + 离线复现)。
 
-**进程 / 日志混淆**:初期只翻 MCP server 日志(`.debug/zzz_od_mcp/main_server.log`),没找到用户跑的痕迹 —— 用户是 GUI/一条龙跑的,日志在 `.log/log.txt`。→ SKILL 判据 1。
+**进程 / 日志混淆**:初期只翻 MCP server 日志(`.debug/zzz_od_mcp/main_server.log`),没找到用户跑的痕迹 —— 用户是 GUI/整套任务跑的,日志在 `.log/log.txt`。→ SKILL 判据 1。
 
 ## 代码可排查性改进建议(给后续改框架的人,follow-up 清单)
 

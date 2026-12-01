@@ -16,6 +16,9 @@ try:
     from one_dragon_qt.overlay.overlay_manager import OverlayManager
     from one_dragon_qt.services.styles_manager import OdQtStyleSheet
     from one_dragon_qt.view.context_event_signal import ContextEventSignal
+    from one_dragon_qt.widgets.base_interface import BaseInterface
+    from one_dragon_qt.widgets.page_stack_wrapper import PageStackWrapper
+    from one_dragon_qt.widgets.pivot_navi_interface import PivotNavigatorInterface
     from one_dragon_qt.windows.main_app_window_base import MainAppWindowBase
     from one_dragon_qt.windows.window import PhosTitleBar
     from zzz_od.context.zzz_context import ZContext
@@ -66,6 +69,7 @@ try:
         def __init__(self, ctx: ZContext, parent=None):
             """初始化主窗口类，设置窗口标题和图标"""
             self.ctx: ZContext = ctx
+            self._auxiliary_routes: set[str] = set()
 
             # 记录应用启动时间
             import time
@@ -151,97 +155,103 @@ try:
             self.schedule_controller = ScheduleController(self.ctx, self)
 
             # 主页
-            from zzz_od.gui.view.home.remielle_home_interface import RemielleHomeInterface
+            from zzz_od.gui.view.home.remielle_home_interface import (
+                RemielleHomeInterface,
+            )
             self.overview_interface = RemielleHomeInterface(self.ctx, parent=self)
             self.add_sub_interface(self.overview_interface)
 
-            from zzz_od.gui.view.tasks.remielle_tasks_navigator import RemielleTasksNavigator
+            from zzz_od.gui.view.tasks.remielle_tasks_navigator import (
+                RemielleTasksNavigator,
+            )
             self.tasks_interface = RemielleTasksNavigator(self.ctx, parent=self)
             self.add_sub_interface(self.tasks_interface)
 
-            # 一条龙
-            from zzz_od.gui.view.one_dragon.zzz_one_dragon_interface import (
-                ZOneDragonInterface,
+            from zzz_od.gui.view.one_dragon.remielle_run_interface import (
+                RemielleRunNavigator,
             )
-            run_interface = ZOneDragonInterface(self.ctx, parent=self)
-            run_interface.nav_text = gt('运行')
-            self.add_sub_interface(run_interface)
+            self.run_interface = RemielleRunNavigator(self.ctx, parent=self)
+            self.add_sub_interface(self.run_interface)
 
             from zzz_od.gui.view.schedule.schedule_interface import ScheduleInterface
             self.schedule_interface = ScheduleInterface(self.ctx, self.schedule_controller, parent=self)
             self.add_sub_interface(self.schedule_interface)
 
+            from zzz_od.gui.view.remielle_tools_interface import RemielleToolsInterface
+            self.tools_interface = RemielleToolsInterface(self.ctx, parent=self)
+            self.add_sub_interface(self.tools_interface)
+
             # 游戏助手
             from zzz_od.gui.view.game_assistant.game_assistant_interface import (
                 GameAssistantInterface,
             )
-            self.add_sub_interface(GameAssistantInterface(self.ctx, parent=self))
+            self._add_auxiliary_interface(GameAssistantInterface(self.ctx, parent=self))
 
             # 应用运行
             from zzz_od.gui.view.standalone.zzz_standalone_app_interface import (
                 ZStandaloneAppInterface,
             )
-            self.add_sub_interface(ZStandaloneAppInterface(self.ctx, parent=self))
+            self._add_auxiliary_interface(ZStandaloneAppInterface(self.ctx, parent=self))
+
+            from zzz_od.gui.view.one_dragon.charge_plan_interface import (
+                ChargePlanInterface,
+            )
+            from zzz_od.gui.view.one_dragon.mouse_sensitivity_checker_interface import (
+                MouseSensitivityCheckerInterface,
+            )
+            from zzz_od.gui.view.one_dragon.predefined_team_interface import (
+                PredefinedTeamInterface,
+            )
+            self._add_auxiliary_interface(ChargePlanInterface(self.ctx))
+            self._add_auxiliary_interface(PredefinedTeamInterface(self.ctx))
+            self._add_auxiliary_interface(MouseSensitivityCheckerInterface(self.ctx))
 
             # 保留原海报与动态壁纸入口及用户已有背景配置。
             from zzz_od.gui.view.home.home_interface import HomeInterface
             self.home_interface = HomeInterface(self.ctx, parent=self)
             self.home_interface.nav_text = gt('壁纸模式')
-            self.add_sub_interface(self.home_interface)
+            self._add_auxiliary_interface(self.home_interface)
 
             # 画中画
             from one_dragon_qt.widgets.pip_button import PipButton
             self.pip_btn = PipButton(self.ctx, parent=self)
-            self.add_nav_widget(self.pip_btn)
+            self.pip_btn.hide()
 
             # 点赞
             from one_dragon_qt.view.like_interface import LikeInterface
-            self.add_sub_interface(
-                LikeInterface(self.ctx, parent=self),
-                position=NavigationItemPosition.BOTTOM,
-            )
+            self._add_auxiliary_interface(LikeInterface(self.ctx, parent=self))
 
             # 开发工具
             from zzz_od.gui.view.devtools.app_devtools_interface import (
                 AppDevtoolsInterface,
             )
             self.devtools_interface = AppDevtoolsInterface(self.ctx, parent=self)
-            self.add_sub_interface(
-                self.devtools_interface,
-                position=NavigationItemPosition.BOTTOM,
-            )
+            self._add_auxiliary_interface(self.devtools_interface)
 
             # 插件总入口，紧挨在资源管理上面
             from one_dragon_qt.view.plugin.plugin_interface import (
                 PluginInterface,
             )
             self.plugin_interface = PluginInterface(self.ctx, self.plugin_cover_service, parent=self)
-            self.add_sub_interface(
-                self.plugin_interface,
-                position=NavigationItemPosition.BOTTOM,
-            )
+            self._add_auxiliary_interface(self.plugin_interface)
 
             # 资源管理
             from one_dragon_qt.view.resource_manager_interface import (
                 ResourceManagerInterface,
             )
-            self.add_sub_interface(
+            self._add_auxiliary_interface(
                 ResourceManagerInterface(
                     self.ctx,
                     self.download_queue,
                     parent=self,
                 ),
-                position=NavigationItemPosition.BOTTOM,
             )
 
             # 多账号管理
             from zzz_od.gui.view.accounts.app_accounts_interface import (
                 AccountsInterface,
             )
-            self.add_sub_interface(
-                AccountsInterface(self.ctx, parent=self),
-                position=NavigationItemPosition.BOTTOM,
-            )
+            self._add_auxiliary_interface(AccountsInterface(self.ctx, parent=self))
 
             # 设置
             from zzz_od.gui.view.setting.app_setting_interface import (
@@ -255,6 +265,36 @@ try:
             # 连接导航变化信号
             self.stackedWidget.currentChanged.connect(self._on_navigation_changed)
 
+        def _add_auxiliary_interface(self, interface: BaseInterface) -> None:
+            """保留原页面及路由，通过工具箱访问。"""
+            self._auxiliary_routes.add(interface.objectName())
+            self.add_sub_interface(interface)
+            self.navigationInterface.widget(interface.objectName()).hide()
+
+        def _refresh_back_navigation(self, has_secondary: bool = False) -> None:
+            current = self.stackedWidget.currentWidget()
+            auxiliary = current is not None and current.objectName() in self._auxiliary_routes
+            active = has_secondary or auxiliary
+            self._back_nav_btn.set_active(active)
+            row = self.navigationInterface.widget('back_nav_btn')
+            if row is not None:
+                row.setVisible(active)
+
+        def _update_back_btn_for_interface(self, interface: BaseInterface) -> None:
+            super()._update_back_btn_for_interface(interface)
+            self._refresh_back_navigation(self._back_nav_btn.active)
+
+        def _on_secondary_state_changed(self, has_secondary: bool) -> None:
+            self._refresh_back_navigation(has_secondary)
+
+        def _on_back_nav_clicked(self) -> None:
+            current = self.stackedWidget.currentWidget()
+            wrapper = current.stacked_widget.currentWidget() if isinstance(current, PivotNavigatorInterface) else None
+            if isinstance(wrapper, PageStackWrapper) and wrapper.is_secondary_shown:
+                super()._on_back_nav_clicked()
+            elif current is not None and current.objectName() in self._auxiliary_routes:
+                self.switchTo(self.tools_interface)
+
         def _on_navigation_changed(self, index):
             """导航变化时的处理"""
             self._last_stack_idx = index
@@ -267,7 +307,7 @@ try:
                     self.devtools_interface.objectName()
                 )
                 if nav_widget is not None:
-                    nav_widget.setVisible(self.ctx.env_config.developer_mode)
+                    nav_widget.hide()
 
         def _on_instance_active_event(self, event) -> None:
             """

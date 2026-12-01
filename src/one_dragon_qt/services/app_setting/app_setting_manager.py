@@ -141,6 +141,15 @@ class AppSettingManager(QObject):
         if handler is not None:
             handler(parent=parent, group_id=group_id, target=target)
 
+    def show_inline_setting(
+        self, app_id: str, parent: QWidget, group_id: str, target: QWidget,
+    ) -> bool:
+        """自动呈现可嵌入的整页设置；弹出式设置仍由用户点击打开。"""
+        handler = self._app_setting_map.get(app_id)
+        if handler is None:
+            return False
+        return bool(handler(parent=parent, group_id=group_id, target=target, inline_only=True))
+
     def show_notify_setting(self, parent: QWidget) -> None:
         """推入通知设置界面。"""
         from one_dragon_qt.view.setting.app_notify_setting_interface import (
@@ -305,19 +314,22 @@ class AppSettingManager(QObject):
 
     # ─── UI 分发 ──────────────────────────────────────────
 
-    def _make_interface_handler(self, get_cls: Callable[[], type]) -> Callable[..., None]:
+    def _make_interface_handler(self, get_cls: Callable[[], type]) -> Callable[..., bool]:
         """创建 INTERFACE 模式的设置回调（推入二级界面）。"""
 
-        def handler(parent: QWidget, group_id: str, target: QWidget) -> None:
-            self._push_interface(get_cls(), parent, group_id)
+        def handler(parent: QWidget, group_id: str, target: QWidget, inline_only: bool = False) -> bool:
+            return self._push_interface(get_cls(), parent, group_id)
 
         return handler
 
-    def _make_flyout_handler(self, get_cls: Callable[[], type]) -> Callable[..., None]:
+    def _make_flyout_handler(self, get_cls: Callable[[], type]) -> Callable[..., bool]:
         """创建 FLYOUT 模式的设置回调（弹窗显示）。"""
 
-        def handler(parent: QWidget, group_id: str, target: QWidget) -> None:
+        def handler(parent: QWidget, group_id: str, target: QWidget, inline_only: bool = False) -> bool:
+            if inline_only:
+                return False
             self._show_flyout(get_cls(), parent, group_id, target)
+            return True
 
         return handler
 
@@ -326,11 +338,11 @@ class AppSettingManager(QObject):
         interface_cls: type,
         parent: QWidget,
         group_id: str,
-    ) -> None:
+    ) -> bool:
         """在父级 PivotNavigatorInterface 中推入二级设置界面。"""
         pivot_navi = self._find_pivot_navigator(parent)
         if pivot_navi is None:
-            return
+            return False
 
         # 缓存键按 push 实际落点的一级页面区分：同一导航器的多个子页
         # （如插件管理页/商店页，经 enable_page_stack 各持有页面栈）必须各得
@@ -349,6 +361,7 @@ class AppSettingManager(QObject):
         pivot_navi.push_setting_interface(instance.nav_text, instance)
         if pivot_navi not in self._pushed_navis:
             self._pushed_navis.append(pivot_navi)
+        return True
 
     def _show_flyout(
         self,

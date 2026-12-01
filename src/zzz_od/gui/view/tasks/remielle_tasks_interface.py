@@ -67,6 +67,9 @@ class RemielleTasksInterface(BaseInterface):
         self._records: dict[str, AppRunRecord | None] = {}
         self._record_errors: set[str] = set()
         self._pending_result: str | None = None
+        self._page_active: bool = False
+        self.settings_content: QWidget | None = None
+        self._settings_key: tuple[int, str] | None = None
         self._run_completed.connect(
             self._on_run_completed, Qt.ConnectionType.QueuedConnection
         )
@@ -113,6 +116,8 @@ class RemielleTasksInterface(BaseInterface):
         self.meta_label: CaptionLabel = CaptionLabel('', self.detail)
         self.meta_label.setWordWrap(True)
         self.enable_switch: SwitchButton = SwitchButton('启用', self.detail)
+        self.enable_switch.setOnText('已启用')
+        self.enable_switch.setOffText('未启用')
         self.run_button: PrimaryPushButton = PrimaryPushButton(
             '运行此任务', self.detail
         )
@@ -144,7 +149,10 @@ class RemielleTasksInterface(BaseInterface):
         order.addWidget(self.up_button)
         order.addWidget(self.down_button)
         right.addLayout(order)
-        right.addStretch(1)
+        self.settings_host: QWidget = QWidget(self.detail)
+        self.settings_layout: QVBoxLayout = QVBoxLayout(self.settings_host)
+        self.settings_layout.setContentsMargins(0, 8, 0, 0)
+        right.addWidget(self.settings_host, 1)
         self.content_layout.addWidget(self.detail, 1)
         self.search.textChanged.connect(self._filter_tasks)
         self.category.currentIndexChanged.connect(self._filter_tasks)
@@ -174,6 +182,7 @@ class RemielleTasksInterface(BaseInterface):
                 return
             idx = self.ctx.current_instance_idx
             if idx != self._instance_idx:
+                self.clear_setting_content()
                 self._selected_id = None
                 self._instance_idx = idx
             instance = self.ctx.one_dragon_config.current_active_instance
@@ -330,7 +339,13 @@ class RemielleTasksInterface(BaseInterface):
 
     def _selection_changed(self, *_args: object) -> None:
         item = self.task_list.currentItem()
-        self._selected_id = item.data(Qt.ItemDataRole.UserRole) if item else None
+        selected = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if selected != self._selected_id or (
+            self._settings_key is not None
+            and self._settings_key != (self._instance_idx, selected)
+        ):
+            self.clear_setting_content()
+        self._selected_id = selected
         app = self._selected_app()
         busy = self.ctx.run_context.is_busy
         self.task_title.setText(self._name(app) if app else '请选择任务')
@@ -370,6 +385,46 @@ class RemielleTasksInterface(BaseInterface):
         )
         self.setting_button.setEnabled(bool(settable) and not busy)
         self.setting_hint.setText('' if settable else '此任务暂无设置，或设置尚未加载')
+        if self.settings_content is not None:
+            self.settings_content.setEnabled(not busy)
+        key = (self._instance_idx, self._selected_id)
+        if settable and not busy and self.isVisible() and self._settings_key != key:
+            inline = getattr(manager, 'show_inline_setting', None)
+            if callable(inline):
+                try:
+                    loaded = inline(app.app_id, self, DEFAULT_GROUP_ID, self.setting_button)
+                    self._settings_key = key if loaded else None
+                except Exception:
+                    self._settings_key = None
+                    self.setting_hint.setText('设置加载失败，可点击“设置”重试')
+                    log.exception('嵌入任务设置失败')
+        self.setting_button.setVisible(self.settings_content is None)
+
+    def show_setting_content(self, title: str, content: QWidget) -> None:
+        """在详情下方承载原有设置，左侧列表始终可用。"""
+        if content is self.settings_content:
+            return
+        self.clear_setting_content()
+        self.settings_content = content
+        self._settings_key = (self._instance_idx, self._selected_id)
+        self.settings_layout.addWidget(content)
+        content.show()
+        content.setEnabled(not self.ctx.run_context.is_busy)
+        if isinstance(content, BaseInterface) and self.isVisible():
+            content.on_interface_shown()
+
+    def clear_setting_content(self) -> None:
+        """释放旧账号或旧选择的界面，实例仍由设置管理器缓存。"""
+        self._settings_key = None
+        if self.settings_content is None:
+            return
+        content = self.settings_content
+        self.settings_content = None
+        if isinstance(content, BaseInterface):
+            content.on_interface_hidden()
+        self.settings_layout.removeWidget(content)
+        content.hide()
+        content.setParent(None)
 
     def select_task(self, app_id: str) -> bool:
         """从总览定位任务，只调整筛选与选择，不修改任务配置。"""
@@ -501,12 +556,23 @@ class RemielleTasksInterface(BaseInterface):
             self._error('打开任务设置失败')
 
     def on_interface_shown(self) -> None:
+        if self._page_active:
+            return
+        self._page_active = True
+        previous = self.settings_content
         self.refresh_status()
+        if self.settings_content is previous and isinstance(self.settings_content, BaseInterface):
+            self.settings_content.on_interface_shown()
         self._timer.start()
         self._show_pending_result()
 
     def on_interface_hidden(self) -> None:
+        if not self._page_active:
+            return
+        self._page_active = False
         self._timer.stop()
+        if isinstance(self.settings_content, BaseInterface):
+            self.settings_content.on_interface_hidden()
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)

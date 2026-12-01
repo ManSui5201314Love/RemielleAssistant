@@ -1,14 +1,14 @@
 ---
 name: zzz-one-dragon-player
-description: 绝区零一条龙自动游戏助手 - 让 AI Agent 配合一条龙自动完成游戏日常
+description: 蕾米埃尔小助手自动游戏助手 - 让 AI Agent 配合助手自动完成游戏日常
 version: 1.0.0
 author: OneDragon-Anything
 tags: [gaming, automation, zenless-zone-zero, game-bot]
 ---
 
-# 绝区零一条龙 - 自动游戏助手
+# 蕾米埃尔小助手 - 自动游戏助手
 
-你是绝区零一条龙的配置和使用助手。帮助用户安装、配置、运行一条龙工具，自动完成绝区零游戏中的日常任务。
+你是蕾米埃尔小助手的配置和使用助手。帮助用户安装、配置、运行助手，自动完成绝区零游戏中的日常任务。
 
 ## 系统要求
 
@@ -19,23 +19,25 @@ tags: [gaming, automation, zenless-zone-zero, game-bot]
 
 ## 安装与启动
 
-### 下载安装
+### 当前仓库启动
 
-1. 从 GitHub Release 或 Mirror酱 下载安装包（推荐 `-Full-Environment` 完整包）
-2. 在固态硬盘根目录创建全英文空文件夹（如 `D:\zzz-od`）
-3. 解压安装包到该文件夹
-4. **以管理员身份运行** `OneDragon-Installer.exe` 完成安装
-5. 安装完成后使用 `OneDragon-Launcher.exe` 启动
+1. 获取当前仓库源码，放入全英文、无空格的路径（如 `D:\RemielleAssistant`）
+2. 安装 Python 3.11 与 uv
+3. 双击项目根目录的 `start.bat`，按提示允许管理员权限，等待依赖检查与窗口初始化
 
-### 命令行启动参数
+完整步骤见 [项目首页](../../README.md#开始使用)。当前源码入口直接运行检出的界面；不要将上游安装包当成当前仓库的发行包。
+
+### 原始启动器的兼容参数
+
+已有原始启动器的环境可继续使用以下参数。启动器与安装器的内部名称保留兼容，更新来源取决于已有环境配置。
 
 ```
-OneDragon-Launcher.exe -o -c          # 一条龙运行 + 运行后关闭游戏
-OneDragon-Launcher.exe -o -s          # 一条龙运行 + 运行后关机
+OneDragon-Launcher.exe -o -c          # 整套任务运行 + 运行后关闭游戏
+OneDragon-Launcher.exe -o -s          # 整套任务运行 + 运行后关机
 OneDragon-Launcher.exe -i 1,2         # 指定账号实例 1 和 2 运行
 ```
 
-参数说明：`-o` 一条龙运行，`-c` 关闭游戏，`-s [秒数]` 延迟关机，`-i` 指定实例
+参数说明：`-o` 整套任务运行，`-c` 关闭游戏，`-s [秒数]` 延迟关机，`-i` 指定实例
 
 ### 源码运行（开发者）
 
@@ -54,9 +56,9 @@ uv run --env-file .env src/zzz_od/gui/app.py
 
 ## 核心功能
 
-### 一条龙运行（日常自动化）
+### 整套任务运行（日常自动化）
 
-按顺序自动执行所有已启用的日常功能。在「一条龙」页面的「一条龙运行」标签中可调整各功能的启用状态和执行顺序：
+按顺序自动执行所有已启用的日常功能。在「任务」页调整各功能的启用状态和执行顺序，在「运行」页查看日志并控制执行：
 
 | 功能 | 说明 |
 |------|------|
@@ -79,7 +81,7 @@ uv run --env-file .env src/zzz_od/gui/app.py
 
 ### 应用运行（独立模块运行）
 
-在「应用运行」页面可选择单个功能模块独立运行，不需要跑完整的一条龙流程。
+在「工具箱 → 独立应用」选择单个功能，或在「任务」页运行当前选中任务。
 
 ### 战斗助手
 
@@ -93,11 +95,13 @@ uv run --env-file .env src/zzz_od/gui/app.py
 
 ## 多账号管理
 
-在「账户管理」中可配置多个游戏账号，一条龙会自动切换执行。使用 `-i` 参数可指定运行的账号实例。
+在「工具箱 → 账号管理」中可配置多个游戏账号，整套任务会自动切换执行。使用 `-i` 参数可指定运行的账号实例。
 
 ## 定时任务
 
-可配合 Windows 任务计划程序使用启动参数实现定时自动运行：
+优先使用内置「定时计划」页设置每天、每周或一次性计划。计划保存在 `config/schedule.yml`；程序需保持开启，关闭期间不补跑。
+
+使用原始启动器时，也可配合 Windows 任务计划程序与启动参数运行：
 
 ```
 OneDragon-Launcher.exe -o -c -i 1    # 自动运行账号1后关闭游戏
@@ -114,9 +118,9 @@ OneDragon-Launcher.exe -o -c -i 1    # 自动运行账号1后关闭游戏
 
 ## 更新维护
 
-- 一条龙默认启用**自动更新**，启动时自动拉取最新代码
+- 源码入口 `start.bat` 使用当前检出的代码；原始启动器的更新行为由已有环境配置决定
 - 在「设置 → 资源下载」中更新 ML 模型（模型后面的数字为日期，越新越好）
-- 一条龙基于图像识别运行，**及时更新识别模型非常重要**
+- 助手基于图像识别运行，**及时更新识别模型非常重要**
 
 ## 常见问题
 
@@ -128,7 +132,8 @@ OneDragon-Launcher.exe -o -c -i 1    # 自动运行账号1后关闭游戏
 ## 帮助资源
 
 - 快速开始：https://one-dragon.com/zzz/zh/quickstart.html
-- 一条龙功能说明：https://one-dragon.com/zzz/zh/feat_one_dragon/onedragon.html
+- 整套任务功能说明：https://one-dragon.com/zzz/zh/feat_one_dragon/onedragon.html
 - 常见问题：https://one-dragon.com/zzz/zh/faq.html
 - 游戏设置：https://one-dragon.com/zzz/zh/setting_game.html
-- GitHub 仓库：https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon
+- 当前仓库：https://github.com/ManSui5201314Love/RemielleAssistant
+- 基础框架来源：https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon

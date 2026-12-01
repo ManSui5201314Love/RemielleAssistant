@@ -6,7 +6,7 @@
 
 Claude Code 官方的 [`pyright-lsp@claude-plugins-official`](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/pyright-lsp) 启动 command 是裸 `pyright-langserver` —— 走**系统 PATH**、全局装 pyright。它跑在系统 Python 环境里,解析 import 时看不到项目 `.venv` 的依赖(`pyside6`、`onnxruntime-directml`…),Python 版本也可能对不上 → 跟项目的 uv 环境冲突。
 
-本项目(及一条龙系列)用 [`uv-pyright-lsp@onedragon-cc-plugins`](https://github.com/OneDragon-Anything/OneDragon-CC-Plugins) 改造版:command 是 `uv run pyright-langserver` → **锁在项目 venv**,pyright 和项目依赖、Python 版本同源,不冲突。
+本项目(及上游系列项目)用 [`uv-pyright-lsp@onedragon-cc-plugins`](https://github.com/OneDragon-Anything/OneDragon-CC-Plugins) 改造版:command 是 `uv run pyright-langserver` → **锁在项目 venv**,pyright 和项目依赖、Python 版本同源,不冲突。
 
 ## 怎么工作
 
@@ -43,7 +43,7 @@ typeCheckingMode = "off"    # 起步只用导航;TODO 后续随改造提升 → 
 ### 2. 个人本地:装插件 + 开开关
 
 ```bash
-# 添加一条龙插件市场
+# 添加上游插件市场
 claude plugin marketplace add OneDragon-Anything/OneDragon-CC-Plugins
 # 安装并启用
 claude plugin install uv-pyright-lsp@onedragon-cc-plugins

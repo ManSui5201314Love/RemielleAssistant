@@ -18,7 +18,6 @@ from qfluentwidgets import (
     NavigationWidget,
     PushButton,
     SearchLineEdit,
-    SubtitleLabel,
 )
 
 if TYPE_CHECKING:
@@ -30,15 +29,14 @@ ROW_WIDTH = NAVIGATION_WIDTH - 10
 
 
 class RemielleNavigationHeader(NavigationWidget):
-    """固定顶部的品牌、当前账号和入口搜索。"""
+    """固定顶部的当前账号和入口搜索。"""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(isSelectable=False, parent=parent)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 36, 12, 8)
+        layout.setContentsMargins(12, 40, 12, 12)
         layout.setSpacing(8)
-        layout.addWidget(SubtitleLabel('蕾米埃尔', self))
-        layout.addWidget(CaptionLabel('绝区零小助手', self))
+        layout.addWidget(CaptionLabel('当前账号', self))
         self.account_button: PushButton = PushButton(text='正在读取账号', parent=self, icon=FluentIcon.PEOPLE)
         self.account_button.setToolTip('管理当前账号与账号切换')
         layout.addWidget(self.account_button)
@@ -52,7 +50,7 @@ class RemielleNavigationHeader(NavigationWidget):
 
     def setCompacted(self, isCompacted: bool) -> None:
         self.isCompacted = False
-        self.setFixedSize(ROW_WIDTH, 210)
+        self.setFixedSize(ROW_WIDTH, 176)
 
 
 class RemielleNavigationAction(NavigationWidget):

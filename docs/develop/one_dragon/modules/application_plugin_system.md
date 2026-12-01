@@ -104,7 +104,7 @@ project_root/
 
 ### 字段职责
 
-- `DEFAULT_GROUP` 只表示应用是否默认进入一条龙列表。
+- `DEFAULT_GROUP` 只表示应用是否默认进入默认任务列表。
 - 可选字段 `INTERNAL_APP` 表示应用是否只能由专用页面、父应用或系统代码按固定 `app_id` 调用，省略时为 `False`。
 
 | `DEFAULT_GROUP` | `INTERNAL_APP` | 派生入口 |
@@ -114,7 +114,7 @@ project_root/
 | `False` | `True` | 只保留在工厂映射中，不进入通用应用列表 |
 | `True` | `True` | 非法组合，工厂加载失败并记入扫描失败列表 |
 
-`default_group_apps` 用于初始化一条龙列表；`standalone_apps` 用于 GUI“应用运行”页面及后端、HTTP、MCP 的通用独立应用列表。internal 应用也会注册到底层工厂映射，所以专用页面、父应用和系统代码仍可通过 `run_application()` 运行。
+`default_group_apps` 用于初始化默认任务列表；`standalone_apps` 用于 GUI“应用运行”页面及后端、HTTP、MCP 的通用独立应用列表。internal 应用也会注册到底层工厂映射，所以专用页面、父应用和系统代码仍可通过 `run_application()` 运行。
 
 旧 const 缺少 `INTERNAL_APP` 时按 `False` 处理。因此旧的 `DEFAULT_GROUP=False` 应用会成为 standalone 应用；需要维持固定入口范围的应用必须显式声明 `INTERNAL_APP=True`。
 
@@ -122,7 +122,7 @@ project_root/
 
 ### 默认列表顺序
 
-`DEFAULT_GROUP=True` 的应用可选定义 `PRIORITY` 整数；数值越小越靠前。显式 priority 相同的 app 按 `app_id` 排序，未定义 priority 的 app 排在全部显式 priority app 之后。priority 只决定初始默认/候选顺序，不会覆盖用户保存的一条龙顺序。
+`DEFAULT_GROUP=True` 的应用可选定义 `PRIORITY` 整数；数值越小越靠前。显式 priority 相同的 app 按 `app_id` 排序，未定义 priority 的 app 排在全部显式 priority app 之后。priority 只决定初始默认/候选顺序，不会覆盖用户保存的整套任务顺序。
 
 可运行以下开发入口查看内置应用与 `plugins/` 中第三方应用的实际入口字段和 priority：
 
@@ -134,13 +134,13 @@ uv run python src/zzz_od/application/devtools/application_priority_scanner.py
 
 ## 默认运行记录
 
-`DEFAULT_GROUP=True` 且工厂没有覆盖 `create_run_record()` 时，父工厂创建基础 `AppRunRecord`。记录使用工厂的 `app_id`、请求的账号实例，以及 `self.ctx.game_account_config.game_refresh_hour_offset`，按当前区服游戏日重置；一条龙据此跳过当前游戏日已经成功的应用。
+`DEFAULT_GROUP=True` 且工厂没有覆盖 `create_run_record()` 时，父工厂创建基础 `AppRunRecord`。记录使用工厂的 `app_id`、请求的账号实例，以及 `self.ctx.game_account_config.game_refresh_hour_offset`，按当前区服游戏日重置；整套任务据此跳过当前游戏日已经成功的应用。
 
 `DEFAULT_GROUP=False` 的 standalone 和 internal 应用默认返回 `None`。没有运行记录是正常状态，不抛出错误；应用需要记录时再覆盖 `create_run_record()`。
 
 只有需要每周或其他周期重置、记录业务进度，或自定义完成判定时，具体工厂才覆盖 `create_run_record()`。父工厂不接收额外构造参数；具体工厂必须继续保存 `self.ctx`，作为默认运行记录和应用创建共同使用的上下文。覆盖方法抛出的创建异常会正常暴露，不能再用“没有运行记录”语义吞掉。
 
-手动执行和一条龙共用同一账号的应用记录。手动入口直接执行应用，不检查当天是否已完成；一条龙先刷新记录，再根据 `is_done` 跳过。手动成功同样更新记录，因此可以使一条龙跳过当天已完成的应用。没有单独按运行来源保存的每日状态。
+手动执行和整套任务共用同一账号的应用记录。手动入口直接执行应用，不检查当天是否已完成；整套任务先刷新记录，再根据 `is_done` 跳过。手动成功同样更新记录，因此可以使整套任务跳过当天已完成的应用。没有单独按运行来源保存的每日状态。
 
 `GroupApplication` 是无注册工厂的组执行器，通过 `use_factory_run_record=False` 显式关闭获取工厂记录，不通过应用 ID 前缀推断类型。
 

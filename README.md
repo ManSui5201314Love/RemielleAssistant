@@ -1,118 +1,114 @@
 <div align="center">
 
+<img src="assets/ui/remielle/mark.svg" width="72" alt="蕾米埃尔小助手">
+
 # 蕾米埃尔小助手
 
-绝区零一条龙的界面重制版 · 换上蕾米埃尔的主题、看板娘和定时计划
+**把日常交给我，留些时间给喜欢的事。**
+
+面向 Windows 的绝区零自动化助手 · 清晰的任务设置 · 可持久保存的定时计划
+
+![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows)
+![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
+![PySide6](https://img.shields.io/badge/UI-PySide6%20%2B%20Fluent-8B75BC)
+[![License](https://img.shields.io/badge/License-GPL--3.0-8B75BC)](LICENSE)
+
+[开始使用](#开始使用) · [界面预览](#界面预览) · [使用指南](docs/USER_GUIDE.md) · [开发文档](docs/develop/README.md) · [反馈问题](https://github.com/ManSui5201314Love/RemielleAssistant/issues)
 
 </div>
 
 ---
 
-## 这是什么
+## 界面预览
 
-把 [绝区零一条龙](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon) 的操作界面按
-[三月七小助手](https://github.com/moesnow/March7thAssistant) 的排布重做，换成蕾米埃尔主题，
-并在保留原有全部功能的前提下补上定时计划。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-dark.png">
+  <img src=".github/image/remielle-light.png" alt="蕾米埃尔小助手总览">
+</picture>
 
-**底层一行没动。** 图像识别、自动战斗、空洞寻路、应用注册、事件总线、运行上下文
-全部沿用一条龙的原实现；这个项目只改界面层和调度入口，所以上游的识别与自动化改进
-可以继续合并进来。
+欢迎卡沿用官方壁纸与原有的六套官方透明 GIF，角色支持点击弹跳与表情轮换。
 
-## 界面
+| 任务设置 | 定时计划 |
+| :---: | :---: |
+| ![任务设置](.github/image/remielle-tasks.png) | ![定时计划](.github/image/remielle-schedule.png) |
+| 左侧选任务，右侧直接调整设置 | 每天、每周或指定日期执行 |
 
-<div align="center">
+<details>
+<summary>查看运行页与工具箱</summary>
 
-| 浅色 | 深色 |
+![运行页](.github/image/remielle-run.png)
+
+![工具箱](.github/image/remielle-tools.png)
+
+</details>
+
+## 日常操作，放在顺手的位置
+
+| 页面 | 可以做什么 |
 | --- | --- |
-| ![浅色总览](./.github/image/remielle-light.png) | ![深色总览](./.github/image/remielle-dark.png) |
+| **总览** | 查看当前账号、今日进度、电量估算与下次定时；一键开始已启用的任务 |
+| **任务** | 搜索与筛选任务，调整顺序、启用状态，在右侧编辑原有设置 |
+| **运行** | 开始、暂停、继续和停止；查看实时日志；展开运行范围与结束后操作 |
+| **定时计划** | 新建、编辑、复制、停用和删除计划；管理等待队列与冲突处理 |
+| **工具箱** | 打开游戏辅助、体力计划、预设编队、插件、资源、账号与壁纸模式 |
 
-![任务](./.github/image/remielle-tasks.png)
-*任务列表与单项详情*
+每日任务、每周任务、战斗与空洞辅助等能力继续使用现有应用系统。各账号的任务配置与运行记录保持独立。
 
-![定时计划](./.github/image/remielle-schedule.png)
-*定时计划*
+## 开始使用
 
-</div>
+需要 **Windows 10 / 11、Python 3.11 与 uv**，游戏画面按 **1920 × 1080** 配置。
 
-## 和一条龙的区别
+### 1. 获取源码
 
-| | 一条龙 | 蕾米埃尔小助手 |
-| --- | --- | --- |
-| 导航 | 左侧多级菜单 | 重排为总览 / 任务 / 运行 / 定时计划 / 工具五类 |
-| 首页 | 运行面板 | 欢迎卡 + 官方壁纸 + 看板娘，下方接账号、任务、电量、下次定时 |
-| 任务 | 逐项勾选 | 列表 + 详情两栏，顶部搜索和筛选，显示启用数与上次运行 |
-| 定时计划 | 无 | 全局定时，可设单次或周期，跨应用排队，运行中自动顺延 |
-| 看板娘 | 无 | 六套官方 Q 版表情包，连点三次换一张 |
-| 底层 | — | 完全一致 |
-
-## 定时计划
-
-在「定时计划」页新建计划，选应用、设时间和周期，程序会在到点时把任务排进一条龙的运行队列。
-几点约定：
-
-- 时间按运行电脑的本地时间算，不补跑：程序关着、休眠、或错过时段就跳过这一次，不会开机后连补。
-- 多个计划撞在同一时刻会排队执行，不会并发争游戏窗口。
-- 到点时正在运行别的任务，默认排队等它结束再跑；也可以单独把某个计划设成「忙碌时跳过」。
-- 配置存在 `config/schedule.yml`，示例见 [`config/schedule.sample.yml`](./config/schedule.sample.yml)，
-  实现说明见 [`docs/develop/one_dragon/schedule.md`](./docs/develop/one_dragon/schedule.md)。
-
-## 功能
-
-一条龙原有的应用都在这，按周期分三类：
-
-- **每日**：兑换码、邮件、每日签到、录像店营业、咖啡店、体力刷本、活跃度奖励、刮刮乐、情报板等
-- **每周 / 周期**：丽都周纪、恶名狩猎、随便观、卦象收集、式舆防卫战等
-- **挑战与工具**：零号空洞、迷失之地、枯萎之都、锄大地、战斗助手、委托助手、驱动盘分解、通知推送
-
-具体项目以「任务」页实际列表为准（会随一条龙版本变化）。
-
-## 运行
-
-需要 Windows 与 Python 3.11。
-
-```bash
+```powershell
 git clone https://github.com/ManSui5201314Love/RemielleAssistant.git
 cd RemielleAssistant
-uv sync
 ```
 
-首次运行前按需复制 `env.sample.bat` 为 `env.bat` 配置环境变量，然后：
+### 2. 启动助手
 
-```bash
-set PYTHONPATH=src
+双击根目录的 **`start.bat`**。它会申请管理员权限、检查虚拟环境并在缺少依赖时运行 `uv sync`，启动失败会保留报错。
+
+也可以在已准备好依赖的终端运行：
+
+```powershell
+uv sync
+$env:PYTHONPATH = 'src'
 .venv\Scripts\python.exe src\zzz_od\gui\app.py
 ```
 
-或者直接双击根目录的 `start.bat`——它会自己申请管理员权限、检查虚拟环境（缺了就跑 `uv sync`），
-再起主界面。启动失败会停住让你看报错。`debug.bat` 也有同样的入口（菜单第 8 项），
-还额外带了修环境、装依赖、清缓存的工具。
+### 3. 配置与运行
 
-> 项目路径不要带中文，模型加载会失败。`start.bat` 检测到会给出警告。
->
-> `start.bat` 刻意写成纯 ASCII：cmd 按当前代码页解析批处理文件，中文字节很容易把一行撕成
-> 乱码命令，这个坑不值得踩。
+1. 在「设置」中配置游戏路径、区服和控制方式，并检查模型资源。
+2. 在「任务」中启用需要的功能，按需调整体力、编队等设置。
+3. 回到「总览」开始任务，或在「定时计划」添加执行时间。
 
-## 看板娘
+完整操作见 [使用指南](docs/USER_GUIDE.md)。开发环境与测试说明见 [开发文档](docs/develop/README.md)。
 
-首页右侧那只是官方表情包，连点三次换一张，六张轮完回到第一张。
-点击时会压扁再弹回，动效参数与三月七小助手一致（70 毫秒压到底，弹簧阻尼 0.30 / 刚度 700）。
-想换形象，把 GIF 丢进 `assets/ui/remielle/official/` 即可参与循环，不用改代码。
+## 定时计划
 
-## 素材与版权
+计划保存在 `config/schedule.yml`，重启后继续保留；示例见 [schedule.sample.yml](config/schedule.sample.yml)。
 
-- 角色形象与名称版权归米哈游所有。
-- Q 版表情包与壁纸来自绝区零官方公开物料（发布页见
-  [`assets/ui/remielle/README.md`](./assets/ui/remielle/README.md)）。官方只说「公开、欢迎下载使用」，
-  这不是 MIT / CC0 那类完整开源许可，二次分发或商用需自行确认条款。
-- 界面保留可点击的官方发布页署名。
+- **周期**：每天、指定星期，或未来某一天的一次性计划。
+- **目标**：选择账号，执行整套已启用任务或某个可独立运行的应用。
+- **冲突**：默认排队，也可以设为忙碌时跳过；共享同一运行入口，避免多个任务争用游戏窗口。
+- **控制**：可立即运行、取消排队、暂停与停止，编辑时保留最新执行记录。
+- **时间**：以运行电脑的本地时间为准，程序需保持开启；关闭、休眠或错过的时段不补跑。
 
-## 免责声明
+运行队列与持久化规则见 [调度说明](docs/develop/one_dragon/schedule.md)。
 
-本项目仅供学习交流。使用本工具产生的一切风险由使用者自行承担。
-请勿用于商业代练或售卖。
+## 外观与素材
 
-## 致上游
+- **深浅主题**：沿用现有深色与浅色外观，欢迎卡、页面与控件同步切换。
+- **看板娘**：保留原来的六套官方透明 GIF；连点三次轮换表情，每次点击都有弹跳反馈。
+- **欢迎卡**：使用官方壁纸；工具箱保留原有壁纸模式与背景配置。
 
-本项目是 [ZenlessZoneZero-OneDragon](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon)
-的界面改造版，界面排布参考 [March7thAssistant](https://github.com/moesnow/March7thAssistant)。
-自动化能力几乎全部来自一条龙及其贡献者，感谢他们。
+角色名称与形象权利归米哈游所有。素材的来源、作者署名和使用说明见 [素材说明](assets/ui/remielle/README.md)；图片素材不因收录进仓库而自动适用代码许可证。
+
+## 开发与致谢
+
+本项目在 [ZenlessZoneZero-OneDragon](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon) 的基础上继续开发，界面排布参考 [March7thAssistant](https://github.com/moesnow/March7thAssistant)。感谢原作者与所有贡献者。
+
+图像识别、自动战斗、寻路与游戏操作沿用原有实现；桌面界面重新组织，并接入可持久保存的调度与共享运行状态。现有模块名、配置键及接口继续保留，方便兼容已有配置。
+
+代码遵循仓库中的 [GPL-3.0 许可证](LICENSE)。本项目仅供学习交流，请勿用于商业代练或售卖。

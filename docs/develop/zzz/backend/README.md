@@ -1,6 +1,6 @@
 # 后端服务层（Backend Context）
 
-> `docs/develop/zzz/backend/` 的入口。绝区零一条龙的运行层（`ZContext`）之上的**传输无关**后端，把游戏感知 / 操作能力经 MCP 与 HTTP 对外暴露。本文为「总」，各「分」文档见下方索引。
+> `docs/develop/zzz/backend/` 的入口。蕾米埃尔小助手的运行层（`ZContext`）之上的**传输无关**后端，把游戏感知 / 操作能力经 MCP 与 HTTP 对外暴露。本文为「总」，各「分」文档见下方索引。
 
 ## 是什么
 
@@ -31,7 +31,7 @@ flowchart LR
 当前已实现：
 
 - 游戏感知与操作：窗口状态、截图、画面分析、进游戏、关闭游戏。
-- 应用运行：列出应用、一条龙运行、独立应用运行。
+- 应用运行：列出应用、整套任务运行、独立应用运行。
 - 自定义 operation 运行：`list_operations` / `describe_operation` / `run_operation`，按 `op_id` 定位运行任意 operation（调试定位 + 未来 agent 自由组合 op）。
 - 统一状态：`query_status` / `stop` 覆盖 app 路径与 op 路径两类后台运行（单槽 `RunSlot`）。
 - 对外协议：MCP streamable-http、MCP prompts 与 HTTP `/game/*` / `/health`。
@@ -74,6 +74,6 @@ GUI 启动：打开「开发工具 -> MCP 服务」，使用同一条入口命�
 
 ## 相关文档
 
-- [一条龙整体架构](../../one_dragon/one_dragon_architecture.md) - Layer 0 运行层
+- [自动化框架架构](../../one_dragon/one_dragon_architecture.md) - Layer 0 运行层
 - [AI 编码助手接入](../../setup/ai_coding.md) - MCP / skill 接入
 - [AI Coding Harness 工程](../../harness/README.md) - 方向 B 路线图

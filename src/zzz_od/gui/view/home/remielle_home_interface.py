@@ -138,11 +138,15 @@ class RemielleHomeInterface(BaseInterface):
         last_layout.addWidget(self.last_text)
         side_layout.addWidget(last)
         shortcuts, shortcuts_layout = self._card('快捷入口')
+        shortcut_grid = QGridLayout()
+        shortcut_grid.setSpacing(8)
         for title, target in [('游戏助手', 'game_assistant_interface'), ('独立应用', 'standalone_interface'),
-                              ('定时计划', 'schedule_interface'), ('壁纸模式', 'home_interface')]:
+                              ('体力计划', 'zzz_charge_plan_interface'), ('工具箱', 'tools_interface')]:
             button = PushButton(title, shortcuts)
             button.clicked.connect(lambda checked=False, name=target: self.navigate(name))
-            shortcuts_layout.addWidget(button)
+            index = shortcut_grid.count()
+            shortcut_grid.addWidget(button, index // 2, index % 2)
+        shortcuts_layout.addLayout(shortcut_grid)
         side_layout.addWidget(shortcuts)
         checks, checks_layout = self._card('运行前检查')
         self.checks_text: BodyLabel = BodyLabel('正在检查配置', checks)

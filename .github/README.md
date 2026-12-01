@@ -2,21 +2,15 @@
 
 # 蕾米埃尔小助手
 
-绝区零一条龙的界面重制版
+面向 Windows 的绝区零自动化助手
+
+[界面与功能](../README.md) · [开始使用](../docs/USER_GUIDE.md) · [开发指南](../docs/develop/README.md)
 
 </div>
 
-完整说明请看仓库根目录的 [README.md](../README.md)。
+采用总览、任务、运行、定时计划和工具箱的页面组织方式，支持深浅主题与黑白蕾米埃尔形象。
+任务设置与游戏操作复用现有模块，计划在本地持久保存，共享运行入口。
 
-## 一句话概括
-
-把 [绝区零一条龙](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon) 的操作界面
-按 [三月七小助手](https://github.com/moesnow/March7thAssistant) 的排布重做，换成蕾米埃尔主题，
-补上定时计划。**底层自动化完全沿用一条龙的原实现**，只改界面层与调度入口。
-
-## 上游
-
-本目录原先保存的是一条龙官方 README，已由本项目说明替换。上游项目的功能、文档与贡献者名单
-请见 [OneDragon-Anything/ZenlessZoneZero-OneDragon](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon)。
-
-自动化能力几乎全部来自一条龙及其贡献者，感谢他们。
+本项目基于 [ZenlessZoneZero-OneDragon](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon)，
+界面排布参考 [March7thAssistant](https://github.com/moesnow/March7thAssistant)。
+感谢原作者与贡献者；代码许可证见 [GPL-3.0](../LICENSE)，图片来源见 [素材说明](../assets/ui/remielle/README.md)。

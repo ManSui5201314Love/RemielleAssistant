@@ -78,7 +78,7 @@ uv run src/zzz_od/gui/app.py
 $env:PYTHONPATH = "src"; uv run src/zzz_od/gui/app.py
 ```
 
-**主窗口（绝区零一条龙 GUI）弹出 = ① 完成。** app 本身不读任何环境变量。
+**主窗口（蕾米埃尔小助手 GUI）弹出 = ① 完成。** app 本身不读任何环境变量。
 
 > ① 完成即可开发、可跑 GUI。下面两阶段按需继续。
 

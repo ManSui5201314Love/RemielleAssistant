@@ -25,6 +25,8 @@ from qfluentwidgets import (
     ScrollArea,
     SubtitleLabel,
     TitleLabel,
+    isDarkTheme,
+    qconfig,
 )
 
 from one_dragon.base.config.schedule_config import ScheduleTask
@@ -134,6 +136,24 @@ class ScheduleEditor(MessageBoxBase):
             if active is not None:
                 self.account_combo.setCurrentIndex(self.account_combo.findData(active.idx))
         self._update_repeat()
+        self._apply_editor_theme()
+        qconfig.themeChanged.connect(self._apply_editor_theme)
+
+    def _apply_editor_theme(self) -> None:
+        """让原生日期、时间与表单标签跟随 Fluent 主题。"""
+        foreground = '#f3f3f3' if isDarkTheme() else '#202020'
+        background = '#333333' if isDarkTheme() else '#ffffff'
+        border = '#5b5b5b' if isDarkTheme() else '#d1d1d1'
+        self.form_widget.setStyleSheet(
+            f'QLabel {{ color: {foreground}; background: transparent; }}'
+        )
+        for editor in (self.time_edit, self.date_edit):
+            editor.setStyleSheet(
+                f'QDateTimeEdit {{ color: {foreground}; background: {background};'
+                f' border: 1px solid {border}; border-radius: 5px; padding: 4px 10px; }}'
+                'QDateTimeEdit:focus { border-bottom: 2px solid #a983c9; }'
+                f'QCalendarWidget QWidget {{ color: {foreground}; background: {background}; }}'
+            )
 
     def _update_repeat(self) -> None:
         repeat = self.repeat_combo.currentData()
@@ -245,6 +265,7 @@ class ScheduleInterface(BaseInterface):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = ScrollArea(self)
+        scroll.enableTransparentBackground()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         content = QWidget(scroll)
@@ -310,6 +331,7 @@ class ScheduleInterface(BaseInterface):
                 widget.hide()
                 widget.deleteLater()
         tasks = self.controller.service.tasks
+        self.new_button.setEnabled(getattr(self.ctx, 'ready_for_application', True))
         self.cards = [ScheduleTaskCard(self, task) for task in tasks]
         for card in self.cards:
             self.cards_layout.addWidget(card)

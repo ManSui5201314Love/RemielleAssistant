@@ -4,14 +4,14 @@
 详细规范与背景资料不要堆在这里，按需继续阅读：
 - 开发环境与打包：[docs/develop/README.md](docs/develop/README.md)
 - 详细编码规范：[docs/develop/spec/agent_guidelines.md](docs/develop/spec/agent_guidelines.md)
-- 一条龙整体架构：[docs/develop/one_dragon/one_dragon_architecture.md](docs/develop/one_dragon/one_dragon_architecture.md)
+- 自动化框架架构：[docs/develop/one_dragon/one_dragon_architecture.md](docs/develop/one_dragon/one_dragon_architecture.md)
 - 应用插件开发指引：[docs/develop/guides/application_plugin_guide.md](docs/develop/guides/application_plugin_guide.md)
 - 新增 / 修改内置应用或第三方插件时（本地开发的插件放 `plugins/.dev/<APP_ID>/`，不要放 `plugins/<APP_ID>/`），触发 `zzz-od-dev-plugin` skill：[skills/zzz-od-dev-plugin/SKILL.md](skills/zzz-od-dev-plugin/SKILL.md)
 - 应用设置界面开发指引：[docs/develop/guides/application_setting_guide.md](docs/develop/guides/application_setting_guide.md)
 
 ## 项目概述
 
-- 项目：绝区零一条龙（ZenlessZoneZero-OneDragon），面向 Windows 的绝区零自动化工具。
+- 项目：蕾米埃尔小助手（ZenlessZoneZero-OneDragon），面向 Windows 的绝区零自动化工具。
 - 语言与环境：Python 3.11、uv、PySide6。
 - 代码布局：`src-layout`，源码在 `src/`，运行时配置在 `config/`，资源在 `assets/`，开发文档在 `docs/develop/`。
 - 运行基准：1080p；配置以 YAML 为主。

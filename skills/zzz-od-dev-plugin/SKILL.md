@@ -1,6 +1,6 @@
 ---
 name: zzz-od-dev-plugin
-description: 当要新增或修改绝区零一条龙的内置应用、第三方应用插件或插件接入配置时使用。
+description: 当要新增或修改蕾米埃尔小助手的内置应用、第三方应用插件或插件接入配置时使用。
 version: 2.0.0
 author: OneDragon-Anything
 tags: [zzz, one-dragon, application, plugin, development]

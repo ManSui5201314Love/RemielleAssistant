@@ -1,5 +1,5 @@
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QSizePolicy, QWidget
 from qfluentwidgets import (
     CaptionLabel,
     Dialog,
@@ -17,9 +17,6 @@ from one_dragon_qt.utils.config_utils import get_prop_adapter
 from one_dragon_qt.widgets.column import Column
 from one_dragon_qt.widgets.combo_box import ComboBox
 from one_dragon_qt.widgets.draggable_list import DraggableList, DraggableListItem
-from one_dragon_qt.widgets.horizontal_setting_card_group import (
-    HorizontalSettingCardGroup,
-)
 from one_dragon_qt.widgets.setting_card.combo_box_setting_card import (
     ComboBoxSettingCard,
 )
@@ -107,6 +104,8 @@ class ChargePlanCard(DraggableListItem):
                     self.category_combo_box,
                     self.mission_type_combo_box,
                     self.mission_combo_box,
+                ],
+                [
                     self.card_num_box,
                     self.notorious_hunt_buff_num_opt,
                     self.predefined_team_opt,
@@ -425,11 +424,22 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
 
         self.loop_opt = SwitchSettingCard(icon=FluentIcon.SYNC, title='循环执行', content='开启后，除本次已跳过的特训目标外，其余计划均已完成时会重置全部计划')
         self.skip_plan_opt = SwitchSettingCard(icon=FluentIcon.FLAG, title='跳过计划', content='开启后，某项计划因电量不足且无法恢复达标时，会依次尝试后续计划')
-        self.content_widget.add_widget(HorizontalSettingCardGroup([self.loop_opt, self.skip_plan_opt], spacing=6))
+        self.content_widget.add_widget(self.loop_opt)
+        self.content_widget.add_widget(self.skip_plan_opt)
 
         self.daily_reset_plan_times_opt = SwitchSettingCard(icon=FluentIcon.HISTORY, title='每日重置', content='开启后，每天首次运行体力计划前，会将所有体力计划已运行次数清零')
         self.restore_charge_opt = ComboBoxSettingCard(icon=FluentIcon.ADD_TO, title='恢复电量', content='电量不足时尝试按所选方式有效补足缺口', options_enum=RestoreChargeEnum)
-        self.content_widget.add_widget(HorizontalSettingCardGroup([self.daily_reset_plan_times_opt, self.restore_charge_opt], spacing=6))
+        self.content_widget.add_widget(self.daily_reset_plan_times_opt)
+        self.content_widget.add_widget(self.restore_charge_opt)
+        # 设置页也会嵌入任务详情列，长说明换行，避免并排卡片挤出视口。
+        for card in (self.loop_opt, self.skip_plan_opt, self.daily_reset_plan_times_opt, self.restore_charge_opt):
+            card.contentLabel.setWordWrap(True)
+            card.contentLabel.setMinimumWidth(0)
+            card.contentLabel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            card.vBoxLayout.setAlignment(card.contentLabel, Qt.AlignmentFlag(0))
+            for index in range(card.hBoxLayout.count()):
+                card.hBoxLayout.setStretch(index, int(card.hBoxLayout.itemAt(index).layout() is card.vBoxLayout))
+            card.setFixedHeight(68)
 
         self.double_reward_group = ExpandSettingCardGroup(
             icon=FluentIcon.FLAG,

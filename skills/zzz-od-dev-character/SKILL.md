@@ -1,6 +1,6 @@
 ---
 name: zzz-od-dev-character
-description: 绝区零一条龙新增可自动战斗角色指南，覆盖 Agent 定义、头像模板、状态模板与自动战斗配置
+description: 蕾米埃尔小助手新增可自动战斗角色指南，覆盖 Agent 定义、头像模板、状态模板与自动战斗配置
 version: 1.1.0
 author: OneDragon-Anything
 tags: [zzz, agent, character, auto-battle, development]
