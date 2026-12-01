@@ -52,7 +52,7 @@
 
 - 时间按运行电脑的本地时间算，不补跑：程序关着、休眠、或错过时段就跳过这一次，不会开机后连补。
 - 多个计划撞在同一时刻会排队执行，不会并发争游戏窗口。
-- 正在运行任务时到点，会等当前任务结束再接着跑。
+- 到点时正在运行别的任务，默认排队等它结束再跑；也可以单独把某个计划设成「忙碌时跳过」。
 - 配置存在 `config/schedule.yml`，示例见 [`config/schedule.sample.yml`](./config/schedule.sample.yml)，
   实现说明见 [`docs/develop/one_dragon/schedule.md`](./docs/develop/one_dragon/schedule.md)。
 
