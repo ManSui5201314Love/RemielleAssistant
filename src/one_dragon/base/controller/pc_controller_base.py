@@ -13,7 +13,10 @@ import win32gui
 from cv2.typing import MatLike
 from pynput import keyboard
 
-from one_dragon.base.controller.controller_base import ControllerBase
+from one_dragon.base.controller.controller_base import (
+    ControllerBase,
+    GameWindowNotReadyError,
+)
 from one_dragon.base.controller.pc_button import pc_button_utils
 from one_dragon.base.controller.pc_button.ds4_button_controller import (
     Ds4ButtonController,
@@ -169,7 +172,7 @@ class PcControllerBase(ControllerBase):
                 self.screenshot_controller.init_screenshot(self.screenshot_method)
             return self.screenshot_controller.get_screenshot(independent)
         else:
-            raise RuntimeError('游戏窗口未就绪')
+            raise GameWindowNotReadyError('游戏窗口未就绪')
 
     def enable_foreground_mode(self) -> None:
         """

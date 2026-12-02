@@ -16,7 +16,7 @@ handlers:
         operations:
           # 设置快速蓄力状态
           - op_name: "设置状态"
-            state: "[自定义-艾莲-快速蓄力]"
+            state: "自定义-艾莲-快速蓄力"
           - operation_template: "艾莲-闪A"
       # 连携操作
       - states: "[自定义-连携换人, 0, 0.5]"

@@ -40,12 +40,14 @@ class OneDragonApp(Application):
         self._op_to_switch_account: Operation = op_to_switch_account  # 切换账号的op
 
         self._last_controller: ControllerBase | None = None
+        self._failed_instance_results: list[tuple[OneDragonInstance, OperationResult]] = []
 
     def handle_init(self) -> None:
         """
         执行前的初始化 由子类实现
         注意初始化要全面 方便一个指令重复使用
         """
+        self._failed_instance_results.clear()
         current_instance = self.ctx.one_dragon_config.current_active_instance
         if self.ctx.one_dragon_config.instance_run == InstanceRun.ALL.value.value:
             self._instance_list = self.ctx.one_dragon_config.instance_list_in_od
@@ -72,16 +74,20 @@ class OneDragonApp(Application):
             self.ctx.switch_instance(self._instance_list[self._instance_idx].idx)
 
     @node_from(from_name='切换账号后处理', status=STATUS_NEXT)  # 切换实例后重新开始
-    @operation_node(name='运行应用组', is_start_node=True)
+    @operation_node(name='运行应用组', is_start_node=True, screenshot_before_round=False)
     def run_group_app(self) -> OperationRoundResult:
         op = GroupApplication(
             ctx=self.ctx,
             group_id=application_const.DEFAULT_GROUP_ID,
             op_to_enter_game=self.op_to_enter_game
         )
-        return self.round_by_op_result(op.execute())
+        result = op.execute()
+        if not result.success:
+            self._failed_instance_results.append((self._instance_list[self._instance_idx], result))
+        return self.round_by_op_result(result)
 
     @node_from(from_name='运行应用组')
+    @node_from(from_name='运行应用组', success=False)
     @operation_node(name='切换实例配置', screenshot_before_round=False)
     def switch_instance(self) -> OperationRoundResult:
         next_idx = self._instance_idx + 1
@@ -138,6 +144,19 @@ class OneDragonApp(Application):
     @operation_node(name='切换账号后处理', screenshot_before_round=False)
     def after_switch_account(self) -> OperationRoundResult:
         if self._instance_idx == self._instance_start_idx:  # 已经完成一轮了
+            if self._failed_instance_results:
+                details = '；'.join(
+                    f'{instance.name}：{result.status}'
+                    for instance, result in self._failed_instance_results
+                )
+                return self.round_fail(
+                    status=f'部分任务失败：{details}',
+                    data={'failed_instances': [
+                        {'instance_idx': instance.idx, 'instance_name': instance.name,
+                         'status': result.status, 'data': result.data}
+                        for instance, result in self._failed_instance_results
+                    ]},
+                )
             return self.round_success(OneDragonApp.STATUS_ALL_DONE)
         else:
             return self.round_success(OneDragonApp.STATUS_NEXT)

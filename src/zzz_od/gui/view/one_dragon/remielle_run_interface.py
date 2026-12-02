@@ -135,7 +135,12 @@ class RemielleRunInterface(OneDragonRunInterface):
                 RunFinishReason.COMPLETED: '上次运行已完成', RunFinishReason.FAILED: '上次运行失败，请查看日志',
                 RunFinishReason.STOPPED: '上次运行已停止', RunFinishReason.NOT_STARTED: '上次任务未能启动',
             }
-            self.run_detail.setText(outcome.get(result.finish_reason, '') if result else '任务在「任务」页配置，定时执行在「定时计划」中管理。')
+            detail = outcome.get(result.finish_reason, '') if result else '任务在「任务」页配置，定时执行在「定时计划」中管理。'
+            application_result = getattr(run, 'last_application_result', None)
+            if (result and result.finish_reason == RunFinishReason.FAILED
+                    and application_result is not None and application_result.status):
+                detail = str(application_result.status)
+            self.run_detail.setText(detail)
 
     def _on_stop_clicked(self) -> None:
         controller = getattr(self.window(), 'schedule_controller', None)

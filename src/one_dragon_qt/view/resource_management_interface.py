@@ -318,12 +318,14 @@ class ResourceManagementInterface(VerticalScrollInterface):
 
         self.download_items_group = SettingCardGroup('更新与下载')
         self.download_items_group.addSettingCard(self.code_card)
-        self.launcher_opt = LauncherDownloadCard(self.ctx)
-        self.launcher_opt.use_download_queue(
-            self.download_queue,
-            self._build_launcher_spec,
-        )
-        self.download_items_group.addSettingCard(self.launcher_opt)
+        self.launcher_opt: LauncherDownloadCard | None = None
+        if getattr(self.ctx.project_config, 'launcher_update_enabled', True):
+            self.launcher_opt = LauncherDownloadCard(self.ctx)
+            self.launcher_opt.use_download_queue(
+                self.download_queue,
+                self._build_launcher_spec,
+            )
+            self.download_items_group.addSettingCard(self.launcher_opt)
 
         self.ocr_opt = self._create_model_card(
             title='OCR识别',
@@ -490,6 +492,8 @@ class ResourceManagementInterface(VerticalScrollInterface):
 
     def _build_launcher_spec(self) -> ResourceDownloadSpec:
         """根据启动器卡片当前通道构造队列任务。"""
+        if self.launcher_opt is None:
+            raise RuntimeError('当前发行版请使用完整安装包更新')
         launcher_type = self.launcher_opt._launcher_type
         target_version = self.launcher_opt.target_version
         current_version = self.launcher_opt.current_version or ''

@@ -13,6 +13,7 @@ class ProjectConfig(YamlConfig):
         self.project_name = self.get('project_name')
         self.display_name: str = self.get('display_name', '蕾米埃尔小助手')
         self.launcher_asset_prefix: str = self.get('launcher_asset_prefix', self.project_name)
+        self.launcher_update_enabled: bool = self.get('launcher_update_enabled', True)
         self.python_version = self.get('python_version')
         self.github_homepage = self.get('github_homepage')
         self.env_archive_name = f'{self.project_name}-Environment.zip'

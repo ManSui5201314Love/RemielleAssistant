@@ -21,7 +21,7 @@ try:
     from one_dragon_qt.widgets.pivot_navi_interface import PivotNavigatorInterface
     from one_dragon_qt.windows.main_app_window_base import MainAppWindowBase
     from one_dragon_qt.windows.window import PhosTitleBar
-    from zzz_od.branding import APP_ICON, APP_TITLE
+    from zzz_od.branding import APP_ICON, APP_TITLE, APP_VERSION
     from zzz_od.context.zzz_context import ZContext
     from zzz_od.gui.widgets.remielle_background import install_remielle_background
     from zzz_od.gui.widgets.remielle_navigation import RemielleNavigationInterface
@@ -52,6 +52,11 @@ try:
             self.ctx = ctx
 
         def run(self):
+            if not self.ctx.project_config.launcher_update_enabled:
+                # 完整发行包没有外置启动器和 Git 工作树，产品版本由自身维护。
+                code_version = '' if os_utils.run_in_exe() else self.ctx.git_service.get_current_version()
+                self.get.emit((APP_VERSION, code_version, '独立版' if os_utils.run_in_exe() else '源码'))
+                return
             launcher_version = app_utils.get_launcher_version()
             code_version = self.ctx.git_service.get_current_version()
 
@@ -346,6 +351,15 @@ try:
             @param versions: (启动器版本, 代码版本, 启动器类型tag)
             @return:
             """
+            if not self.ctx.project_config.launcher_update_enabled:
+                self.titleBar.setVersion(APP_VERSION)
+                self.titleBar.launcherVersionButton.setVisible(False)
+                self.titleBar.setCodeVersion(versions[1])
+                self.titleBar.codeVersionButton.setVisible(bool(versions[1]))
+                self.titleBar.codeVersionButton.setText('构建')
+                self.titleBar.codeVersionButton.setToolTip(f'构建版本 {versions[1]}，点击复制；连点七次开启开发者模式')
+                self.titleBar.setLaunchTag(versions[2])
+                return
             self.titleBar.setLauncherVersion(versions[0])
             self.titleBar.setCodeVersion(versions[1])
             self.titleBar.setLaunchTag(versions[2])

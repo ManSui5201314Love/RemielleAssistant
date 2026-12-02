@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import numpy as np
 from cv2.typing import MatLike
 
+from one_dragon.base.controller.controller_base import GameWindowNotReadyError
 from one_dragon.base.debug.debug_trace_bus import (
     DebugTraceBus,
     DecisionTraceItem,
@@ -221,6 +222,7 @@ class Operation(OperationBase):
 
         # 重置节点状态
         self.node_retry_times = 0
+        self.last_screenshot = None
         self.node_clicked = False
         self._goto_screen_debounce_source = None
         self._goto_screen_debounce_start_time = 0
@@ -456,10 +458,16 @@ class Operation(OperationBase):
                     )
                 if self.ctx.run_context.is_context_pause:  # 有可能触发暂停的时候仍在执行指令 执行完成后 再次触发暂停回调 保证操作的暂停回调真正生效
                     self._on_pause()
+            except GameWindowNotReadyError:
+                # 窗口重新创建时保留当前节点，按原有重试上限等待恢复，避免瞬间耗尽全部次数。
+                self.last_screenshot = None
+                if self.node_retry_times == 0:
+                    log.warning('%s 游戏窗口未就绪，等待恢复', self.display_name)
+                round_result = self.round_retry('游戏窗口未就绪', wait=1)
             except Exception as e:
                 round_result: OperationRoundResult = self.round_retry('异常')
-                if self.last_screenshot is not None:
-                    file_name = self.save_screenshot()
+                file_name = self._save_failure_screenshot()
+                if file_name:
                     log.error('%s 执行出错 相关截图保存至 %s', self.display_name, file_name, exc_info=True)
                 else:
                     log.error('%s 执行出错', self.display_name, exc_info=True)
@@ -662,6 +670,7 @@ class Operation(OperationBase):
         Returns:
             np.ndarray: 截图图像。
         """
+        self.last_screenshot = None
         self.last_screenshot_time, self.last_screenshot = self.ctx.controller.screenshot()
         return self.last_screenshot
 
@@ -700,6 +709,10 @@ class Operation(OperationBase):
             log.info('%s 执行成功 返回状态 %s', self.display_name, coalesce_gt(result.status, '成功', model='ui'))
         else:
             log.error('%s 执行失败 返回状态 %s', self.display_name, coalesce_gt(result.status, '失败', model='ui'))
+            if result.status != '人工结束':
+                file_name = self._save_failure_screenshot()
+                if file_name:
+                    log.error('%s 失败画面保存至 %s', self.display_name, file_name)
         self._emit_debug_timeline(
             category="operation",
             title=self.display_name,
@@ -709,6 +722,16 @@ class Operation(OperationBase):
 
         if self.op_callback is not None:
             self.op_callback(result)
+
+    def _save_failure_screenshot(self) -> str | None:
+        """保存最近的有效画面；取证失败只记录原因，不覆盖任务的原始结果。"""
+        if self.last_screenshot is None:
+            return None
+        try:
+            return self.save_screenshot()
+        except Exception:
+            log.error('%s 保存失败画面出错', self.display_name, exc_info=True)
+            return None
 
     def _emit_debug_round_trace(self, from_node_name: str, node_name: str, status_text: str) -> None:
         arrow = f"{from_node_name} -> {node_name}" if from_node_name != "none" else node_name

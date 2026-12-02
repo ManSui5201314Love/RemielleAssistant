@@ -95,13 +95,14 @@ class ResourceUpdateCoordinator(QObject):
         self._check_interval: float = 300
         self._checks_started: bool = False
 
-        self._register_check(
-            _ResourceCheck(
-                check_id='launcher',
-                check_update=self.ctx.update_service.is_launcher_update_available,
-                build_specs=self._build_launcher_specs,
+        if getattr(self.ctx.project_config, 'launcher_update_enabled', True):
+            self._register_check(
+                _ResourceCheck(
+                    check_id='launcher',
+                    check_update=self.ctx.update_service.is_launcher_update_available,
+                    build_specs=self._build_launcher_specs,
+                )
             )
-        )
         self._register_check(
             _ResourceCheck(
                 check_id='project_models',

@@ -11,14 +11,19 @@ from shiboken6 import isValid
 
 
 def check_release_ui(output: Path) -> dict:
+    from one_dragon.envs.update_service import UpdateService
     from one_dragon_qt.overlay.overlay_manager import OverlayManager
+    from one_dragon_qt.widgets.install_card.code_install_card import CodeInstallCard
     from zzz_od.branding import APP_VERSION
     from zzz_od.context.zzz_context import ZContext
     from zzz_od.gui.app import AppWindow
 
     output.mkdir(parents=True, exist_ok=True)
     app = QApplication.instance() or QApplication([])
-    with patch.object(AppWindow, '_after_app_launch'), patch.object(OverlayManager, 'create', return_value=None):
+    with (patch.object(AppWindow, '_after_app_launch'),
+          patch.object(OverlayManager, 'create', return_value=None),
+          patch.object(CodeInstallCard, 'check_and_update_display'),
+          patch.object(UpdateService, 'get_launcher_version_info') as launcher_query):
         ctx = ZContext()
         window = AppWindow(ctx)
         window._launch_timer.stop()
@@ -29,6 +34,10 @@ def check_release_ui(output: Path) -> dict:
         ctx.ready_for_application = True
         window.on_ctx_ready()
         window.show()
+        window._check_version_runner.run()
+        app.processEvents()
+        assert window.titleBar.launcherVersionButton.isHidden()
+        assert ctx.project_config.launcher_update_enabled is False
         screenshots = []
         try:
             for theme in (Theme.LIGHT, Theme.DARK):
@@ -53,12 +62,29 @@ def check_release_ui(output: Path) -> dict:
                     assert not settings_page.empty_label.isHidden()
                     settings_page.search.clear()
                     app.processEvents()
+                resources = next(window.stackedWidget.widget(i) for i in range(window.stackedWidget.count())
+                                 if window.stackedWidget.widget(i).objectName() == 'resource_manager_interface')
+                window.switchTo(resources)
+                resources.on_interface_shown()
+                app.processEvents()
+                resource_page = resources.stacked_widget.currentWidget()
+                assert resource_page.launcher_opt is None
+                assert len(resource_page.model_resource_cards) == len(ctx.model_config.get_model_resources())
+                assert resource_page.ocr_opt is not None
+                filename = f'packaged-resources-{theme.value.lower()}.png'
+                window.grab().save(str(output / filename))
+                screenshots.append(filename)
+            launcher_query.assert_not_called()
             result = {'success': True, 'version': APP_VERSION,
                       'factory_count': len(ctx.factory_manager.plugin_infos),
                       'default_task_count': len(ctx.run_context.default_group_apps),
                       'factory_scan_failures': len(ctx.factory_manager.scan_failures),
                       'route_count': window.stackedWidget.count(), 'controller_initialized': ctx.controller is not None,
-                      'keyboard_listener_started': ctx._btn_listener_started, 'screenshots': screenshots}
+                      'keyboard_listener_started': ctx._btn_listener_started, 'screenshots': screenshots,
+                      'legacy_launcher_button_hidden': window.titleBar.launcherVersionButton.isHidden(),
+                      'legacy_launcher_card_absent': resource_page.launcher_opt is None,
+                      'model_resource_card_count': len(resource_page.model_resource_cards),
+                      'launcher_update_enabled': ctx.project_config.launcher_update_enabled}
             assert result['factory_count'] >= 20
             assert result['default_task_count'] == 20 and result['factory_scan_failures'] == 0
             assert not result['controller_initialized'] and not result['keyboard_listener_started']

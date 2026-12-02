@@ -14,7 +14,7 @@
 ![PySide6](https://img.shields.io/badge/UI-PySide6%20%2B%20Fluent-8B75BC)
 [![License](https://img.shields.io/badge/License-GPL--3.0-8B75BC)](LICENSE)
 
-[下载安装](https://github.com/ManSui5201314Love/RemielleAssistant/releases/tag/v0.25.0) · [界面预览](#界面预览) · [使用指南](docs/USER_GUIDE.md) · [开发文档](docs/develop/README.md) · [反馈问题](https://github.com/ManSui5201314Love/RemielleAssistant/issues)
+[下载安装](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest) · [界面预览](#界面预览) · [使用指南](docs/USER_GUIDE.md) · [开发文档](docs/develop/README.md) · [反馈问题](https://github.com/ManSui5201314Love/RemielleAssistant/issues)
 
 </div>
 
@@ -77,16 +77,18 @@
 
 ### 下载安装版
 
-前往 [0.25.0 下载页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/tag/v0.25.0)，选择：
+前往 [0.25.0 最新修复版下载页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest)，选择：
 
 | 文件 | 用途 |
 | --- | --- |
-| **RemielleAssistant-Setup-0.25.0.exe** | 自有安装向导，选择目录后校验并安装；包含 Python 运行环境 |
-| **RemielleAssistant-0.25.0-Windows-x64.zip** | 便携版，完整解压后运行 `RemielleAssistant.exe` |
+| **RemielleAssistant-Setup-0.25.0-hotfix.1.exe** | 自有安装向导，选择目录后校验并安装；包含 Python 运行环境 |
+| **RemielleAssistant-0.25.0-hotfix.1-Windows-x64.zip** | 便携版，完整解压后运行 `RemielleAssistant.exe` |
 | **SHA256SUMS.txt** | 核对下载文件的 SHA-256 |
 
 安装到独立空目录；使用本安装器的旧目录可以直接升级。个人配置、识别模型、插件和自定义文件会保留；失败时恢复原安装。
 程序不再在启动时隐式克隆源码。识别模型按功能需要下载，模型、OCR 和环境资源继续使用兼容的原下载源。
+
+本次修复版同步 3.4 新角色与战斗配置优化，并修复任务失败汇总、中文路径错误截图与旧启动器更新请求。产品版本保持 0.25.0，原有深浅主题、角色动画与配置继续沿用。
 
 ### 从源码运行
 

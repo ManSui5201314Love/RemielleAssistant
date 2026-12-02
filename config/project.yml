@@ -1,6 +1,7 @@
 project_name: "ZenlessZoneZero-OneDragon"
 display_name: "蕾米埃尔小助手"
 launcher_asset_prefix: "RemielleAssistant"
+launcher_update_enabled: false
 python_version: "3.11"
 github_homepage: "https://github.com/ManSui5201314Love/RemielleAssistant"
 manifest_path: "deploy/module_manifest.py"
