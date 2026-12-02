@@ -586,7 +586,7 @@ class LargeMapRecorderInterface(VerticalScrollInterface):
             self._update_large_map_display()
             self._update_pos_display()
         except Exception:
-            pass
+            log.exception("移动标记失败，请检查输入和当前图像状态")
 
     def _on_v_move_clicked(self):
         try:
@@ -600,7 +600,7 @@ class LargeMapRecorderInterface(VerticalScrollInterface):
             self._update_large_map_display()
             self._update_pos_display()
         except Exception:
-            pass
+            log.exception("移动标记失败，请检查输入和当前图像状态")
 
     def _load_chosen_large_map(self) -> None:
         """

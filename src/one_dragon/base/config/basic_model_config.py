@@ -11,6 +11,7 @@ from one_dragon.base.matcher.ocr.onnx_ocr_matcher import (
     get_ocr_model_dir,
 )
 from one_dragon.base.web.common_downloader import CommonDownloaderParam
+from one_dragon.base.web.resource_integrity import get_resource_integrity
 from one_dragon.envs.repo_config import ModelResourceDefinition, RepoConfig
 from one_dragon.utils import yolo_config_utils
 
@@ -154,6 +155,7 @@ class BasicModelConfig(YamlConfig):
             yolo_config_utils.get_model_dir(resource.config_key, model)
         )
         zip_file_name = f'{model}.zip'
+        integrity = get_resource_integrity(zip_file_name)
         return CommonDownloaderParam(
             save_file_path=str(model_dir),
             save_file_name=zip_file_name,
@@ -166,6 +168,9 @@ class BasicModelConfig(YamlConfig):
                 str(model_dir / file_name)
                 for file_name in resource.required_files
             ],
+            expected_sha256=integrity.sha256 if integrity else None,
+            expected_size=integrity.size if integrity else None,
+            require_integrity=True,
         )
 
 
@@ -175,11 +180,15 @@ def get_ocr_opts() -> list[ConfigItem]:
     for model in models_list:
         model_dir = get_ocr_model_dir(model)
         zip_file_name: str = f'{model}.zip'
+        integrity = get_resource_integrity(zip_file_name)
         param = CommonDownloaderParam(
             save_file_path=model_dir,
             save_file_name=zip_file_name,
             download_urls=get_ocr_download_urls(model),
             check_existed_list=get_final_file_list(model),
+            expected_sha256=integrity.sha256 if integrity else None,
+            expected_size=integrity.size if integrity else None,
+            require_integrity=True,
         )
         config_list.append(
             ConfigItem(

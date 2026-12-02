@@ -6,6 +6,7 @@ from one_dragon.base.operation.application.application_group_config import (
 from one_dragon.base.operation.application_base import Application
 from one_dragon.base.operation.one_dragon_context import OneDragonContext
 from one_dragon.base.operation.operation import Operation
+from one_dragon.base.operation.operation_base import OperationResult
 from one_dragon.base.operation.operation_edge import node_from
 from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.base.operation.operation_round_result import OperationRoundResult
@@ -38,6 +39,7 @@ class GroupApplication(Application):
         self._current_app_idx: int = 0  # 当前运行的app 下标
         self._fail_app_idx_list: list[int] = []  # 失败的app下标 未实现重试功能
         self._failed_apps: list[dict[str, str]] = []
+        self._needs_recovery: bool = False
 
     @operation_node(name='获取应用组配置', is_start_node=True, screenshot_before_round=False)
     def get_group_config(self) -> OperationRoundResult:
@@ -54,6 +56,7 @@ class GroupApplication(Application):
         self._current_app_idx = 0
         self._fail_app_idx_list.clear()
         self._failed_apps.clear()
+        self._needs_recovery = False
         return self.round_success()
 
     @node_from(from_name='获取应用组配置')
@@ -71,11 +74,42 @@ class GroupApplication(Application):
         config_item = self._group_config.app_list[self._current_app_idx]
         self._current_app_idx += 1
         if not config_item.enabled:
+            self.ctx.run_context.record_task_result(config_item.app_id, 'disabled', '任务未启用', self._group_id)
             return self.round_success(status=f'应用未启用 {config_item.app_id}')
         old_group_id = self.ctx.run_context.current_group_id
         old_app_id = self.ctx.run_context.current_app_id
         app_name = config_item.app_id
+        started = False
         try:
+            run_record = self.ctx.run_context.get_run_record(config_item.app_id, self.ctx.current_instance_idx)
+            if run_record is not None:
+                run_record.check_and_update_status()
+                if run_record.is_done:
+                    self.ctx.run_context.record_task_result(config_item.app_id, 'skipped', '本周期已完成', self._group_id)
+                    return self.round_success(status=f'应用已完成 {app_name}')
+            issues = self.ctx.run_context.get_application_issues(config_item.app_id, self.ctx.current_instance_idx, self._group_id)
+            if issues:
+                status = '；'.join(item.message for item in issues)
+                self._record_failure(config_item.app_id, app_name, status)
+                self.ctx.run_context.record_task_result(config_item.app_id, 'blocked', status, self._group_id)
+                return self.round_success(status=GroupApplication.STATUS_NEXT)
+            if self._needs_recovery:
+                try:
+                    recovery = self.ctx.run_context.recover_for_next_application(config_item.app_id)
+                except Exception as exc:
+                    log.exception('恢复游戏界面异常')
+                    recovery = OperationResult(False, f'恢复异常：{exc}')
+                if not recovery.success:
+                    status = f'前项失败后无法恢复游戏界面：{recovery.status or "恢复失败"}'
+                    for item in self._group_config.app_list[self._current_app_idx - 1:]:
+                        if item.enabled:
+                            self.ctx.run_context.record_task_result(item.app_id, 'blocked', status, self._group_id)
+                    return self.round_fail(status, data={'failed_apps': self._failed_apps.copy(), 'recovery_failed': True})
+                # 网络任务没有恢复游戏界面，后续游戏任务仍需恢复。
+                if config_item.app_id != 'daily_signin':
+                    self._needs_recovery = False
+            if self.ctx.run_context.is_stop_requested:
+                return self.round_fail('人工结束')
             app = self.ctx.run_context.get_application(
                 app_id=config_item.app_id,
                 instance_idx=self.ctx.current_instance_idx,
@@ -85,24 +119,21 @@ class GroupApplication(Application):
                 self._record_failure(config_item.app_id, app_name, '未找到应用')
                 return self.round_success(status=GroupApplication.STATUS_NEXT)
             app_name = app.op_name
-            run_record = self.ctx.run_context.get_run_record(
-                app_id=app.app_id,
-                instance_idx=self.ctx.current_instance_idx,
-            )
-            # 每日任务可按记录跳过；没有运行记录的应用仍正常执行。
-            if run_record is not None:
-                run_record.check_and_update_status()
-                if run_record.is_done:
-                    return self.round_success(status=f'应用已完成 {app_name}')
-
             self.ctx.run_context.current_group_id = self._group_id
             self.ctx.run_context.current_app_id = app.app_id
+            self.ctx.run_context.record_task_result(app.app_id, 'running', group_id=self._group_id)
+            started = True
             app_result = app.execute()
+            state = 'stopped' if self.ctx.run_context.is_context_stop else ('succeeded' if app_result.success else 'failed')
+            self.ctx.run_context.record_task_result(app.app_id, state, app_result.status or '', self._group_id)
             if not app_result.success:
                 self._record_failure(app.app_id, app_name, app_result.status or '执行失败')
+                self._needs_recovery = True
         except Exception as exc:
             log.exception('应用 %s 执行异常', app_name)
             self._record_failure(config_item.app_id, app_name, f'{type(exc).__name__}: {exc}')
+            self.ctx.run_context.record_task_result(config_item.app_id, 'failed', f'{type(exc).__name__}: {exc}', self._group_id)
+            self._needs_recovery = self._needs_recovery or started
         finally:
             self.ctx.run_context.current_group_id = old_group_id
             self.ctx.run_context.current_app_id = old_app_id

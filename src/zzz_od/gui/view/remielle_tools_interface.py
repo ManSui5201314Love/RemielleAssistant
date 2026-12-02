@@ -90,10 +90,8 @@ class RemielleToolsInterface(BaseInterface):
             'zzz_charge_plan_interface': FluentIcon.CALENDAR,
             'predefined_team_interface': FluentIcon.PEOPLE,
             'mouse_sensitivity_checker_interface': FluentIcon.MOVE,
-            'plugin_interface': FluentIcon.APPLICATION,
             'resource_manager_interface': FluentIcon.DOWNLOAD,
             'app_accounts_interface': FluentIcon.PEOPLE,
-            'home_interface': FluentIcon.PHOTO,
             'like_interface': FluentIcon.INFO,
             'app_devtools_interface': FluentIcon.DEVELOPER_TOOLS,
         }
@@ -103,10 +101,9 @@ class RemielleToolsInterface(BaseInterface):
                         ('体力计划', '刷本顺序与电量分配', 'zzz_charge_plan_interface'),
                         ('预设编队', '管理任务使用的队伍', 'predefined_team_interface'),
                         ('鼠标校准', '检查转向与鼠标灵敏度', 'mouse_sensitivity_checker_interface')]),
-            ('管理与外观', [('插件管理', '安装、更新和管理插件', 'plugin_interface'),
+            ('管理与外观', [
                         ('资源管理', '模型、模板与资源下载', 'resource_manager_interface'),
                         ('账号管理', '账号切换与多账号配置', 'app_accounts_interface'),
-                        ('壁纸模式', '保留已有壁纸与背景配置', 'home_interface'),
                         ('关于与鸣谢', '项目说明、帮助与原始作者署名', 'like_interface'),
                         ('开发工具', '仅开发者模式显示', 'app_devtools_interface')]),
         ]

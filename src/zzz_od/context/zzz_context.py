@@ -1,8 +1,16 @@
 from __future__ import annotations
 
 from functools import cached_property
+from typing import TYPE_CHECKING
 
+from one_dragon.base.operation.application.application_preparation import (
+    ApplicationIssue,
+)
 from one_dragon.base.operation.one_dragon_context import OneDragonContext
+from one_dragon.base.operation.operation_base import OperationResult
+
+if TYPE_CHECKING:
+    from zzz_od.application.task_preparation import TaskPreparation
 
 
 class ZContext(OneDragonContext):
@@ -16,6 +24,23 @@ class ZContext(OneDragonContext):
         self.auto_battle_context: AutoBattleContext = AutoBattleContext(self)
 
     #------------------- 需要懒加载的都使用 @cached_property -------------------#
+
+    @cached_property
+    def task_preparation(self) -> TaskPreparation:
+        from zzz_od.application.task_preparation import TaskPreparation
+        return TaskPreparation(self)
+
+    def get_application_issues(self, app_id: str, instance_idx: int, group_id: str) -> list[ApplicationIssue]:
+        return self.task_preparation.check(app_id, instance_idx, group_id)
+
+    def recover_for_next_application(self, app_id: str) -> OperationResult:
+        """沿用既有返回操作，最多 60 秒；不自动重试消耗类任务。"""
+        if self.run_context.is_context_stop:
+            return OperationResult(False, '人工结束')
+        if app_id == 'daily_signin':
+            return OperationResult(True, '网络任务无需恢复游戏界面')
+        from zzz_od.operation.back_to_normal_world import BackToNormalWorld
+        return BackToNormalWorld(self, ensure_normal_world=True, timeout_seconds=60).execute()
 
     #------------------- 以下是 游戏/脚本级别的 -------------------#
 
@@ -137,15 +162,13 @@ class ZContext(OneDragonContext):
         self.auto_battle_context.init_screen_area()  # 自动战斗相关的区域 依赖 ScreenLoader
 
     def init_others(self) -> None:
-        self.telemetry.initialize()  # 遥测
+        """保留初始化扩展点；本产品不初始化遥测。"""
+        pass
 
     def after_app_shutdown(self) -> None:
         """
         App关闭后进行的操作 关闭一切可能资源操作
         """
-        if hasattr(self, 'telemetry') and self.telemetry:
-            self.telemetry.shutdown()
-
         # 上层清理依赖框架服务(如 StateRecordService)，必须先于框架清理
         self.withered_domain.after_app_shutdown()
         self.auto_battle_context.after_app_shutdown()

@@ -18,6 +18,7 @@ from one_dragon.base.matcher.ocr import ocr_utils
 from one_dragon.base.matcher.ocr.ocr_match_result import OcrMatchResult
 from one_dragon.base.matcher.ocr.ocr_matcher import OcrMatcher
 from one_dragon.base.web.common_downloader import CommonDownloaderParam
+from one_dragon.base.web.resource_integrity import get_resource_integrity
 from one_dragon.base.web.zip_downloader import ZipDownloader
 from one_dragon.utils import os_utils, str_utils
 from one_dragon.utils.i18_utils import gt
@@ -161,11 +162,15 @@ class OnnxOcrMatcher(OcrMatcher, ZipDownloader):
             ocr_param = OnnxOcrParam()
         OcrMatcher.__init__(self)
         self.debug_trace_bus: DebugTraceBus | None = debug_trace_bus
+        integrity = get_resource_integrity(f'{ocr_param.ocr_model_name}.zip')
         param = CommonDownloaderParam(
             save_file_path=ocr_param.models_dir,
             save_file_name=f'{ocr_param.ocr_model_name}.zip',
             download_urls=get_ocr_download_urls(ocr_param.ocr_model_name),
-            check_existed_list=get_final_file_list(ocr_param.ocr_model_name)
+            check_existed_list=get_final_file_list(ocr_param.ocr_model_name),
+            expected_sha256=integrity.sha256 if integrity else None,
+            expected_size=integrity.size if integrity else None,
+            require_integrity=True,
         )
         ZipDownloader.__init__(
             self,

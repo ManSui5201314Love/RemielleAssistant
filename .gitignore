@@ -112,3 +112,6 @@ src/zzz_od/telemetry/**/__pycache__/
 telemetry_export_*.json
 telemetry_report_*.json
 privacy_report_*.json
+
+# 本地与 CI 测试报告
+/reports/

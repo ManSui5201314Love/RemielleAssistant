@@ -2,7 +2,7 @@ from enum import Enum
 
 from one_dragon.base.config.config_item import ConfigItem
 from one_dragon.base.config.yaml_config import YamlConfig
-from one_dragon_qt.widgets.setting_card.yaml_config_adapter import YamlConfigAdapter
+from one_dragon.base.config.yaml_config_adapter import YamlConfigAdapter
 
 
 class TypeInputWay(Enum):

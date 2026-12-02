@@ -1,3 +1,5 @@
+> 本 fork 当前规范：可离线回归放在主仓 `tests/`，以 `uv sync --locked --group dev --python 3.11` 安装，运行 `uv run --no-sync pytest tests`。外置测试仓和 `.env` 仅用于可选截图集成测试。Windows CI 见 `.github/workflows/offline-tests.yml`，不代表已在远端运行通过。
+
 # 开发指南
 
 > `docs/develop/` 的入口与索引。开发环境与流程见 §1–§3；各类专题文档按下索引查阅。
@@ -44,7 +46,7 @@
 
 如果你不想弄这么多环境变量，本地上可以只保证自己修改部分的测试用例通过。
 
-当前仓库未启用完整的 GitHub Actions 测试流程；提交前需在本地执行相关验证，不应把上游的 CI 状态当成本仓库的结果。
+当前仓库已提供 Windows 离线回归 CI；提交前仍需验证直接影响部分，远端结果以本仓 Actions 实际运行记录为准。
 
 #### 1.3.2.运行测试
 

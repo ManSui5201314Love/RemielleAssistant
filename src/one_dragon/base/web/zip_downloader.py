@@ -1,3 +1,4 @@
+import hashlib
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -41,6 +42,9 @@ class ZipDownloader(CommonDownloader):
             on_source_failure: Callable[[str], None] | None = None,
             fallback_on_slow: bool = False,
             ) -> bool:
+        if skip_if_existed and CommonDownloader.is_file_existed(self):
+            return True
+        unzip_result = False
         for i in range(2):
             download_result = CommonDownloader.download(
                 self,
@@ -59,39 +63,63 @@ class ZipDownloader(CommonDownloader):
             if not download_result:
                 return download_result
 
+            if progress_signal is not None and progress_signal.get('signal') == 'cancel':
+                if status_callback is not None:
+                    status_callback(ResourceDownloadProgress(phase='cancelled', message='下载已取消'))
+                return False
+
             if status_callback is not None:
                 status_callback(ResourceDownloadProgress(phase='extracting', progress=1, message='正在解压'))
-            unzip_result = self.unzip()
+            unzip_result = self.unzip(skip_if_existed=False)
             if unzip_result:
                 break
             else:  # 可能压缩包下载不完整 解压不成功 重新下载
                 log.warning('疑似压缩包损毁 重新下载')
                 continue
 
-        # 解压有可能失败 最后再判断一次解压产物是否已经存在
-        success = CommonDownloader.is_file_existed(self)
+        # 旧文件存在不能将本次解压失败改写成成功。
+        success = unzip_result and CommonDownloader.is_file_existed(self)
         if not success:
             archive = Path(self.param.save_file_path) / self.param.save_file_name
             archive.unlink(missing_ok=True)
+            if status_callback is not None:
+                status_callback(ResourceDownloadProgress(phase='failed', message='资源校验或解压失败，未完成安装'))
         return success
 
-    def unzip(self) -> bool:
+    def unzip(self, skip_if_existed: bool = True) -> bool:
         """
         对目标压缩包进行解压
         """
         # 文件已存在则不解压
         exists = CommonDownloader.is_file_existed(self)
-        if exists:
+        if exists and skip_if_existed:
             return True
 
         zip_file_path = os.path.join(self.param.save_file_path, self.param.save_file_name)
         if not os.path.exists(zip_file_path):
             return False
 
+        if self.param.expected_sha256:
+            with Path(zip_file_path).open('rb') as stream:
+                digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+            if digest != self.param.expected_sha256.lower():
+                log.error('缓存压缩包 SHA-256 校验失败：%s', zip_file_path)
+                return False
+        elif self.param.require_integrity:
+            log.error('压缩包缺少可信 SHA-256，拒绝解压')
+            return False
+
         # 使用指定的解压路径，如果没有指定则使用save_file_path
         unzip_dir = self.param.unzip_dir_path or self.param.save_file_path
-        os.makedirs(unzip_dir, exist_ok=True)
-        file_utils.unzip_file(zip_file_path=zip_file_path, unzip_dir_path=unzip_dir)
+        try:
+            root = Path(unzip_dir).resolve()
+            required = [str(Path(path).resolve().relative_to(root)).replace('\\', '/')
+                        for path in self.param.check_existed_list]
+        except ValueError:
+            log.error('必需资源路径不在解压目录内：%s', unzip_dir)
+            return False
+        if not file_utils.unzip_file(zip_file_path=zip_file_path, unzip_dir_path=unzip_dir, required_files=required):
+            return False
         log.info(f"解压完成 {zip_file_path} 到 {unzip_dir}")
 
         # 最后判断压缩包以外的文件是否完整了 完整了才说明解压成功

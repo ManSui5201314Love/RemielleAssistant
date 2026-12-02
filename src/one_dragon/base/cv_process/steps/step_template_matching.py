@@ -25,10 +25,8 @@ class CvTemplateMatchingStep(CvStep):
         return "在当前图像上寻找与模板图像最匹配的区域。这个步骤不依赖之前的二值化或轮廓步骤。"
 
     def _execute(self, context: CvPipelineContext, template_name: str = '', threshold: float = 0.8, method: str = 'TM_CCOEFF_NORMED', **kwargs):
-        from one_dragon_qt.logic.image_analysis_logic import ImageAnalysisLogic
-        logic = ImageAnalysisLogic()
         # TODO: 模板加载应该支持图像
-        template_image = None # logic.load_template_image(template_name) 
+        template_image = None
 
         if template_image is None:
             context.analysis_results.append(f"错误：无法加载图像模板 {template_name}")

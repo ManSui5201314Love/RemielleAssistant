@@ -130,6 +130,9 @@ class ScheduleService:
                 'FAILED': ('failed', '任务执行失败'),
                 'NOT_STARTED': ('failed', '任务未能启动'),
             }.get(reason, ('failed', f'无法识别任务执行结果：{reason}'))
+            detail = getattr(result, 'status', '')
+            if isinstance(detail, str) and detail:
+                message = f'{message}：{detail}'
         # 删除后不复活计划；编辑后的新计划也不继承旧请求的结果。
         if self.config.revision(request.task.id) == request.revision:
             self._record(request.task.id, status, message)

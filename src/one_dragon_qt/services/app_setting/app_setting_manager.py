@@ -63,6 +63,8 @@ class AppSettingManager(QObject):
         self._scan_lock = threading.Lock()
         self._scan_running: bool = False
         self._scan_again: bool = False
+        self.scan_errors: tuple[str, ...] = ()
+        self.discovery_complete: bool = False
         self._scan_finished.connect(self._apply_scan, Qt.ConnectionType.QueuedConnection)
 
     # ─── 公共 API ─────────────────────────────────────────
@@ -73,7 +75,7 @@ class AppSettingManager(QObject):
         可重复调用：每次扫描前清空上次的注册结果与界面实例缓存，
         使插件安装/卸载后的增删能正确反映到 settable_app_ids。
         """
-        self._apply_scan(self._discover_providers())
+        self._apply_scan(self._scan_result())
 
     def discover_async(self) -> None:
         """在后台线程扫描设置提供者，完成后回到界面线程应用并发出 ready 信号。
@@ -93,10 +95,10 @@ class AppSettingManager(QObject):
         """后台线程：循环扫描直到没有新的请求。"""
         while True:
             try:
-                result = self._discover_providers()
+                result = self._scan_result()
             except Exception:
                 log.warning('扫描应用设置提供者失败', exc_info=True)
-                result = None
+                result = ({}, ("应用设置扫描失败，请重试",))
             with self._scan_lock:
                 again = self._scan_again
                 self._scan_again = False
@@ -108,11 +110,28 @@ class AppSettingManager(QObject):
                 self._scan_finished.emit(result)
             return
 
-    def _apply_scan(self, new_map: dict[str, Callable[..., None]]) -> None:
+    def _scan_result(self) -> tuple[dict[str, Callable[..., None]], tuple[str, ...]]:
+        errors: list[str] = []
+        try:
+            mapping = self._discover_providers(errors)
+        except Exception as exc:
+            log.warning('扫描应用设置提供者失败', exc_info=True)
+            return {}, (f'应用设置扫描失败: {type(exc).__name__}',)
+        return mapping, tuple(errors)
+
+    def _apply_scan(
+        self,
+        new_map: dict[str, Callable[..., None]] | tuple[dict[str, Callable[..., None]], tuple[str, ...]],
+    ) -> None:
         """界面线程：用扫描结果替换注册，重置旧的设置界面并发出 ready 信号。"""
+        if isinstance(new_map, tuple):
+            new_map, self.scan_errors = new_map
+        else:
+            self.scan_errors = ()
         self._reset_pushed_setting_interfaces()
         self._interface_cache.clear()
         self._app_setting_map = new_map
+        self.discovery_complete = True
         self.ready.emit()
 
     def _reset_pushed_setting_interfaces(self) -> None:
@@ -189,11 +208,12 @@ class AppSettingManager(QObject):
 
     # ─── 扫描与注册 ──────────────────────────────────────
 
-    def _discover_providers(self) -> dict[str, Callable[..., None]]:
+    def _discover_providers(self, errors: list[str] | None = None) -> dict[str, Callable[..., None]]:
         """扫描 factory_manager.plugin_infos 中的 app_setting.py 与 *_app_setting.py，返回新的注册映射。
 
         不修改 self 的状态，可以在后台线程里调用。
         """
+        errors = [] if errors is None else errors
         app_setting_map: dict[str, Callable[..., None]] = {}
         fm = self.ctx.factory_manager
         seen_app_ids: set[str] = set()
@@ -216,7 +236,7 @@ class AppSettingManager(QObject):
                 ):
                     continue
                 self._try_register_provider(
-                    setting_file, info.source, base_dir, seen_app_ids, app_setting_map
+                    setting_file, info.source, base_dir, seen_app_ids, app_setting_map, errors
                 )
 
         log.info(f"发现 {len(app_setting_map)} 个应用设置提供者")
@@ -259,14 +279,17 @@ class AppSettingManager(QObject):
         base_dir: Path,
         seen_app_ids: set[str],
         app_setting_map: dict[str, Callable[..., None]],
+        errors: list[str],
     ) -> None:
         """尝试加载单个 provider 文件，注册进 app_setting_map。"""
         try:
             provider = self._load_provider(setting_file, source, base_dir)
         except Exception:
+            errors.append(f"加载应用设置文件失败: {setting_file.name}")
             log.warning(f"加载应用设置文件失败: {setting_file}", exc_info=True)
             return
         if provider is None:
+            errors.append(f"设置文件未提供有效设置: {setting_file.name}")
             return
         if provider.app_id in seen_app_ids:
             log.warning(f"重复的应用设置 app_id '{provider.app_id}'，跳过: {setting_file}")

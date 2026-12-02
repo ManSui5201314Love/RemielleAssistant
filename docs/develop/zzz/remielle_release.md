@@ -1,4 +1,4 @@
-# 蕾米埃尔 0.25.0 发行与安装
+# 蕾米埃尔 0.30.0 发行与安装
 
 发行入口为 `zzz_od.win_exe.assistant`，沿用现有 GUI、任务与识别内核，打包自己的 Python 运行时和完整资源。源码入口与旧配置继续兼容。发行版通过本仓 Release 更新，启动时不隐式克隆或覆盖源码。
 
@@ -19,14 +19,14 @@ uv run python deploy/build_release.py
 `RemielleAssistant-Installer.spec` 仅打包本项目的 Qt 安装向导与校验程序，不导入旧安装器。
 程序发现工厂时仍读取原目录，账号、任务和 YAML 格式保持不变。
 
-输出位于 `deploy/dist/`：`RemielleAssistant-0.25.0-Windows-x64.zip`、
-`RemielleAssistant-Setup-0.25.0.exe`、`SHA256SUMS.txt`。
+输出位于 `deploy/dist/`：`RemielleAssistant-0.30.0-Windows-x64.zip`、
+`RemielleAssistant-Setup-0.30.0.exe`、`SHA256SUMS.txt`。
 安装器内部每个文件也有 SHA-256 和大小清单。包清单验证失败不会切换安装目录。
 
 ## 隔离检查
 
 ```powershell
-& .\deploy\dist\RemielleAssistant-Setup-0.25.0.exe --install-to "$PWD\work\isolated-app" --report "$PWD\work\install-report.json"
+& .\deploy\dist\RemielleAssistant-Setup-0.30.0.exe --install-to "$PWD\work\isolated-app" --report "$PWD\work\install-report.json"
 $env:__COMPAT_LAYER = 'RunAsInvoker'
 & "$PWD\work\isolated-app\RemielleAssistant.exe" --ui-smoke "$PWD\work\ui-report.json"
 Remove-Item Env:\__COMPAT_LAYER
@@ -40,14 +40,24 @@ Remove-Item Env:\__COMPAT_LAYER
 
 目标为专用空目录或带有 `.remielle-install.json` 的已有安装。先准备新目录、校验文件、复制用户数据，成功后才切换；失败回退。
 新版本替换随包程序文件，保留个人配置、模型、插件和用户自行添加的文件。只清理经过绝对路径与专用前缀检查的临时目录。
-模型、OCR、环境镜像及插件市场协议保持不变，产品帮助、反馈与公告指向本仓。
+模型、OCR 和环境镜像下载地址保持不变，产品帮助、反馈与公告指向本仓。0.30.0 已移除插件市场页面、远端市场入口与壁纸模式；底层应用工厂仍用于注册内置任务和兼容已有本地应用。
 
-## 0.25.0 修复版与 3.4 同步
+## 0.30.0 修复版与 3.4 同步
 
-完整发行版设置 `project.launcher_update_enabled: false`。资源协调器只检查模型和插件，资源管理页不创建旧启动器卡片或下载任务，不请求旧启动器压缩包；冻结程序标题显示产品版本与「独立版」，不查询不存在的 Git 工作树。共享框架在未配置该开关时保留原有启动器更新机制。
+完整发行版设置 `project.launcher_update_enabled: false`。资源协调器只检查模型，资源管理页不创建旧启动器卡片或下载任务，不请求旧启动器压缩包；冻结程序标题显示产品版本与「独立版」，不查询不存在的 Git 工作树。共享框架在未配置该开关时保留原有启动器更新机制。
 
 本次增量同步以上游 `54367e74` 为基线，应用 `e42f6338` 和 `0f51aec9` 的 3.4 新增内容：挽昼、知更鸟、卡芙卡的角色和战斗模板，头像变体优先级，缺失模板跳过，以及录像店跨皮肤匹配。现有界面、安装器、定时计划与战斗识别并发限制不由上游覆盖。
 
 另外修正艾莲七处状态写入参数：`state` 使用 `自定义-艾莲-快速蓄力`，仅 `states` 条件表达式使用方括号。离线回归加载全部内置战斗配置，校验状态名和新角色头像，不启动战斗或输入设备。
 
-修复版仍显示产品版本 `0.25.0`，发布标签使用 `v0.25.0-hotfix.1`，安装包与便携包文件名带 `hotfix.1`。旧发行包保留，下载入口指向最新版本，便于区分和回退。安装目录与配置格式不变。
+修复版仍显示产品版本 `0.30.0`，发布标签使用 `v0.30.0`，安装包与便携包文件名统一使用 `0.30.0`。旧发行包保留，下载入口指向最新版本，便于区分和回退。安装目录与配置格式不变。
+
+## 下载后校验
+
+下载本仓发行附件后，运行：
+
+```powershell
+powershell -NoProfile -File .\deploy\verify_release.ps1 -File .\RemielleAssistant-Setup-0.30.0.exe -Tag v0.30.0
+```
+
+也支持便携 zip。工具从本仓 GitHub Release API 获取同名资产的 SHA256 digest 和大小，缺失或非法元数据会拒绝通过。exe 有签名时必须有效，未签名会明确警告；校验不会启动文件。此校验需要网络，API 无法访问时不能得出通过结论。

@@ -1,0 +1,194 @@
+"""总览真实记录汇总与启动保护的离线 Qt 回归测试。"""
+import os
+from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QStackedWidget, QWidget
+from qfluentwidgets import Theme, qconfig, setTheme
+
+from one_dragon.base.operation.application_run_record import AppRunRecordPeriod
+from zzz_od.gui.view.home import remielle_home_interface as home
+from zzz_od.gui.widgets import remielle_mascot as mascot
+
+
+@pytest.fixture(scope='module')
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def page(app, monkeypatch):
+    monkeypatch.setattr(home, 'check_pre_flight', lambda ctx: [])
+    records = {
+        'daily': SimpleNamespace(run_status_under_now=1, run_status=1,
+                                record_period=AppRunRecordPeriod.DAILY, run_time_float=10),
+        'weekly': SimpleNamespace(run_status_under_now=1, run_status=1,
+                                 record_period=AppRunRecordPeriod.WEEKLY, run_time_float=20),
+        'charge_plan': SimpleNamespace(get_estimated_charge_power=lambda: -1),
+    }
+    ctx = SimpleNamespace(
+        ready_for_application=True,
+        run_context=SimpleNamespace(is_busy=False, run_status_text='未运行',
+                                    get_run_record=lambda app_id, idx: records.get(app_id)),
+        one_dragon_config=SimpleNamespace(current_active_instance=SimpleNamespace(name='测试账号')),
+        current_instance_idx=0,
+        app_group_manager=SimpleNamespace(get_one_dragon_group_config=lambda idx: SimpleNamespace(app_list=[
+            SimpleNamespace(app_id='daily', app_name='每日任务', enabled=True),
+            SimpleNamespace(app_id='weekly', app_name='每周任务', enabled=True),
+            SimpleNamespace(app_id='disabled', app_name='禁用任务', enabled=False),
+        ])),
+        signal=SimpleNamespace(start_onedragon=False),
+    )
+    window = QWidget()
+    window.stackedWidget = QStackedWidget(window)
+    window.switchTo = Mock()
+    window.schedule_controller = SimpleNamespace(overview_summary=lambda: {
+        'next_run': datetime(2026, 12, 2, 10), 'next_name': '早间计划'})
+    widget = home.RemielleHomeInterface(ctx, window)
+    yield widget
+    widget.close()
+    window.close()
+
+
+def test_daily_count_excludes_weekly_and_disabled_and_unknown_charge(page):
+    page.refresh_status()
+    assert page.stats[1].value.text() == '1 / 1'
+    assert page.stats[2].value.text() == '未知'
+    assert '禁用任务' not in page.plan_text.text()
+    assert page.stats[3].note.text() == '早间计划'
+    assert '每周任务' in page.last_text.text()
+
+
+def test_theme_switch_keeps_real_rows_values_and_user_accent(page, app):
+    page.refresh_status()
+    page.resize(1000, 840)
+    page.show()
+    rows = page.plan_rows.copy()
+    values = [stat.value.text() for stat in page.stats]
+    accent = qconfig.themeColor.value.name()
+    original_theme = qconfig.theme
+    try:
+        for theme in (Theme.LIGHT, Theme.DARK, Theme.LIGHT):
+            setTheme(theme)
+            app.processEvents()
+            assert not page.grab().isNull()
+            assert [stat.value.text() for stat in page.stats] == values
+            assert all(page.plan_rows[key] is row for key, row in rows.items())
+            assert qconfig.themeColor.value.name() == accent
+    finally:
+        setTheme(original_theme)
+
+
+def test_plan_status_update_preserves_row_and_updates_accessible_content(page):
+    page.refresh_status()
+    daily = page.plan_rows['daily']
+    weekly = page.plan_rows['weekly']
+    page.ctx.run_context.get_run_record('daily', 0).run_status_under_now = 2
+    page.refresh_status()
+    assert page.plan_rows['daily'] is daily
+    assert page.plan_rows['weekly'] is weekly
+    assert daily.status_label.text() == '失败'
+    assert '失败' in daily.accessibleName()
+    assert '失败' in daily.toolTip()
+
+
+def test_busy_cannot_start(page, monkeypatch):
+    page.ctx.run_context.is_busy = True
+    monkeypatch.setattr(page, 'show_info_bar', Mock())
+    page._start_one_dragon()
+    assert not page.ctx.signal.start_onedragon
+    page.main_window.switchTo.assert_not_called()
+
+
+def test_preflight_cancel_cannot_start(page, monkeypatch):
+    monkeypatch.setattr(home, 'check_pre_flight', lambda ctx: [('缺少路径', 'settings', None)])
+    dialog = SimpleNamespace(cancelButton=Mock(), exec=lambda: False)
+    monkeypatch.setattr(home, 'PreFlightCheckDialog', lambda issues, parent: dialog)
+    page._start_one_dragon()
+    assert not page.ctx.signal.start_onedragon
+    page.main_window.switchTo.assert_not_called()
+
+
+def test_missing_run_page_clears_start_request(page, monkeypatch):
+    monkeypatch.setattr(page, 'show_info_bar', Mock())
+    page._start_one_dragon()
+    assert not page.ctx.signal.start_onedragon
+
+
+def test_narrow_layout_reflows_and_timer_stops(page):
+    page._apply_layout(700)
+    assert page.stats_grid.itemAtPosition(1, 0).widget() is page.stats[2]
+    page.on_interface_shown()
+    assert page.timer.isActive()
+    page.on_interface_hidden()
+    assert not page.timer.isActive()
+
+
+def test_mascot_preserves_original_gifs_and_click_cycle(page):
+    widget = page.mascot
+    assert widget.pose_count == 6
+    assert all(path.parent.name == 'official' for path in widget._poses)
+    assert widget._movie.isValid()
+    original = widget.current_pose()
+    for _ in range(mascot.CLICKS_PER_SWITCH):
+        QTest.mouseClick(widget, Qt.MouseButton.LeftButton)
+    assert widget.current_pose() == (original + 1) % widget.pose_count
+    assert widget._movie.isValid()
+
+
+def test_initializing_does_not_create_empty_group_cache(page):
+    page.ctx.ready_for_application = False
+    page.ctx.app_group_manager.get_one_dragon_group_config = Mock(side_effect=AssertionError('不应读取'))
+    page.refresh_status()
+    assert '初始化' in page.status_label.text()
+    assert not page.start_button.isEnabled()
+    page.ctx.app_group_manager.get_one_dragon_group_config.assert_not_called()
+
+
+def test_record_error_does_not_hide_charge_or_schedule(page):
+    def get_record(app_id, idx):
+        if app_id == 'charge_plan':
+            return SimpleNamespace(get_estimated_charge_power=lambda: 123)
+        raise Exception('记录读取失败')
+
+    page.ctx.run_context.get_run_record = get_record
+    page.refresh_status()
+    assert page.stats[2].value.text() == '约 123 / 240'
+    assert page.stats[3].note.text() == '早间计划'
+    assert '不可用' in page.plan_text.text()
+
+
+def test_latest_record_includes_now_disabled_task(page):
+    original = page.ctx.run_context.get_run_record
+    page.ctx.run_context.get_run_record = lambda app_id, idx: (
+        SimpleNamespace(run_status_under_now=1, run_status=1,
+                        record_period=AppRunRecordPeriod.DAILY, run_time_float=30)
+        if app_id == 'disabled' else original(app_id, idx)
+    )
+    page.refresh_status()
+    assert '禁用任务' in page.last_text.text()
+    assert page.stats[1].value.text() == '1 / 1'
+
+
+def test_plan_row_keeps_status_visible_and_full_row_navigates(page, monkeypatch):
+    page._set_plan_rows([('long', '一个很长的任务名称' * 12, '已完成', 1)])
+    row = page.plan_rows['long']
+    row.resize(280, 36)
+    row.show()
+    QApplication.processEvents()
+    assert row.name_label.width() < row.name_label.fontMetrics().horizontalAdvance(row._name)
+    assert row.status_label.text() == '已完成'
+    assert row.status_label.geometry().right() <= row.width()
+    opened = Mock()
+    monkeypatch.setattr(page, '_open_task', opened)
+    QTest.mouseClick(row.name_label, Qt.MouseButton.LeftButton)
+    opened.assert_called_once_with('long')
+    row.setFocus()
+    QTest.keyClick(row, Qt.Key.Key_Space)
+    assert opened.call_count == 2

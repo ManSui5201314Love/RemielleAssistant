@@ -1,6 +1,5 @@
 import time
 
-import pywintypes
 import win32clipboard
 import win32con
 from pynput.keyboard import Controller, Key
@@ -29,14 +28,14 @@ class PcClipboard:
 
         :return: 无
         """
+        opened = False
         try:
             win32clipboard.OpenClipboard()
+            opened = True
             win32clipboard.EmptyClipboard()
         finally:
-            try:
+            if opened:
                 win32clipboard.CloseClipboard()
-            except Exception:
-                pass
 
     @staticmethod
     def copy_string(text: str) -> None:
@@ -46,40 +45,38 @@ class PcClipboard:
         :param text: 要复制到剪贴板的文本
         :return: 无
         """
+        opened = False
         try:
             # 脱敏（前后10%的字符不加密）
             log.info(f'复制文字到剪切板:{mask_text(text)}')
             win32clipboard.OpenClipboard()
+            opened = True
             win32clipboard.EmptyClipboard()
             win32clipboard.SetClipboardText(text, win32con.CF_UNICODETEXT)
             log.info('复制文字到剪切板成功')
         finally:
-            try:
+            if opened:
                 win32clipboard.CloseClipboard()
-            except Exception:
-                pass
 
     @staticmethod
     def paste_text() -> str:
         """
         从剪贴板粘贴文本，并模拟按下 Ctrl+V 组合键。
 
-        :return: 从剪贴板获取的文本，如果获取失败则返回空字符串
+        :return: 从剪贴板获取的文本，失败时抛出异常且不发送粘贴按键
         """
         keyboard = Controller()
 
+        opened = False
         try:
             log.info('粘贴文字, 查找剪切板')
             win32clipboard.OpenClipboard()
+            opened = True
             data = win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
             log.info(f'粘贴文字, 获取到:{mask_text(data)}')
-        except pywintypes.error:
-            data = ''
         finally:
-            try:
+            if opened:
                 win32clipboard.CloseClipboard()
-            except Exception:
-                pass
 
         # 使用 pynput 模拟粘贴操作
         log.info('粘贴文字, 按下 Ctrl+V')

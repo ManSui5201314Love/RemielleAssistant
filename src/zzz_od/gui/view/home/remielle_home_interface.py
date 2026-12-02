@@ -308,6 +308,13 @@ class RemielleHomeInterface(BaseInterface):
             try:
                 issues = check_pre_flight(self.ctx)
                 self.checks_text.setText('\n\n'.join(issue[0] for issue in issues) if issues else '基础配置已就绪')
+                checker = getattr(run, 'get_application_issues', None)
+                if not issues and callable(checker):
+                    group = self.ctx.app_group_manager.get_one_dragon_group_config(self.ctx.current_instance_idx)
+                    pending = [item.app_name or item.app_id for item in group.app_list
+                               if item.enabled and checker(item.app_id, self.ctx.current_instance_idx, 'one_dragon')]
+                    if pending:
+                        self.checks_text.setText(f'{len(pending)} 项任务待配置：{"、".join(pending)}。\n请在「任务 → 待配置」处理；其余就绪任务仍可运行。')
             except Exception as error:
                 errors.append(f'运行前检查：{error}')
                 self.checks_text.setText('检查暂不可用，请稍后重试。')

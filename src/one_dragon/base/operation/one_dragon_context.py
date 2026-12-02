@@ -26,6 +26,7 @@ from one_dragon.base.operation.application.application_run_context import (
     ApplicationRunContext,
     ApplicationRunContextStateEventEnum,
 )
+from one_dragon.base.operation.application.execution_history import ExecutionHistory
 from one_dragon.base.operation.application.plugin_info import PluginSource
 from one_dragon.base.operation.context_app_setting_refresh_event import (
     ContextAppSettingRefreshEvent,
@@ -73,6 +74,10 @@ class ContextInstanceEventEnum(Enum):
 
 
 class OneDragonContext(ContextEventBus, OneDragonEnvContext):
+
+    @cached_property
+    def execution_history(self) -> ExecutionHistory:
+        return ExecutionHistory(Path(os_utils.get_work_dir()) / '.log' / 'execution' / 'runs.json')
 
     def __init__(self):
         ContextEventBus.__init__(self)

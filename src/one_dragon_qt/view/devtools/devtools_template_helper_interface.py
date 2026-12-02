@@ -875,7 +875,7 @@ class DevtoolsTemplateHelperInterface(VerticalScrollInterface, HistoryMixin):
                 self._update_point_table_display()
                 self._update_all_image_display()
         except Exception:
-            pass
+            log.exception("移动标记失败，请检查输入和当前图像状态")
 
     def _on_image_right_clicked(self, x: int, y: int) -> None:
         """

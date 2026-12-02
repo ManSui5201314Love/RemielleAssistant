@@ -1,15 +1,22 @@
-# 仓库与资源来源
+# 本 fork 与兼容内核上游
 
-[开发入口](../README.md) · [环境搭建](quickstart.md) · [发行构建](../zzz/remielle_release.md)
+本仓产品与贡献目标为 `ManSui5201314Love/RemielleAssistant`。`origin` 指向自己的工作仓；贡献者可配置 `upstream-remielle` 指向本 fork，兼容内核的真正上游使用独立名字，避免自指：
 
-| 内容 | 位置 | 维护边界 |
-| --- | --- | --- |
-| 产品源码与文档 | [RemielleAssistant](https://github.com/ManSui5201314Love/RemielleAssistant) | GUI、任务、设置、调度、自有安装器 |
-| Windows 发行包 | [Releases](https://github.com/ManSui5201314Love/RemielleAssistant/releases) | 安装版、便携版与校验文件 |
-| 反馈与贡献 | [Issues](https://github.com/ManSui5201314Love/RemielleAssistant/issues) | 复现步骤、日志与改进建议 |
-| 测试与截图数据 | [兼容测试资源](https://github.com/OneDragon-Anything/zzz-od-test) | 克隆至主仓 `zzz-od-test/`，不随产品包分发 |
-| 识别与环境资源 | `config/repository.yml` | 模型、OCR、Python 环境和镜像保留原地址 |
+```powershell
+git remote add upstream-core https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon.git
+git remote add upstream-remielle https://github.com/ManSui5201314Love/RemielleAssistant.git
+git remote -v
+git fetch upstream-core
+# 先确认当前树与未提交修改，不直接合并上游整树
+git status --short
+git log --oneline upstream-core/main -20
+git show <候选提交> --stat
+git show <候选提交> -- src/one_dragon src/zzz_od
+# 在干净隔离分支选择性应用，审查 diff 后再决定提交
+git cherry-pick -n <候选提交>
+git diff --cached
+```
 
-测试仓独立管理，主仓 `.gitignore` 忽略 `zzz-od-test/`。执行测试时显式指定目录；测试修改在测试仓内提交。本次产品回归补丁也附在 Release 中，便于重建验证环境。
+上游默认分支请以 `git remote show upstream-core` 核实。remote 已存在时先核对 URL，勿重复添加。不得覆盖本 fork 自有 UI、安装器与禁用遥测策略；冲突须按当前实现逐处审查。运行主仓离线回归后才可提交，不以整目录覆盖替代审查。依赖升级须有兼容性依据并验证锁文件，不重写 LFS 历史；历史大资产迁移属于另行规划事项。
 
-产品帮助与公告由本仓的 `docs/USER_GUIDE.md` 和 `config/notice.json` 维护。模型训练、资源发布与插件市场沿用原资源协议，避免换链接后无法启动。本仓不声明原项目的代码镜像、网站和发布流水线属于自己。
+主仓 `tests/` 为必要回归入口；外置截图测试、训练与数据集仓仅为可选扩展，不是安装或 CI 依赖。上游资源链接仅用于维护与来源说明。

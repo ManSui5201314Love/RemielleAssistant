@@ -209,7 +209,7 @@ class PhosTitleBar(SplitTitleBar):
         qconfig.themeChanged.connect(self._refresh_action_icons)
 
     def _refresh_action_icons(self) -> None:
-        """原生按钮持有静态 QIcon，主题或壁纸模式变化时需要重新着色。"""
+        """原生按钮持有静态 QIcon，主题或主窗口背景变化时需要重新着色。"""
         foreground = QColor('#ffffff' if isDarkTheme() or self._is_home_mode else '#000000')
         for button, icon in (
             (self.launcherVersionButton, FluentIcon.INFO),

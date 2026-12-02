@@ -30,22 +30,6 @@ class PreFlightCheckDialog(MessageBoxBase):
 
 
 def check_pre_flight(ctx: ZContext) -> list[tuple[str, str, str | None]]:
-    from one_dragon.utils import yolo_config_utils
-
-    issues: list[tuple[str, str, str | None]] = []
-
-    if not ctx.game_account_config.game_path:
-        issues.append((
-            '未设置游戏路径 - 请在「账户管理 → 多账户管理 → 当前账户设置」中配置',
-            'app_accounts_interface',
-            None,
-        ))
-
-    if not yolo_config_utils.is_model_existed('flash_classifier', ctx.model_config.flash_classifier):
-        issues.append((
-            '闪光识别模型未下载 - 请在「设置 → 资源下载」中下载',
-            'app_setting_interface',
-            'resource_download_interface',
-        ))
-
-    return issues
+    # 整套任务只检查公共前提；模型与计划由各子任务在相同执行入口检查。
+    return [(issue.message, issue.main_route, issue.sub_route)
+            for issue in ctx.task_preparation.check('one_dragon', ctx.current_instance_idx, 'one_dragon')]

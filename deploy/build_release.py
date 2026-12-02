@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import runpy
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,8 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
+APP_VERSION: str = runpy.run_path(str(ROOT / 'src/zzz_od/branding.py'))['APP_VERSION']
+
 DEPLOY = ROOT / 'deploy'
 DIST = DEPLOY / 'dist'
 
@@ -23,7 +26,7 @@ def main() -> None:
     portable = DIST / 'RemielleAssistant'
     tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode('utf-8').split('\0')
     prefixes = ('src/', 'assets/', 'config/')
-    extra = {'pyproject.toml', 'uv.toml', 'LICENSE', 'README.md', 'docs/USER_GUIDE.md', 'docs/ACKNOWLEDGEMENTS.md'}
+    extra = {'pyproject.toml', 'uv.toml', 'LICENSE', 'README.md', 'docs/USER_GUIDE.md', 'docs/ACKNOWLEDGEMENTS.md', 'deploy/verify_release.ps1'}
     for name in sorted(set(tracked) | extra):
         if name and (name.startswith(prefixes) or name in extra):
             source = ROOT / name
@@ -42,14 +45,14 @@ def main() -> None:
                     digest = hashlib.file_digest(stream, 'sha256').hexdigest()
                 files[name] = {'size': path.stat().st_size, 'sha256': digest}
                 archive.write(path, name)
-    manifest = {'app': 'RemielleAssistant', 'version': '0.25.0', 'files': files}
+    manifest = {'app': 'RemielleAssistant', 'version': APP_VERSION, 'files': files}
     (DIST / 'payload-manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
-    with ZipFile(DIST / 'RemielleAssistant-0.25.0-Windows-x64.zip', 'w', ZIP_DEFLATED, compresslevel=6) as archive:
+    with ZipFile(DIST / f'RemielleAssistant-{APP_VERSION}-Windows-x64.zip', 'w', ZIP_DEFLATED, compresslevel=6) as archive:
         for path in sorted(portable.rglob('*')):
             if path.is_file() and '__pycache__' not in path.parts and not path.name.endswith(('.pyc', '.pyo')):
                 archive.write(path, 'RemielleAssistant/' + path.relative_to(portable).as_posix())
     run_spec('RemielleAssistant-Installer.spec')
-    artifacts = [DIST / 'RemielleAssistant-0.25.0-Windows-x64.zip', DIST / 'RemielleAssistant-Setup-0.25.0.exe']
+    artifacts = [DIST / f'RemielleAssistant-{APP_VERSION}-Windows-x64.zip', DIST / f'RemielleAssistant-Setup-{APP_VERSION}.exe']
     checksums = []
     for path in artifacts:
         with path.open('rb') as stream:

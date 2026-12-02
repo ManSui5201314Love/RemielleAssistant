@@ -34,6 +34,9 @@ class CommonDownloaderParam:
             download_urls: dict[str, str] | None = None,
             check_existed_list: list[str] | None = None,
             unzip_dir_path: str | None = None,
+            expected_sha256: str | None = None,
+            expected_size: int | None = None,
+            require_integrity: bool = False,
     ):
         """
         一个通用下载器 可提供多个下载源 并检查文件是否存在 如果存在则不进行下载
@@ -50,6 +53,9 @@ class CommonDownloaderParam:
         self.download_urls: dict[str, str] = {} if download_urls is None else download_urls
         self.check_existed_list: list[str] = [] if check_existed_list is None else check_existed_list
         self.unzip_dir_path: str | None = unzip_dir_path
+        self.expected_sha256: str | None = expected_sha256
+        self.expected_size: int | None = expected_size
+        self.require_integrity: bool = require_integrity
 
 
 class CommonDownloader:
@@ -101,6 +107,17 @@ class CommonDownloader:
         """
         if skip_if_existed and self.is_file_existed():
             return True
+
+        if self.param.require_integrity and (
+            not isinstance(self.param.expected_sha256, str)
+            or len(self.param.expected_sha256) != 64
+            or any(char not in '0123456789abcdefABCDEF' for char in self.param.expected_sha256)
+        ):
+            message = '资源缺少可信 SHA-256 摘要，已阻止下载，请更新资源清单'
+            log.error(message)
+            if status_callback is not None:
+                status_callback(ResourceDownloadProgress(phase='failed', message=message))
+            return False
 
         candidates: list[str] = []
         if source_order is not None:
@@ -157,6 +174,8 @@ class CommonDownloader:
                     if status_callback is not None
                     else None
                 ),
+                expected_sha256=self.param.expected_sha256,
+                expected_size=self.param.expected_size,
             )
 
             if success:
@@ -185,7 +204,7 @@ class CommonDownloader:
             return False
         all_existed: bool = True
         for file_name in self.param.check_existed_list:
-            if not os.path.exists(file_name):
+            if not os.path.isfile(file_name) or os.path.getsize(file_name) <= 0:
                 all_existed = False
                 break
         return all_existed

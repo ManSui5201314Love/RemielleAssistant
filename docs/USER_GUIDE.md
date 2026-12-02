@@ -4,7 +4,7 @@
 
 ## 第一次使用
 
-从 [最新 Release](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest) 下载 `RemielleAssistant-Setup-0.25.0-hotfix.1.exe`，选择独立空目录安装，完成后点击「启动小助手」。安装器包含运行环境，无需另外安装 Python。
+从 [最新 Release](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest) 下载 `RemielleAssistant-Setup-0.30.0.exe`，选择独立空目录安装，完成后点击「启动小助手」。安装器包含运行环境，无需另外安装 Python。
 
 也可下载 Windows x64 便携压缩包，完整解压后运行 `RemielleAssistant.exe`。不要只取出其中的 EXE，旁边的 `.runtime`、`src`、`assets` 与 `config` 都是程序内容。源码运行使用项目根目录的 `start.bat`。
 
@@ -94,7 +94,7 @@
 
 ## 启动器与旧版本
 
-0.25.0 完整发行版入口为 `RemielleAssistant.exe`，产品版本直接显示在小助手名称旁。修复版下载文件带 `hotfix.1`，界面版本仍为 0.25.0。完整发行版使用本仓安装包更新，不再请求旧启动器压缩包。新的安装器独立维护校验、安装和回退，不调用旧的一键安装流程。
+0.30.0 完整发行版入口为 `RemielleAssistant.exe`，产品版本直接显示在小助手名称旁。发行文件与界面版本统一为 0.30.0。完整发行版使用本仓安装包更新，不再请求旧启动器压缩包。新的安装器独立维护校验、安装和回退，不调用旧的一键安装流程。
 
 安装器可升级带有 `.remielle-install.json` 标记的目录。校验失败、磁盘不足或取消时不会替换原安装；目录切换失败会尝试恢复旧目录。升级前先关闭正在运行的助手。旧启动器目录没有本产品标记时，选择新目录安装，再复制个人配置与模型，避免混合两套程序文件。
 

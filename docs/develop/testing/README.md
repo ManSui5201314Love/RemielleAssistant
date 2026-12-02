@@ -1,3 +1,5 @@
+> 本 fork 当前规范：可离线回归放在主仓 `tests/`，以 `uv sync --locked --group dev --python 3.11` 安装，运行 `uv run --no-sync pytest tests`。外置测试仓和 `.env` 仅用于可选截图集成测试。Windows CI 见 `.github/workflows/offline-tests.yml`，不代表已在远端运行通过。
+
 # 测试方法论
 
 > `docs/develop/testing/` 的入口。测试代码在独立仓 `zzz-od-test`(主仓 `.gitignore` 忽略它,clone 到主仓根目录用)。本目录记**怎么跑测试 + 测试基建 + 怎么判断写哪些 + 怎么写**。
@@ -188,12 +190,9 @@ assert r2.is_success
 
 覆盖:op 的**流程逻辑**(节点图边、轮询、恢复分支)——单节点测试覆盖不到的部分。
 
-## 7. 提交坑(重要)
+## 7. 提交与 CI
 
-测试文件在 `zzz-od-test` 独立仓。主仓 `git add zzz-od-test/...` 会被 `.gitignore` **静默跳过**(不报错但未加入)。必须在测试仓内提交(always-on 提示见 [AGENTS.md](../../../AGENTS.md)「提交流程与协作边界」):
-```shell
-git -C zzz-od-test add test/ && git -C zzz-od-test commit -m "..."
-```
+主仓 `tests/` 与代码同 PR；Windows Python 3.11 CI 安装锁定依赖并运行 `pytest tests`，始终上传 JUnit 报告。外置截图集成测试按需运行，无需两仓配对提交。
 
 ## 8. 代码规范 / fixture 格式
 

@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import StrEnum
 from threading import Event, Lock, RLock
 from typing import TYPE_CHECKING, TypeVar
 
+from one_dragon.base.operation.application.application_preparation import (
+    ApplicationIssue,
+)
 from one_dragon.base.operation.context_event_bus import ContextEventBus
 from one_dragon.base.operation.notify_pool import NotifyPool
 from one_dragon.base.operation.operation_base import OperationResult
@@ -43,6 +46,8 @@ class ApplicationRunResult:
     app_id: str
     instance_idx: int | None
     group_id: str | None
+    status: str = ''
+    report_id: str | None = None
 
 
 class ApplicationRunContextStateEnum(StrEnum):
@@ -117,9 +122,51 @@ class ApplicationRunContext:
         self._state_lock: RLock = RLock()
         self._cancel_requested: Event = Event()
         self._shutting_down: bool = False
-
-        # 通知池，应用开始时清空重用
+        self.task_results: list[dict[str, object]] = []
+        self._report_id: str | None = None
+        # 通知池，应用开始时清空重用。
         self.notify_pool: NotifyPool = NotifyPool()
+
+    @property
+    def is_stop_requested(self) -> bool:
+        return self._cancel_requested.is_set()
+
+    def get_application_issues(self, app_id: str, instance_idx: int, group_id: str) -> list[ApplicationIssue]:
+        """业务上下文可覆盖准入规则；通用框架与旧插件默认不增加限制。"""
+        checker = getattr(type(self.ctx), 'get_application_issues', None)
+        return checker(self.ctx, app_id, instance_idx, group_id) if callable(checker) else []
+
+    def recover_for_next_application(self, app_id: str) -> OperationResult:
+        """只在业务上下文明确支持恢复时调用，不重放失败任务。"""
+        if self._cancel_requested.is_set():
+            return OperationResult(False, '人工结束')
+        recover = getattr(type(self.ctx), 'recover_for_next_application', None)
+        return recover(self.ctx, app_id) if callable(recover) else OperationResult(True)
+
+    def record_task_result(self, app_id: str, state: str, status: str = '', group_id: str | None = None) -> None:
+        """逐项结果与最终完成原因分开记录，账号和组共同确定条目。"""
+        idx = self.ctx.current_instance_idx
+        group = group_id or self.current_group_id or ''
+        with self._state_lock:
+            entry = next((item for item in self.task_results if (item['app_id'], item['instance_idx'], item['group_id']) == (app_id, idx, group)), None)
+            if entry is None:
+                entry = {'app_id': app_id, 'instance_idx': idx, 'group_id': group}
+                self.task_results.append(entry)
+            entry.update(state=state, status=status)
+        self._write_history('task', app_id, idx, group, state, status)
+
+    def _write_history(self, action: str, *args: object) -> None:
+        """审计写入故障不覆盖业务结果；原文件保留并在日志和页面中提示。"""
+        if getattr(type(self.ctx), 'execution_history', None) is None:
+            return
+        try:
+            history = self.ctx.execution_history
+            if action == 'begin':
+                self._report_id = history.begin(*args)
+            elif self._report_id:
+                getattr(history, action)(self._report_id, *args)
+        except (OSError, ValueError, KeyError, StopIteration):
+            log.error('执行报告写入失败，原报告文件已保留', exc_info=True)
 
     def registry_application(
         self,
@@ -370,6 +417,8 @@ class ApplicationRunContext:
             app_id=(self.current_app_id if app_id is None else app_id) or "",
             instance_idx=self.current_instance_idx if instance_idx is None else instance_idx,
             group_id=self.current_group_id if group_id is None else group_id,
+            status=self.last_application_result.status or '' if self.last_application_result else '',
+            report_id=self._report_id,
         )
 
     def _finish_running(
@@ -501,6 +550,8 @@ class ApplicationRunContext:
             self._cancel_requested.clear()
             self.last_run_result = None
             self.last_application_result = None
+            self.task_results = []
+            self._report_id = None
             self.current_app_id = app_id
             self.current_instance_idx = instance_idx
             self.current_group_id = group_id
@@ -530,8 +581,9 @@ class ApplicationRunContext:
             ApplicationRunResult: 应用运行结束结果。
         """
         if not self._claim_execution(app_id, instance_idx, group_id):
-            return self._create_run_result(
-                RunFinishReason.NOT_STARTED, app_id, instance_idx, group_id
+            return ApplicationRunResult(
+                RunFinishReason.NOT_STARTED, app_id, instance_idx, group_id,
+                status='已有任务正在运行或程序正在退出',
             )
         return self._run_claimed_application(
             app_id, instance_idx, group_id, init_timeout, single_instance
@@ -551,6 +603,7 @@ class ApplicationRunContext:
             self.ctx.one_dragon_config.temp_instance_indices if single_instance else None
         )
         try:
+            self._write_history('begin', app_id, instance_idx, group_id)
             finish_reason = self._execute_claimed_application(
                 app_id, instance_idx, group_id, init_timeout, single_instance
             )
@@ -572,6 +625,11 @@ class ApplicationRunContext:
                 run_result = self.last_run_result or self._finish_running(
                     self._create_run_result(finish_reason)
                 )
+                # 用户停止时先产生 STOP，报告必须等工作线程收口后再结束。
+                if self.last_application_result is not None:
+                    run_result.status = self.last_application_result.status or run_result.status
+                run_result.report_id = self._report_id
+                self._write_history('finish', run_result.finish_reason.value.lower(), run_result.status)
                 self.current_app_id = None
                 self.current_instance_idx = None
                 self.current_group_id = None
@@ -596,6 +654,7 @@ class ApplicationRunContext:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 log.error('等待应用 %s 初始化超时', app_id)
+                self.last_application_result = OperationResult(False, '等待应用初始化超时，请检查启动日志')
                 return RunFinishReason.NOT_STARTED
             if self._cancel_requested.wait(min(1.0, remaining)):
                 return RunFinishReason.STOPPED
@@ -603,18 +662,36 @@ class ApplicationRunContext:
             return RunFinishReason.STOPPED
         if not self.is_app_registered(app_id):
             log.error('应用 %s 未注册', app_id)
+            self.last_application_result = OperationResult(False, f'应用未注册：{app_id}')
             return RunFinishReason.NOT_STARTED
         if self.ctx.current_instance_idx != instance_idx:
             self.ctx.switch_instance(instance_idx)
         if single_instance:
             self.ctx.one_dragon_config.set_temp_instance_indices([instance_idx])
+        issues = self.get_application_issues(app_id, instance_idx, group_id)
+        if issues:
+            status = '；'.join(item.message for item in issues)
+            self.last_application_result = OperationResult(False, status, {'issues': [asdict(item) for item in issues]})
+            self.record_task_result(app_id, 'blocked', status, group_id)
+            return RunFinishReason.NOT_STARTED
+        if self._cancel_requested.is_set():
+            return RunFinishReason.STOPPED
         if not self.start_running():
+            self.last_application_result = OperationResult(False, '运行前初始化失败，请检查游戏窗口与控制器')
             return RunFinishReason.NOT_STARTED
         app = self.get_application(app_id, instance_idx, group_id)
         self.current_application = app
         if self._cancel_requested.is_set():
             return RunFinishReason.STOPPED
+        is_group = app_id == 'one_dragon' or app_id.startswith('group_')
+        if not is_group:
+            self.record_task_result(app_id, 'running', group_id=group_id)
         self.last_application_result = app.execute()
+        if not is_group:
+            self.record_task_result(
+                app_id, 'stopped' if self._cancel_requested.is_set() else ('succeeded' if self.last_application_result.success else 'failed'),
+                self.last_application_result.status or '', group_id,
+            )
         return (
             RunFinishReason.COMPLETED
             if self.last_application_result.success

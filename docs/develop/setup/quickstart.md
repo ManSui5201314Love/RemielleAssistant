@@ -1,3 +1,5 @@
+> 本 fork 当前规范：可离线回归放在主仓 `tests/`，以 `uv sync --locked --group dev --python 3.11` 安装，运行 `uv run --no-sync pytest tests`。外置测试仓和 `.env` 仅用于可选截图集成测试。Windows CI 见 `.github/workflows/offline-tests.yml`，不代表已在远端运行通过。
+
 # 快速开始（Quickstart）
 
 > 面向第一次接触本项目的人（或 AI agent）：从零把项目在本机跑起来。
@@ -34,7 +36,7 @@
   3. （可选）配 upstream remote，方便后续同步主仓更新（clone 只会设 `origin`，upstream 需手动加）：
 
      ```powershell
-     git remote add upstream https://github.com/ManSui5201314Love/RemielleAssistant.git
+     git remote add upstream-remielle https://github.com/ManSui5201314Love/RemielleAssistant.git
      ```
 
 > 其余相关仓库（测试仓 / yolo 训练仓 / 数据集 / 官网 blog）见 [相关仓库](repositories.md)。
@@ -82,23 +84,15 @@ $env:PYTHONPATH = "src"; uv run src/zzz_od/gui/app.py
 
 > ① 完成即可开发、可跑 GUI。下面两阶段按需继续。
 
-## ② 跑测试（可选）
+## ② 离线回归
 
-测试代码在独立仓 `zzz-od-test`，clone 到**本项目根目录**下：
+```powershell
+uv sync --locked --group dev --python 3.11
+$env:QT_QPA_PLATFORM = "offscreen"
+uv run --no-sync pytest tests -q --junitxml=reports/pytest.xml
+```
 
-- **组织/项目成员**：
-
-  ```powershell
-  git clone https://github.com/OneDragon-Anything/zzz-od-test.git zzz-od-test
-  ```
-
-- **外部贡献者**（先在 GitHub fork，再 clone 你的 fork，`<你的账号>` 替换为 GitHub 用户名）：
-
-  ```powershell
-  git clone https://github.com/<你的账号>/zzz-od-test.git zzz-od-test
-  ```
-
-IDE 里把 `zzz-od-test/` 设为 `Test Sources Root`；运行方式（含所需环境变量）见 [开发指南 §1.3](../README.md)。测试改动随主仓 PR 同分支名一起提（CI 按分支名匹配 clone 测试仓），详见 [相关仓库](repositories.md)。
+主仓测试无需外置测试仓、私人 `.env`、游戏或模型。截图集成测试是可选扩展，不属于 CI 前置条件。
 
 ## ③ 配 AI 工具（可选）
 

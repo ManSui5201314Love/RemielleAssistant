@@ -114,10 +114,10 @@ class YamlOperator:
         try:
             with open(write_path, 'r', encoding='utf-8') as file:
                 old_content = file.read()
-        except Exception:
+        except FileNotFoundError:
             pass
 
-        # 读取报错/内容不一致时写入
+        # 仅文件不存在时创建；其他读取错误必须上抛，避免覆盖无法读取的配置。
         if old_content == new_content:
             return
         with open(write_path, 'w', encoding='utf-8') as file:

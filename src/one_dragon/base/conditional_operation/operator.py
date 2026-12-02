@@ -278,8 +278,8 @@ class ConditionalOperator(ConditionalOperatorLoader):
                 result = future.result()
                 if result:  # 顺利执行完毕
                     self.running_executor_cnt.dec()
-            except Exception:  # run_async里有callback打印日志
-                pass
+            except Exception:  # 保持计数生命周期；停止路径可能已经减少计数。
+                log.exception("指令任务 Future 异常结束")
 
     @cached_property
     def usage_states(self) -> set[str]:

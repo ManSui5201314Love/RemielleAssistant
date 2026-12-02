@@ -35,6 +35,9 @@ from qfluentwidgets import (
 )
 
 from one_dragon.base.operation.application.application_const import DEFAULT_GROUP_ID
+from one_dragon.base.operation.application.application_preparation import (
+    ApplicationIssue,
+)
 from one_dragon.base.operation.application.application_run_context import (
     ApplicationRunResult,
     RunFinishReason,
@@ -45,6 +48,7 @@ from one_dragon.base.operation.application_run_record import (
 )
 from one_dragon.utils.log_utils import log
 from one_dragon_qt.widgets.base_interface import BaseInterface
+from zzz_od.application.task_preparation import TaskPreparation
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_theme import apply_primary_skin, apply_settings_skin
 
@@ -69,6 +73,8 @@ class RemielleTasksInterface(BaseInterface):
         self._selected_id: str | None = None
         self._records: dict[str, AppRunRecord | None] = {}
         self._record_errors: set[str] = set()
+        self._issues: dict[str, list[ApplicationIssue]] = {}
+        self._latest_results: dict[str, dict] = {}
         self._pending_result: str | None = None
         self._page_active: bool = False
         self.settings_content: QWidget | None = None
@@ -88,6 +94,9 @@ class RemielleTasksInterface(BaseInterface):
         self.account_label: BodyLabel = BodyLabel('', self)
         page_heading.addStretch(1)
         page_heading.addWidget(self.account_label)
+        self.report_button: PushButton = PushButton('运行报告', self)
+        self.report_button.clicked.connect(self._show_report)
+        page_heading.addWidget(self.report_button)
         root.addLayout(page_heading)
         self.content_layout: QBoxLayout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         root.addLayout(self.content_layout, 1)
@@ -98,7 +107,7 @@ class RemielleTasksInterface(BaseInterface):
         self.search: SearchLineEdit = SearchLineEdit(self.sidebar)
         self.search.setPlaceholderText('搜索任务')
         self.category: ComboBox = ComboBox(self.sidebar)
-        self.category.addItems(['全部', '每日', '每周', '未启用'])
+        self.category.addItems(['全部', '每日', '每周', '未启用', '待配置'])
         self.group_label: CaptionLabel = CaptionLabel('', self.sidebar)
         self.task_list: ListWidget = ListWidget(self.sidebar)
         self.task_list.setSpacing(4)
@@ -156,6 +165,12 @@ class RemielleTasksInterface(BaseInterface):
         state_row.addWidget(self.meta_label)
         right.addLayout(state_row)
         right.addWidget(self.description_label)
+        self.preparation_label: BodyLabel = BodyLabel('', self.detail)
+        self.preparation_label.setWordWrap(True)
+        right.addWidget(self.preparation_label)
+        self.prepare_button: PushButton = PushButton('处理缺项', self.detail)
+        self.prepare_button.clicked.connect(self._resolve_issue)
+        right.addWidget(self.prepare_button)
         self.result_label: BodyLabel = BodyLabel('', self.detail)
         self.result_label.setWordWrap(True)
         right.addWidget(self.result_label)
@@ -186,6 +201,37 @@ class RemielleTasksInterface(BaseInterface):
         log.exception(message)
         self.show_info_bar('任务操作失败', message)
 
+    def _show_report(self) -> None:
+        from zzz_od.gui.dialog.execution_report_dialog import ExecutionReportDialog
+        history = getattr(self.ctx, 'execution_history', None)
+        if history is not None:
+            ExecutionReportDialog(history, self.window()).exec()
+
+    def _resolve_issue(self) -> None:
+        app = self._selected_app()
+        issues = self._issues.get(app.app_id, []) if app else []
+        if not issues or self.ctx.run_context.is_busy:
+            return
+        issue = issues[0]
+        if issue.main_route == 'tasks_interface':
+            self._show_setting()
+            return
+        window = self.window()
+        stack = getattr(window, 'stackedWidget', None)
+        if stack is not None:
+            for index in range(stack.count()):
+                target = stack.widget(index)
+                if target.objectName() != issue.main_route:
+                    continue
+                window.switchTo(target)
+                inner = getattr(target, 'stacked_widget', None)
+                if inner is not None and issue.sub_route:
+                    for nested in range(inner.count()):
+                        if inner.widget(nested).objectName() == issue.sub_route:
+                            inner.setCurrentIndex(nested)
+                            break
+                break
+
     def refresh_status(self) -> None:
         """在界面线程刷新账号、配置和当前周期的状态，不修改运行记录。"""
         try:
@@ -213,13 +259,25 @@ class RemielleTasksInterface(BaseInterface):
             )
             self._records.clear()
             self._record_errors.clear()
+            self._issues.clear()
+            checker = getattr(self.ctx.run_context, 'get_application_issues', None)
             for app in self.config.app_list if self.config else []:
+                if callable(checker):
+                    self._issues[app.app_id] = checker(app.app_id, idx, DEFAULT_GROUP_ID)
                 try:
                     self._records[app.app_id] = self.ctx.run_context.get_run_record(
                         app.app_id, idx
                     )
                 except Exception:
                     self._record_errors.add(app.app_id)
+            self._latest_results.clear()
+            history = getattr(self.ctx, 'execution_history', None)
+            self.report_button.setEnabled(history is not None)
+            if history is not None:
+                for report in history.snapshot():
+                    for task in report['tasks']:
+                        if task.get('instance_idx') == idx and task.get('group_id', DEFAULT_GROUP_ID) == DEFAULT_GROUP_ID:
+                            self._latest_results.setdefault(task['app_id'], task)
             self._filter_tasks()
         except Exception:
             self.config = None
@@ -242,6 +300,8 @@ class RemielleTasksInterface(BaseInterface):
             return '正在初始化'
         if app_id in self._record_errors:
             return '运行记录读取失败'
+        if self._issues.get(app_id):
+            return '待配置'
         record = self._records.get(app_id)
         statuses = {
             AppRunRecord.STATUS_WAIT: '未运行',
@@ -301,6 +361,8 @@ class RemielleTasksInterface(BaseInterface):
             if category == 2 and period != AppRunRecordPeriod.WEEKLY:
                 continue
             if category == 3 and app.enabled:
+                continue
+            if category == 4 and not self._issues.get(app.app_id):
                 continue
             visible_apps.append(app)
         signals_blocked = self.task_list.blockSignals(True)
@@ -385,6 +447,9 @@ class RemielleTasksInterface(BaseInterface):
             f'当前状态 · {status}' if app else '选择左侧任务查看详情'
         )
         description = self._description(app.app_id) if app else ''
+        steps = TaskPreparation.STEPS.get(app.app_id, '') if app else ''
+        if steps:
+            description = f'{description}\n执行流程：{steps}'.strip()
         self.description_label.setText(description)
         self.description_label.setVisible(bool(description))
         self.meta_label.setText(
@@ -401,8 +466,20 @@ class RemielleTasksInterface(BaseInterface):
         self.enable_switch.setChecked(bool(app and app.enabled))
         self.enable_switch.blockSignals(False)
         self.enable_switch.setEnabled(app is not None and not busy)
-        self.run_button.setEnabled(app is not None and not busy)
-        self.run_button.setText('运行中，请稍候' if busy else '运行此任务')
+        issues = self._issues.get(app.app_id, []) if app else []
+        self.preparation_label.setText('\n'.join(f'待配置 · {issue.message}' for issue in issues[:4]))
+        self.preparation_label.setToolTip('\n'.join(issue.message for issue in issues))
+        self.preparation_label.setVisible(bool(issues))
+        self.prepare_button.setVisible(bool(issues))
+        self.prepare_button.setEnabled(bool(issues) and not busy)
+        self.run_button.setEnabled(app is not None and not busy and not issues)
+        self.run_button.setText('运行中，请稍候' if busy else ('请先完成配置' if issues else '运行此任务'))
+        latest = self._latest_results.get(app.app_id) if app else None
+        states = {'running': '运行中', 'succeeded': '已完成', 'failed': '失败', 'blocked': '未执行', 'disabled': '未启用', 'skipped': '跳过', 'stopped': '已停止', 'interrupted': '意外中断'}
+        self.result_label.setText(
+            f'最近执行结果 · {states.get(latest["state"], latest["state"])}：{latest.get("status", "")}'
+            if latest else (self._pending_result or '')
+        )
         apps = self.config.app_list if self.config else []
         index = apps.index(app) if app else -1
         self.up_button.setEnabled(index > 0 and not busy)
@@ -413,13 +490,18 @@ class RemielleTasksInterface(BaseInterface):
             and app is not None
             and app.app_id in manager.settable_app_ids
         )
-        self.setting_button.setEnabled(bool(settable) and not busy)
+        scan_failed = bool(getattr(manager, "scan_errors", ())) and not settable
+        self.setting_button.setEnabled(bool(settable or scan_failed) and not busy)
         key = (self._instance_idx, self._selected_id)
-        failed = self._settings_error_key == key
+        failed = self._settings_error_key == key or scan_failed
         self.setting_button.setText('重试设置' if failed else '设置')
         self.setting_hint.setText(
             '设置加载失败，点击“重试设置”重新加载'
-            if failed else ('' if settable else '此任务暂无设置，或设置尚未加载')
+            if failed else ('' if settable else (
+                '正在加载任务设置，请稍候'
+                if manager is None or not getattr(manager, 'discovery_complete', True)
+                else '此任务无需额外设置，直接使用当前账号和通用设置'
+            ))
         )
         self.setting_hint.setVisible(bool(self.setting_hint.text()))
         self.result_label.setVisible(bool(self.result_label.text()))
@@ -565,6 +647,8 @@ class RemielleTasksInterface(BaseInterface):
                 outcome = descriptions.get(
                     result.finish_reason, '返回未知运行结果，请查看日志'
                 )
+                if result.status:
+                    outcome = f'{outcome} · {result.status}'
             except CancelledError:
                 outcome = '提交已取消'
             except Exception as error:
@@ -596,6 +680,10 @@ class RemielleTasksInterface(BaseInterface):
         if app is None or manager is None or self.ctx.run_context.is_busy:
             return
         if app.app_id not in manager.settable_app_ids:
+            if getattr(manager, "scan_errors", ()):
+                self.setting_hint.setText("正在重新加载任务设置，请稍候")
+                self.setting_button.setEnabled(False)
+                manager.discover_async()
             return
         try:
             manager.show_app_setting(

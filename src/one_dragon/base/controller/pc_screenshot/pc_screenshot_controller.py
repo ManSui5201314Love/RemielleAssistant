@@ -70,6 +70,10 @@ class PcScreenshotController:
                 if result is None:
                     continue
 
+                if not self._valid_frame(result, rect.width, rect.height):
+                    log.warning("截图策略 %s 返回无效尺寸或非标准宽高比画面", method_name)
+                    continue
+
                 if not independent and self.active_strategy_name != method_name:
                     self.active_strategy_name = method_name
 
@@ -79,8 +83,20 @@ class PcScreenshotController:
                 return result
 
             except Exception:
+                log.warning("截图策略 %s 失败，尝试下一策略", method_name, exc_info=True)
                 continue
         return None
+
+    def _valid_frame(self, frame: MatLike, width: int, height: int) -> bool:
+        """仅接受与客户区匹配的画面；允许宽高比有两个像素的取整误差。"""
+        shape = getattr(frame, 'shape', ())
+        if len(shape) < 2 or shape[0] <= 0 or shape[1] <= 0:
+            return False
+        if self.standard_width <= 0 or self.standard_height <= 0:
+            return False
+        if abs(shape[1] - width) > 2 or abs(shape[0] - height) > 2:
+            return False
+        return abs(shape[1] - shape[0] * self.standard_width / self.standard_height) <= 2
 
     def init_screenshot(self, method: str) -> str | None:
         """初始化截图方法，带有回退机制

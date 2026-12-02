@@ -132,7 +132,7 @@ class YamlConfig(YamlOperator):
         :param setter_convert: 设置时的转换器
         :return:
         """
-        from one_dragon_qt.widgets.setting_card.yaml_config_adapter import (
+        from one_dragon.base.config.yaml_config_adapter import (
             YamlConfigAdapter,
         )
         return YamlConfigAdapter(

@@ -210,12 +210,6 @@ try:
             self._add_auxiliary_interface(PredefinedTeamInterface(self.ctx))
             self._add_auxiliary_interface(MouseSensitivityCheckerInterface(self.ctx))
 
-            # 保留原海报与动态壁纸入口及用户已有背景配置。
-            from zzz_od.gui.view.home.home_interface import HomeInterface
-            self.home_interface = HomeInterface(self.ctx, parent=self)
-            self.home_interface.nav_text = gt('壁纸模式')
-            self._add_auxiliary_interface(self.home_interface)
-
             # 画中画
             from one_dragon_qt.widgets.pip_button import PipButton
             self.pip_btn = PipButton(self.ctx, parent=self)
@@ -231,13 +225,6 @@ try:
             )
             self.devtools_interface = AppDevtoolsInterface(self.ctx, parent=self)
             self._add_auxiliary_interface(self.devtools_interface)
-
-            # 插件总入口，紧挨在资源管理上面
-            from one_dragon_qt.view.plugin.plugin_interface import (
-                PluginInterface,
-            )
-            self.plugin_interface = PluginInterface(self.ctx, self.plugin_cover_service, parent=self)
-            self._add_auxiliary_interface(self.plugin_interface)
 
             # 资源管理
             from one_dragon_qt.view.resource_manager_interface import (
@@ -394,9 +381,6 @@ try:
             self.overview_interface.on_interface_hidden()
             self.tasks_interface.on_interface_hidden()
             self.schedule_interface.on_interface_hidden()
-            self.home_interface.on_interface_hidden()
-            if hasattr(self, 'plugin_interface') and self.plugin_interface is not None:
-                self.plugin_interface.shutdown()
             if hasattr(self, 'pip_btn') and self.pip_btn:
                 self.pip_btn.dispose()
 
