@@ -25,7 +25,7 @@ class RuntimeLauncher(ExeLauncher):
         from one_dragon.utils.i18_utils import gt
         from one_dragon.utils.log_utils import log
         from one_dragon.version import __version__
-        log.info(f"蕾米埃尔小助手集成启动器 {__version__}")
+        log.info(f"蕾米埃尔小助手集成启动器 {self.version}")
 
         env_context = OneDragonEnvContext()
         env_config = env_context.env_config

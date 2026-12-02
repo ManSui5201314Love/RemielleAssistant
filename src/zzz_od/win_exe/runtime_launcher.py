@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 from one_dragon.launcher.runtime_launcher import RuntimeLauncher
-from one_dragon.version import __version__
+from zzz_od.branding import APP_NAME, APP_VERSION
 
 # src/ 目录检查
 _SRC_DIR = Path(sys.executable).parent / "src"
@@ -21,7 +21,7 @@ class ZLauncher(RuntimeLauncher):
     """绝区零启动器"""
 
     def __init__(self) -> None:
-        RuntimeLauncher.__init__(self, "蕾米埃尔小助手 启动器", __version__)
+        RuntimeLauncher.__init__(self, f'{APP_NAME} 启动器', APP_VERSION)
 
     def _do_run_onedragon(self, launch_args: list[str]) -> None:
         from zzz_od.application.zzz_application_launcher import main

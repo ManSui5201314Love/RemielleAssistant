@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/ui/remielle/mark.svg" width="72" alt="蕾米埃尔小助手">
+<img src="assets/ui/remielle/app-icon.png" width="88" alt="蕾米埃尔小助手应用图标">
 
 # 蕾米埃尔小助手
 
@@ -9,6 +9,7 @@
 面向 Windows 的绝区零自动化助手 · 清晰的任务设置 · 可持久保存的定时计划
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows)
+![Version](https://img.shields.io/badge/Version-0.25.0-8B75BC)
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![PySide6](https://img.shields.io/badge/UI-PySide6%20%2B%20Fluent-8B75BC)
 [![License](https://img.shields.io/badge/License-GPL--3.0-8B75BC)](LICENSE)
@@ -26,19 +27,25 @@
   <img src=".github/image/remielle-light.png" alt="蕾米埃尔小助手总览">
 </picture>
 
-欢迎卡沿用官方壁纸与原有的六套官方透明 GIF，角色支持点击弹跳与表情轮换。
+全窗口使用一张连续的官方 CG 底图，深浅主题分别呈现；欢迎卡透出同一背景，不再重复放置壁纸。
+原有的六套官方透明 GIF 保留，角色支持点击弹跳与表情轮换。
 
 | 任务设置 | 定时计划 |
 | :---: | :---: |
 | ![任务设置](.github/image/remielle-tasks.png) | <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-schedule.png"><img src=".github/image/remielle-schedule-light.png" alt="定时计划"></picture> |
-| 左侧选任务，右侧直接调整设置 | 时间卡片、搜索筛选与运行记录 |
+| 选任务后直接调整设置，窄窗口自动上下排列 | 时间卡片、搜索筛选与运行记录 |
 
 <details>
-<summary>查看运行页与工具箱</summary>
+<summary>查看运行页、工具箱与安装器</summary>
 
 ![运行页](.github/image/remielle-run.png)
 
 ![工具箱](.github/image/remielle-tools.png)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-installer-dark.png">
+  <img src=".github/image/remielle-installer-light.png" alt="蕾米埃尔小助手安装器">
+</picture>
 
 </details>
 
@@ -104,9 +111,13 @@ $env:PYTHONPATH = 'src'
 
 ## 外观与素材
 
-- **深浅主题**：沿用现有深色与浅色外观，欢迎卡、页面与控件同步切换。
+- **深浅主题**：浅色使用彩色 CG，深色使用灰白 CG；正文叠加渐变与半透明卡片，页面与控件同步切换。
 - **看板娘**：保留原来的六套官方透明 GIF；连点三次轮换表情，每次点击都有弹跳反馈。
-- **欢迎卡**：使用官方壁纸；工具箱保留原有壁纸模式与背景配置。
+- **欢迎区**：一张连续 CG 配合原有 Q 版形象；工具箱保留原有壁纸模式与背景配置。
+- **应用图标**：参考官方蕾米埃尔形象生成粉发、羽饰与紫色缎带图标，用于窗口、启动器与安装器。
+- **产品版本**：统一为 `0.25.0`，名称旁直接显示；启动器与源码诊断信息可悬停查看、点击复制。
+
+安装路径、连接配置和一键安装均使用小助手自己的引导页面，安装步骤、下载与失败恢复继续复用现有实现。
 
 角色名称与形象权利归米哈游所有。素材的来源、作者署名和使用说明见 [素材说明](assets/ui/remielle/README.md)；图片素材不因收录进仓库而自动适用代码许可证。
 

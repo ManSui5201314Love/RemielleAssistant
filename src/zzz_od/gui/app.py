@@ -21,10 +21,10 @@ try:
     from one_dragon_qt.widgets.pivot_navi_interface import PivotNavigatorInterface
     from one_dragon_qt.windows.main_app_window_base import MainAppWindowBase
     from one_dragon_qt.windows.window import PhosTitleBar
+    from zzz_od.branding import APP_ICON, APP_TITLE
     from zzz_od.context.zzz_context import ZContext
+    from zzz_od.gui.widgets.remielle_background import install_remielle_background
     from zzz_od.gui.widgets.remielle_navigation import RemielleNavigationInterface
-
-    APP_NAME = '蕾米埃尔小助手'
 
     _init_error = None
 
@@ -78,12 +78,9 @@ try:
             MainAppWindowBase.__init__(
                 self,
                 ctx=ctx,
-                win_title=(
-                    f'{APP_NAME} · '
-                    f'{ctx.one_dragon_config.current_active_instance.name}'
-                ),
+                win_title=APP_TITLE,
                 project_config=ctx.project_config,
-                app_icon="remielle/mark.svg",
+                app_icon=APP_ICON,
                 parent=parent,
             )
             self._context_event_signal: ContextEventSignal = ContextEventSignal()
@@ -106,6 +103,7 @@ try:
 
         # 继承初始化函数
         def init_window(self):
+            self.stackedWidget.set_current_page_size_enabled(True)
             old_navigation = self.navigationInterface
             self.navigationInterface = RemielleNavigationInterface(self.ctx, self)
             self.hBoxLayout.replaceWidget(old_navigation, self.navigationInterface)
@@ -134,6 +132,7 @@ try:
             OdQtStyleSheet.STACKED_WIDGET.apply(self.stackedWidget)
             OdQtStyleSheet.AREA_WIDGET.apply(self.areaWidget)
             OdQtStyleSheet.TITLE_BAR.apply(self.titleBar)
+            self.background = install_remielle_background(self)
 
         def resizeEvent(self, event: QResizeEvent) -> None:
             """标题栏跟随展开的侧栏，避免与账号、搜索区域重叠。"""
@@ -321,8 +320,7 @@ try:
             切换实例后 更新title 这是Signal 可以更新UI
             :return:
             """
-            instance_name = self.ctx.one_dragon_config.current_active_instance.name
-            self.setWindowTitle(f'{APP_NAME} · {instance_name}')
+            self.setWindowTitle(APP_TITLE)
             self.navigationInterface.refresh_account()
             self.overview_interface.refresh_status()
             self.tasks_interface.tasks_page.refresh_status()
@@ -351,6 +349,11 @@ try:
             self.titleBar.setLauncherVersion(versions[0])
             self.titleBar.setCodeVersion(versions[1])
             self.titleBar.setLaunchTag(versions[2])
+            # 产品版本固定显示在标题；诊断信息放入提示，避免窄窗挤掉标题栏文字。
+            self.titleBar.launcherVersionButton.setText('启动器')
+            self.titleBar.launcherVersionButton.setToolTip(f'启动器版本 {versions[0]}，点击复制')
+            self.titleBar.codeVersionButton.setText('源码')
+            self.titleBar.codeVersionButton.setToolTip(f'代码版本 {versions[1]}，点击复制；连点七次开启开发者模式')
 
         def _check_first_run(self):
             """首次运行时显示防倒卖弹窗"""

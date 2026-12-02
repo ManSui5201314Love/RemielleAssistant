@@ -22,6 +22,7 @@ if str(SRC_DIR) not in sys.path:
 KEEP_TREES = [
     "one_dragon.launcher",
     "one_dragon.version",
+    "zzz_od.branding",
 ]
 
 # 导入 generate_module_manifest 模块以生成 module_manifest.py 并获取源码包列表
@@ -96,6 +97,7 @@ exe = EXE(
     entitlements_file=None,
     uac_admin=False,
     icon=['..\\assets\\ui\\logo.ico'],
+    version='RemielleAssistant-version.txt',
     contents_directory='.runtime',
 )
 coll = COLLECT(

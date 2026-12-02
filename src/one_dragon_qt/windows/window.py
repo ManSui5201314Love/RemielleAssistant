@@ -1,4 +1,4 @@
-from PySide6.QtCore import QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
@@ -365,7 +365,43 @@ class PhosStackedWidget(StackedWidget):
     beforeCurrentChanged = Signal(int, int)
 
     def __init__(self, parent=None):
+        self._current_page_size_enabled: bool = False
         super().__init__(parent=parent)
+        self.currentChanged.connect(self.updateGeometry)
+        self.view.installEventFilter(self)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if (
+            self._current_page_size_enabled
+            and watched is self.view
+            and event.type() == QEvent.Type.LayoutRequest
+        ):
+            # 当前页设置展开时，Fluent 的全页最小值可能不变，仍需通知外层布局。
+            self.updateGeometry()
+        return super().eventFilter(watched, event)
+
+    def set_current_page_size_enabled(self, enabled: bool) -> None:
+        """按当前页计算尺寸；默认保留 Fluent 原有的全部页面尺寸策略。"""
+        self._current_page_size_enabled = enabled
+        self.updateGeometry()
+
+    def _current_page_size_hint(self, minimum: bool) -> QSize:
+        """保留当前页的显式最小尺寸与容器边距，不受隐藏页面影响。"""
+        page = self.currentWidget()
+        hint = page.minimumSizeHint() if minimum else page.sizeHint()
+        hint = hint.expandedTo(page.minimumSize())
+        margins = self.contentsMargins() + self.hBoxLayout.contentsMargins()
+        return hint + QSize(margins.left() + margins.right(), margins.top() + margins.bottom())
+
+    def minimumSizeHint(self) -> QSize:
+        if self._current_page_size_enabled and self.currentWidget() is not None:
+            return self._current_page_size_hint(minimum=True)
+        return super().minimumSizeHint()
+
+    def sizeHint(self) -> QSize:
+        if self._current_page_size_enabled and self.currentWidget() is not None:
+            return self._current_page_size_hint(minimum=False)
+        return super().sizeHint()
 
     def setCurrentWidget(self, widget, popOut=True):
         if isinstance(widget, QAbstractScrollArea):

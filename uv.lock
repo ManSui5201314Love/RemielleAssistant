@@ -1228,7 +1228,7 @@ wheels = [
 
 [[package]]
 name = "remielleassistant"
-version = "2.0.0"
+version = "0.25.0"
 source = { virtual = "." }
 dependencies = [
     { name = "gensim", marker = "sys_platform == 'win32'" },

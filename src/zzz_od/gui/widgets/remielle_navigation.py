@@ -136,6 +136,10 @@ class RemielleNavigationInterface(NavigationInterface):
         """MSFluentWindow 的 selectedIcon 参数在树形导航中沿用常态图标。"""
         mapped = NavigationItemPosition.SCROLL if position == NavigationItemPosition.TOP else position
         item = super().addItem(routeKey, icon, text, onClick, selectable, mapped, tooltip, parentRouteKey)
+        # 树形行默认开启顶层透明窗口属性，连带关闭背景清除。
+        # 固定侧栏在搜索、隐藏入口后会重排，必须让 Qt 擦除旧文字和图标。
+        item.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+        item.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, False)
         self._labels[routeKey] = text
         self._positions[routeKey] = mapped
         if self._query:

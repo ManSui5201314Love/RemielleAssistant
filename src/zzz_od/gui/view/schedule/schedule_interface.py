@@ -22,7 +22,6 @@ from qfluentwidgets import (
     Action,
     BodyLabel,
     CaptionLabel,
-    CardWidget,
     CheckBox,
     ComboBox,
     FlowLayout,
@@ -46,6 +45,7 @@ from qfluentwidgets import (
 from one_dragon.base.config.schedule_config import ScheduleTask
 from one_dragon.base.operation.application.application_const import ONE_DRAGON_APP_ID
 from one_dragon_qt.widgets.base_interface import BaseInterface
+from zzz_od.gui.widgets.remielle_card import RemielleCard
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
@@ -220,7 +220,7 @@ class ScheduleEditor(MessageBoxBase):
         return True
 
 
-class ScheduleTaskCard(CardWidget):
+class ScheduleTaskCard(RemielleCard):
     """以时间和运行目标为重点，更新状态时保留控件与当前焦点。"""
 
     def __init__(self, page: ScheduleInterface, task: ScheduleTask) -> None:

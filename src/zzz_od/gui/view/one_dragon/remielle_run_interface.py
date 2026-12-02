@@ -13,7 +13,6 @@ from qfluentwidgets import (
     FluentIcon,
     PrimaryPushButton,
     PushButton,
-    SimpleCardWidget,
     SubtitleLabel,
     TitleLabel,
 )
@@ -27,6 +26,7 @@ from one_dragon_qt.view.one_dragon.one_dragon_run_interface import OneDragonRunI
 from one_dragon_qt.widgets.log_display_card import LogDisplayCard
 from one_dragon_qt.widgets.page_stack_wrapper import PageStackWrapper
 from one_dragon_qt.widgets.pivot_navi_interface import PivotNavigatorInterface
+from zzz_od.gui.widgets.remielle_card import RemielleCard
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
@@ -52,7 +52,7 @@ class RemielleRunInterface(OneDragonRunInterface):
         self.options_button.clicked.connect(self._toggle_options)
         heading.addWidget(self.options_button)
         root.addLayout(heading)
-        card = SimpleCardWidget(self)
+        card = RemielleCard(self)
         row = QHBoxLayout(card)
         row.setContentsMargins(20, 18, 20, 18)
         text = QVBoxLayout()

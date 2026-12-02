@@ -27,7 +27,6 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton,
     SearchLineEdit,
-    SimpleCardWidget,
     SubtitleLabel,
     SwitchButton,
     TitleLabel,
@@ -46,6 +45,7 @@ from one_dragon.base.operation.application_run_record import (
 )
 from one_dragon.utils.log_utils import log
 from one_dragon_qt.widgets.base_interface import BaseInterface
+from zzz_od.gui.widgets.remielle_card import RemielleCard
 
 if TYPE_CHECKING:
     from one_dragon.base.operation.application.application_group_config import (
@@ -72,6 +72,7 @@ class RemielleTasksInterface(BaseInterface):
         self._page_active: bool = False
         self.settings_content: QWidget | None = None
         self._settings_key: tuple[int, str] | None = None
+        self._settings_error_key: tuple[int, str] | None = None
         self._run_completed.connect(
             self._on_run_completed, Qt.ConnectionType.QueuedConnection
         )
@@ -90,7 +91,7 @@ class RemielleTasksInterface(BaseInterface):
         self.content_layout: QBoxLayout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         root.addLayout(self.content_layout, 1)
 
-        self.sidebar: SimpleCardWidget = SimpleCardWidget(self)
+        self.sidebar: RemielleCard = RemielleCard(self)
         self.sidebar.setFixedWidth(256)
         left = QVBoxLayout(self.sidebar)
         self.search: SearchLineEdit = SearchLineEdit(self.sidebar)
@@ -102,14 +103,16 @@ class RemielleTasksInterface(BaseInterface):
         self.task_list.setSpacing(4)
         self.empty_label: BodyLabel = BodyLabel('', self.sidebar)
         self.empty_label.setWordWrap(True)
-        left.addWidget(self.search)
-        left.addWidget(self.category)
+        self.filter_layout: QBoxLayout = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.filter_layout.addWidget(self.search, 2)
+        self.filter_layout.addWidget(self.category, 1)
+        left.addLayout(self.filter_layout)
         left.addWidget(self.group_label)
         left.addWidget(self.task_list, 1)
         left.addWidget(self.empty_label)
         self.content_layout.addWidget(self.sidebar)
 
-        self.detail: SimpleCardWidget = SimpleCardWidget(self)
+        self.detail: RemielleCard = RemielleCard(self)
         self.detail.setMinimumWidth(0)
         right = QVBoxLayout(self.detail)
         right.setContentsMargins(16, 16, 16, 12)
@@ -409,23 +412,26 @@ class RemielleTasksInterface(BaseInterface):
             and app.app_id in manager.settable_app_ids
         )
         self.setting_button.setEnabled(bool(settable) and not busy)
-        self.setting_hint.setText('' if settable else '此任务暂无设置，或设置尚未加载')
+        key = (self._instance_idx, self._selected_id)
+        failed = self._settings_error_key == key
+        self.setting_button.setText('重试设置' if failed else '设置')
+        self.setting_hint.setText(
+            '设置加载失败，点击“重试设置”重新加载'
+            if failed else ('' if settable else '此任务暂无设置，或设置尚未加载')
+        )
         self.setting_hint.setVisible(bool(self.setting_hint.text()))
         self.result_label.setVisible(bool(self.result_label.text()))
         if self.settings_content is not None:
             self.settings_content.setEnabled(not busy)
-        key = (self._instance_idx, self._selected_id)
-        if settable and not busy and self.isVisible() and self._settings_key != key:
+        if settable and not failed and not busy and self.isVisible() and self._settings_key != key:
             inline = getattr(manager, 'show_inline_setting', None)
             if callable(inline):
                 try:
                     loaded = inline(app.app_id, self, DEFAULT_GROUP_ID, self.setting_button)
                     self._settings_key = key if loaded else None
                 except Exception:
-                    self._settings_key = None
-                    self.setting_hint.setText('设置加载失败，可点击“设置”重试')
-                    self.setting_hint.show()
                     log.exception('嵌入任务设置失败')
+                    self._setting_load_failed()
         self.setting_button.setVisible(self.settings_content is None)
 
     def show_setting_content(self, title: str, content: QWidget) -> None:
@@ -434,25 +440,40 @@ class RemielleTasksInterface(BaseInterface):
             return
         self.clear_setting_content()
         self.settings_content = content
-        self._settings_key = (self._instance_idx, self._selected_id)
         self.settings_layout.addWidget(content)
         content.show()
         content.setEnabled(not self.ctx.run_context.is_busy)
         if isinstance(content, BaseInterface) and self.isVisible():
             content.on_interface_shown()
+        self._settings_key = (self._instance_idx, self._selected_id)
 
     def clear_setting_content(self) -> None:
         """释放旧账号或旧选择的界面，实例仍由设置管理器缓存。"""
         self._settings_key = None
+        self._settings_error_key = None
         if self.settings_content is None:
             return
         content = self.settings_content
         self.settings_content = None
-        if isinstance(content, BaseInterface):
-            content.on_interface_hidden()
-        self.settings_layout.removeWidget(content)
-        content.hide()
-        content.setParent(None)
+        try:
+            if isinstance(content, BaseInterface):
+                content.on_interface_hidden()
+        finally:
+            self.settings_layout.removeWidget(content)
+            content.hide()
+            content.setParent(None)
+
+    def _setting_load_failed(self) -> None:
+        """移除未完成加载的内容，当前账号和任务只允许手动重试。"""
+        try:
+            self.clear_setting_content()
+        except Exception:
+            log.exception('卸载失败的任务设置时发生异常')
+        self._settings_error_key = (self._instance_idx, self._selected_id)
+        self.setting_hint.setText('设置加载失败，点击“重试设置”重新加载')
+        self.setting_hint.show()
+        self.setting_button.setText('重试设置')
+        self.setting_button.show()
 
     def select_task(self, app_id: str) -> bool:
         """从总览定位任务，只调整筛选与选择，不修改任务配置。"""
@@ -580,7 +601,12 @@ class RemielleTasksInterface(BaseInterface):
                 group_id=DEFAULT_GROUP_ID,
                 target=self.setting_button,
             )
+            self._settings_error_key = None
+            self.setting_hint.clear()
+            self.setting_hint.hide()
+            self.setting_button.setVisible(self.settings_content is None)
         except Exception:
+            self._setting_load_failed()
             self._error('打开任务设置失败')
 
     def on_interface_shown(self) -> None:
@@ -612,14 +638,20 @@ class RemielleTasksInterface(BaseInterface):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        narrow = self.width() < 680
+        # 详情至少预留约 640px，避免设置卡片被左右分栏挤出视口。
+        narrow = self.width() < 960
         self.content_layout.setDirection(
             QBoxLayout.Direction.TopToBottom
             if narrow
             else QBoxLayout.Direction.LeftToRight
         )
         self.sidebar.setFixedWidth(max(0, self.width() - 48) if narrow else 256)
-        self.sidebar.setMaximumHeight(240 if narrow else 16777215)
+        self.sidebar.setMaximumHeight(208 if narrow else 16777215)
+        self.filter_layout.setDirection(
+            QBoxLayout.Direction.LeftToRight
+            if narrow
+            else QBoxLayout.Direction.TopToBottom
+        )
         self.action_layout.setDirection(
             QBoxLayout.Direction.TopToBottom
             if self.width() < 500

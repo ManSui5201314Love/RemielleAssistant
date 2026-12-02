@@ -17,7 +17,6 @@ from qfluentwidgets import (
     SimpleCardWidget,
     SubtitleLabel,
     TitleLabel,
-    isDarkTheme,
     qconfig,
 )
 
@@ -31,7 +30,7 @@ from zzz_od.gui.dialog.pre_flight_check_dialog import (
     PreFlightCheckDialog,
     check_pre_flight,
 )
-from zzz_od.gui.widgets.remielle_hero_card import RemielleHeroCard
+from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_mascot import RemielleMascot
 from zzz_od.gui.widgets.remielle_task_row import RemielleTaskRow
 
@@ -39,7 +38,7 @@ if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
 
 
-class OverviewStat(SimpleCardWidget):
+class OverviewStat(RemielleCard):
     """概览数值与来源说明。"""
 
     def __init__(self, title: str, parent: QWidget | None = None) -> None:
@@ -84,7 +83,8 @@ class RemielleHomeInterface(BaseInterface):
         layout.setContentsMargins(20, 18, 20, 24)
         layout.setSpacing(16)
 
-        hero = RemielleHeroCard(self.view)
+        # CG 只由窗口背景绘制，欢迎卡透出同一张底图，避免重复的人物构图。
+        hero = SimpleCardWidget(self.view)
         hero_layout = QHBoxLayout(hero)
         hero_layout.setContentsMargins(24, 16, 16, 16)
         text = QVBoxLayout()
@@ -165,16 +165,15 @@ class RemielleHomeInterface(BaseInterface):
         layout.addStretch(1)
         self._apply_layout(1000)
 
-    def _card(self, title: str) -> tuple[SimpleCardWidget, QVBoxLayout]:
-        card = SimpleCardWidget(self.view)
+    def _card(self, title: str) -> tuple[RemielleCard, QVBoxLayout]:
+        card = RemielleCard(self.view)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(16, 14, 16, 16)
         layout.addWidget(SubtitleLabel(title, card))
         return card, layout
 
     def _refresh_theme(self) -> None:
-        color = '#19191f' if isDarkTheme() else '#f7f7fa'
-        self.view.setStyleSheet(f'#remielleOverviewView {{ background-color: {color}; }}')
+        self.view.setStyleSheet('#remielleOverviewView { background-color: transparent; }')
 
     def on_interface_shown(self) -> None:
         self.refresh_status()

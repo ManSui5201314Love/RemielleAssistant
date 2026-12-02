@@ -42,4 +42,5 @@ exe = EXE(
     entitlements_file=None,
     uac_admin=False,
     icon=['..\\assets\\ui\\logo.ico'],
+    version='RemielleAssistant-version.txt',
 )

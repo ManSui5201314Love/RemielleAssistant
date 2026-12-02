@@ -14,13 +14,13 @@ from qfluentwidgets import (
     IconWidget,
     PushButton,
     ScrollArea,
-    SimpleCardWidget,
     SubtitleLabel,
     SwitchButton,
     TitleLabel,
 )
 
 from one_dragon_qt.widgets.base_interface import BaseInterface
+from zzz_od.gui.widgets.remielle_card import RemielleCard
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
@@ -116,7 +116,7 @@ class RemielleToolsInterface(BaseInterface):
             grid.setColumnStretch(1, 1)
             self._grids.append(grid)
             layout.addLayout(grid)
-        pip = SimpleCardWidget(content)
+        pip = RemielleCard(content)
         pip_row = QHBoxLayout(pip)
         pip_row.setContentsMargins(16, 12, 16, 12)
         pip_row.addWidget(BodyLabel('游戏退到后台时显示画中画', pip), 1)

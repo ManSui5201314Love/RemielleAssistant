@@ -5,7 +5,9 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication
 from qfluentwidgets import Theme, setTheme
 
-from one_dragon_qt.app.directory_picker import DirectoryPickerWindow
+from zzz_od.gui.view.installer.remielle_directory_picker import (
+    RemielleDirectoryPickerWindow,
+)
 
 if __name__ == '__main__':
     app = QApplication(sys.argv)
@@ -17,7 +19,7 @@ if __name__ == '__main__':
         icon_path = Path.cwd() / 'assets/ui/logo.ico'
     installer_dir = Path(sys.argv[0]).resolve().parent
 
-    picker_window = DirectoryPickerWindow(icon_path=icon_path, installer_dir=str(installer_dir))
+    picker_window = RemielleDirectoryPickerWindow(icon_path=icon_path, installer_dir=str(installer_dir))
     picker_window.exec()
     work_dir = picker_window.selected_directory
     if not work_dir:
