@@ -46,6 +46,7 @@ from one_dragon.base.config.schedule_config import ScheduleTask
 from one_dragon.base.operation.application.application_const import ONE_DRAGON_APP_ID
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.gui.widgets.remielle_card import RemielleCard
+from zzz_od.gui.widgets.remielle_theme import apply_primary_skin
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
@@ -76,6 +77,7 @@ class ScheduleEditor(MessageBoxBase):
     def __init__(self, ctx: ZContext, controller: Any, task: ScheduleTask | None = None,
                  duplicate: bool = False, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        apply_primary_skin(self.yesButton)
         self.ctx: ZContext = ctx
         self.controller: Any = controller
         self.original: ScheduleTask | None = task
@@ -118,11 +120,16 @@ class ScheduleEditor(MessageBoxBase):
         self.policy_combo.addItem('忙碌时跳过', userData='skip')
         self.enabled_check: CheckBox = CheckBox('启用计划', self)
         self.enabled_check.setChecked(True)
+        form.addRow(SubtitleLabel('运行内容', self))
         for label, widget in (('名称', self.name_edit), ('账号', self.account_combo),
                               ('运行目标', self.target_combo), ('重复方式', self.repeat_combo),
                               ('执行时间', self.time_edit), ('执行日期', self.date_edit),
                               ('星期', self.week_widget), ('冲突处理', self.policy_combo),
                               ('', self.enabled_check)):
+            if widget is self.repeat_combo:
+                form.addRow(SubtitleLabel('时间安排', self))
+            elif widget is self.policy_combo:
+                form.addRow(SubtitleLabel('冲突处理', self))
             form.addRow(label, widget)
         self.viewLayout.addWidget(self.form_widget)
         self.error_label: BodyLabel = BodyLabel('', self)
@@ -131,7 +138,7 @@ class ScheduleEditor(MessageBoxBase):
         self.viewLayout.addWidget(self.error_label)
         self.yesButton.setText('保存')
         self.cancelButton.setText('取消')
-        self.widget.setMinimumWidth(360)
+        self.widget.setMinimumWidth(440)
         self.repeat_combo.currentIndexChanged.connect(self._update_repeat)
         if task:
             self.name_edit.setText(f'{task.name}（副本）' if duplicate else task.name)
@@ -360,6 +367,7 @@ class ScheduleInterface(BaseInterface):
         heading = QHBoxLayout()
         heading.addWidget(TitleLabel('定时计划', content), 1)
         self.new_button: PrimaryPushButton = PrimaryPushButton('新建计划', content, FluentIcon.ADD)
+        apply_primary_skin(self.new_button)
         self.new_button.clicked.connect(lambda: self.open_editor())
         heading.addWidget(self.new_button)
         layout.addLayout(heading)

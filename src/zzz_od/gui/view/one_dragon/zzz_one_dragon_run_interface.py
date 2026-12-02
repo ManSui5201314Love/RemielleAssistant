@@ -10,5 +10,5 @@ class ZOneDragonRunInterface(OneDragonRunInterface):
             self,
             ctx=ctx,
             parent=parent,
-            help_url='https://one-dragon.com/zzz/zh/feat/feat_one_dragon/onedragon.html',
+            help_url='https://github.com/ManSui5201314Love/RemielleAssistant/blob/main/docs/USER_GUIDE.md',
         )

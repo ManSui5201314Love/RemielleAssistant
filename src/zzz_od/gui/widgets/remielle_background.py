@@ -5,19 +5,21 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QObject, QRectF, Qt
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QColor,
     QLinearGradient,
     QPainter,
     QPaintEvent,
     QPixmap,
+    QRadialGradient,
     QTransform,
 )
 from PySide6.QtWidgets import QWidget
 from qfluentwidgets import isDarkTheme, qconfig, setCustomStyleSheet
 
 from one_dragon.utils.os_utils import get_resource_path
+from zzz_od.gui.widgets.remielle_theme import skin_palette, translucent
 
 if TYPE_CHECKING:
     from one_dragon_qt.windows.window import PhosWindow
@@ -51,7 +53,8 @@ class RemielleBackground(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         dark = isDarkTheme()
-        base = QColor('#201d2c' if dark else '#f5f2fc')
+        palette = skin_palette(dark)
+        base = QColor(palette.canvas)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.fillRect(self.rect(), base)
@@ -65,15 +68,26 @@ class RemielleBackground(QWidget):
             painter.drawPixmap(QRectF(self.rect()), cover, source)
         # 文字区域较厚，人物一侧较透；底部渐变避免长页面出现生硬接缝。
         veil = QLinearGradient(0, 0, self.width(), self.height() * 0.2)
-        near, far = (232, 176) if dark else (234, 156)
+        near, far = (225, 148) if dark else (218, 112)
         veil.setColorAt(0, QColor(base.red(), base.green(), base.blue(), near))
         veil.setColorAt(0.35, QColor(base.red(), base.green(), base.blue(), near - 22))
         veil.setColorAt(1, QColor(base.red(), base.green(), base.blue(), far))
         painter.fillRect(self.rect(), veil)
         fade = QLinearGradient(0, 0, 0, self.height())
         fade.setColorAt(0.45, QColor(base.red(), base.green(), base.blue(), 0))
-        fade.setColorAt(1, QColor(base.red(), base.green(), base.blue(), 122 if dark else 158))
+        fade.setColorAt(1, QColor(base.red(), base.green(), base.blue(), 166 if dark else 176))
         painter.fillRect(self.rect(), fade)
+        # 静态柔光与 CG 共用背景层，不给每张卡片重复加载图片或添加模糊特效。
+        for x, y, tone, alpha in (
+            (0.1, 0.06, 'rose', 40 if dark else 47),
+            (0.88, 0.16, 'violet', 28 if dark else 39),
+            (0.62, 0.95, 'aqua', 27 if dark else 34),
+        ):
+            glow = QRadialGradient(QPointF(self.width() * x, self.height() * y), self.width() * 0.66)
+            color = getattr(palette, tone)
+            glow.setColorAt(0, translucent(color, alpha))
+            glow.setColorAt(1, translucent(color, 0))
+            painter.fillRect(self.rect(), glow)
         painter.end()
 
 

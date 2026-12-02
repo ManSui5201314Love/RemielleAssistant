@@ -8,8 +8,8 @@ game_executable_name: "ZenlessZoneZero.exe"
 screen_standard_width: 1920
 screen_standard_height: 1080
 pip_source: "https://pypi.tuna.tsinghua.edu.cn/simple"
-notice_url: "https://one-dragon.com/notice/zzz/notice.json"
-qq_link: "https://pd.qq.com/g/onedrag00n"
+notice_url: "https://raw.githubusercontent.com/ManSui5201314Love/RemielleAssistant/main/config/notice.json"
+qq_link: "https://github.com/ManSui5201314Love/RemielleAssistant/issues"
 quick_start_link: "https://github.com/ManSui5201314Love/RemielleAssistant/blob/main/docs/USER_GUIDE.md"
 home_page_link: "https://github.com/ManSui5201314Love/RemielleAssistant"
-doc_link: "https://docs.qq.com/doc/p/7add96a4600d363b75d2df83bb2635a7c6a969b5"
+doc_link: "https://github.com/ManSui5201314Love/RemielleAssistant/blob/main/docs/USER_GUIDE.md#配置和排查"

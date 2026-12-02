@@ -4,7 +4,14 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QMouseEvent
+from PySide6.QtGui import (
+    QColor,
+    QIcon,
+    QLinearGradient,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+)
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
@@ -18,6 +25,15 @@ from qfluentwidgets import (
     NavigationWidget,
     PushButton,
     SearchLineEdit,
+    qconfig,
+    setCustomStyleSheet,
+)
+
+from zzz_od.gui.widgets.remielle_theme import (
+    DARK_PALETTE,
+    LIGHT_PALETTE,
+    skin_palette,
+    tone_colors,
 )
 
 if TYPE_CHECKING:
@@ -97,11 +113,28 @@ class RemielleNavigationInterface(NavigationInterface):
         self.expand(useAni=False)
         self.setFixedWidth(NAVIGATION_WIDTH)
         self.setAcrylicEnabled(False)
+        # 原导航开启透明窗口属性，产品侧栏改由自身绘制并正常擦除背景。
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, False)
+        qconfig.themeChangedFinished.connect(self.update)
+        panel_style = 'NavigationPanel { background: transparent; border: none; }'
+        setCustomStyleSheet(self.panel, panel_style, panel_style)
         self.header: RemielleNavigationHeader = RemielleNavigationHeader(self)
         super().insertWidget(0, 'remielle_header', self.header, position=NavigationItemPosition.TOP)
         self.header.search.textChanged.connect(self._filter_items)
         self.header.account_button.clicked.connect(self._open_accounts)
         self.refresh_account()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        palette = skin_palette()
+        painter = QPainter(self)
+        fill = QLinearGradient(0, 0, self.width() * 0.7, self.height())
+        fill.setColorAt(0, QColor(palette.hero_top))
+        fill.setColorAt(0.55, QColor(palette.panel_bottom))
+        fill.setColorAt(1, QColor(palette.canvas))
+        painter.fillRect(self.rect(), fill)
+        painter.setPen(QColor(palette.edge))
+        painter.drawLine(self.width() - 1, 0, self.width() - 1, self.height())
 
     def refresh_account(self) -> None:
         instance = self.ctx.one_dragon_config.current_active_instance
@@ -140,6 +173,8 @@ class RemielleNavigationInterface(NavigationInterface):
         # 固定侧栏在搜索、隐藏入口后会重排，必须让 Qt 擦除旧文字和图标。
         item.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
         item.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, False)
+        item.setTextColor(LIGHT_PALETTE.text, DARK_PALETTE.text)
+        item.setIndicatorColor(*tone_colors())
         self._labels[routeKey] = text
         self._positions[routeKey] = mapped
         if self._query:

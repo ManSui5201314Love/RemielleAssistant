@@ -1,0 +1,12 @@
+{
+  "data": {
+    "content": {
+      "banners": [],
+      "posts": {
+        "announcements": [{"title": "蕾米埃尔小助手 0.25.0", "date": "2026-12-02", "url": "https://github.com/ManSui5201314Love/RemielleAssistant/releases/tag/v0.25.0"}],
+        "software_research": [],
+        "game_guides": [{"title": "首次配置与使用指南", "date": "2026-12-02", "url": "https://github.com/ManSui5201314Love/RemielleAssistant/blob/main/docs/USER_GUIDE.md"}]
+      }
+    }
+  }
+}

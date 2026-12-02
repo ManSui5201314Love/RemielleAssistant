@@ -169,12 +169,12 @@ class BattleAssistantInterface(AppRunInterface):
 
         guide_btn = HyperlinkButton(
             text=gt('查看指南'),
-            url='https://one-dragon.com/zzz/zh/feat/feat_game_assistant.html'
+            url='https://github.com/ManSui5201314Love/RemielleAssistant/blob/main/docs/USER_GUIDE.md'
         )
 
         shared_btn = HyperlinkButton(
             text=gt('前往社区'),
-            url='https://pd.qq.com/g/onedrag00n'
+            url='https://github.com/ManSui5201314Love/RemielleAssistant/issues'
         )
 
         help_card = MultiPushSettingCard(

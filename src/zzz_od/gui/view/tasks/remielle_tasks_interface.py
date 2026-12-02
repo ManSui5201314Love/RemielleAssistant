@@ -46,6 +46,7 @@ from one_dragon.base.operation.application_run_record import (
 from one_dragon.utils.log_utils import log
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.gui.widgets.remielle_card import RemielleCard
+from zzz_od.gui.widgets.remielle_theme import apply_primary_skin, apply_settings_skin
 
 if TYPE_CHECKING:
     from one_dragon.base.operation.application.application_group_config import (
@@ -131,6 +132,7 @@ class RemielleTasksInterface(BaseInterface):
         self.run_button: PrimaryPushButton = PrimaryPushButton(
             '运行此任务', self.detail
         )
+        apply_primary_skin(self.run_button)
         self.setting_button: PushButton = PushButton('设置', self.detail)
         self.setting_hint: BodyLabel = BodyLabel('', self.detail)
         self.setting_hint.setWordWrap(True)
@@ -445,6 +447,7 @@ class RemielleTasksInterface(BaseInterface):
         content.setEnabled(not self.ctx.run_context.is_busy)
         if isinstance(content, BaseInterface) and self.isVisible():
             content.on_interface_shown()
+        apply_settings_skin(content)
         self._settings_key = (self._instance_idx, self._selected_id)
 
     def clear_setting_content(self) -> None:

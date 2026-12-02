@@ -243,7 +243,7 @@ class SettingInstanceInterface(VerticalScrollInterface):
         self.content_widget.clear_widgets()
 
         guide_opt = HelpCard(
-            url="https://one-dragon.com/zzz/zh/config.html",
+            url="https://github.com/ManSui5201314Love/RemielleAssistant/blob/main/docs/USER_GUIDE.md",
             content="点击启用后到各模块进行设置，各账户之间的设置是独立的。",
         )
         self.content_widget.add_widget(guide_opt)

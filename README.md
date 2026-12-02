@@ -14,7 +14,7 @@
 ![PySide6](https://img.shields.io/badge/UI-PySide6%20%2B%20Fluent-8B75BC)
 [![License](https://img.shields.io/badge/License-GPL--3.0-8B75BC)](LICENSE)
 
-[开始使用](#开始使用) · [界面预览](#界面预览) · [使用指南](docs/USER_GUIDE.md) · [开发文档](docs/develop/README.md) · [反馈问题](https://github.com/ManSui5201314Love/RemielleAssistant/issues)
+[下载安装](https://github.com/ManSui5201314Love/RemielleAssistant/releases/tag/v0.25.0) · [界面预览](#界面预览) · [使用指南](docs/USER_GUIDE.md) · [开发文档](docs/develop/README.md) · [反馈问题](https://github.com/ManSui5201314Love/RemielleAssistant/issues)
 
 </div>
 
@@ -43,6 +43,11 @@
 ![工具箱](.github/image/remielle-tools.png)
 
 <picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-settings-dark.png">
+  <img src=".github/image/remielle-settings-light.png" alt="分类设置与搜索">
+</picture>
+
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-installer-dark.png">
   <img src=".github/image/remielle-installer-light.png" alt="蕾米埃尔小助手安装器">
 </picture>
@@ -58,6 +63,7 @@
 | **运行** | 开始、暂停、继续和停止；查看实时日志；展开运行范围与结束后操作 |
 | **定时计划** | 搜索与筛选计划，新建、编辑、复制、停用和删除；管理等待队列与冲突处理 |
 | **工具箱** | 打开游戏辅助、体力计划、预设编队、插件、资源、账号与壁纸模式 |
+| **设置** | 按游戏、环境、通知、外观四类查找选项，支持当前分类内搜索，修改自动保存 |
 
 每日任务、每周任务、战斗与空洞辅助等能力继续使用现有应用系统。各账号的任务配置与运行记录保持独立。
 
@@ -67,7 +73,24 @@
 
 ## 开始使用
 
-需要 **Windows 10 / 11、Python 3.11 与 uv**，游戏画面按 **1920 × 1080** 配置。
+需要 **Windows 10 / 11 64 位**，游戏画面按 **1920 × 1080** 配置。
+
+### 下载安装版
+
+前往 [0.25.0 下载页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/tag/v0.25.0)，选择：
+
+| 文件 | 用途 |
+| --- | --- |
+| **RemielleAssistant-Setup-0.25.0.exe** | 自有安装向导，选择目录后校验并安装；包含 Python 运行环境 |
+| **RemielleAssistant-0.25.0-Windows-x64.zip** | 便携版，完整解压后运行 `RemielleAssistant.exe` |
+| **SHA256SUMS.txt** | 核对下载文件的 SHA-256 |
+
+安装到独立空目录；使用本安装器的旧目录可以直接升级。个人配置、识别模型、插件和自定义文件会保留；失败时恢复原安装。
+程序不再在启动时隐式克隆源码。识别模型按功能需要下载，模型、OCR 和环境资源继续使用兼容的原下载源。
+
+### 从源码运行
+
+开发者需另行准备 **Python 3.11 与 uv**。
 
 ### 1. 获取源码
 
@@ -117,13 +140,13 @@ $env:PYTHONPATH = 'src'
 - **应用图标**：参考官方蕾米埃尔形象生成粉发、羽饰与紫色缎带图标，用于窗口、启动器与安装器。
 - **产品版本**：统一为 `0.25.0`，名称旁直接显示；启动器与源码诊断信息可悬停查看、点击复制。
 
-安装路径、连接配置和一键安装均使用小助手自己的引导页面，安装步骤、下载与失败恢复继续复用现有实现。
+发行安装器由本项目独立实现，提供路径选择、深浅主题、文件校验、取消、升级保留配置与失败回退；不调用旧安装器。
 
 角色名称与形象权利归米哈游所有。素材的来源、作者署名和使用说明见 [素材说明](assets/ui/remielle/README.md)；图片素材不因收录进仓库而自动适用代码许可证。
 
 ## 开发与致谢
 
-本项目在 [原始项目](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon) 的基础上继续开发，界面排布参考 [March7thAssistant](https://github.com/moesnow/March7thAssistant)。感谢原作者与所有贡献者。
+蕾米埃尔的界面与安装体验在本仓库继续开发，界面排布参考 [March7thAssistant](https://github.com/moesnow/March7thAssistant)。自动化框架与依赖的来源见 [开源致谢](docs/ACKNOWLEDGEMENTS.md)，感谢原作者与所有贡献者。
 
 图像识别、自动战斗、寻路与游戏操作沿用原有实现；桌面界面重新组织，并接入可持久保存的调度与共享运行状态。现有模块名、配置键及接口继续保留，方便兼容已有配置。
 

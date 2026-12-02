@@ -21,6 +21,12 @@ from qfluentwidgets import (
 
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.gui.widgets.remielle_card import RemielleCard
+from zzz_od.gui.widgets.remielle_theme import (
+    DARK_PALETTE,
+    LIGHT_PALETTE,
+    RemielleIconBadge,
+    apply_entry_skin,
+)
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
@@ -35,17 +41,18 @@ class ToolEntryButton(PushButton):
         self.setMinimumHeight(88)
         self.setAccessibleName(name)
         self.setToolTip(description)
+        apply_entry_skin(self)
         row = QHBoxLayout(self)
         row.setContentsMargins(16, 14, 16, 14)
         row.setSpacing(14)
-        picture = IconWidget(icon, self)
-        picture.setFixedSize(26, 26)
+        picture = RemielleIconBadge(icon, self)
         text = QWidget(self)
         column = QVBoxLayout(text)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(4)
         column.addWidget(BodyLabel(name, text))
         caption = CaptionLabel(description, text)
+        caption.setTextColor(LIGHT_PALETTE.muted, DARK_PALETTE.muted)
         caption.setWordWrap(True)
         column.addWidget(caption)
         arrow = IconWidget(FluentIcon.CHEVRON_RIGHT, self)

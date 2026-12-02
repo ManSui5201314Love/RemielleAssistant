@@ -27,6 +27,7 @@ from one_dragon_qt.widgets.log_display_card import LogDisplayCard
 from one_dragon_qt.widgets.page_stack_wrapper import PageStackWrapper
 from one_dragon_qt.widgets.pivot_navi_interface import PivotNavigatorInterface
 from zzz_od.gui.widgets.remielle_card import RemielleCard
+from zzz_od.gui.widgets.remielle_theme import apply_primary_skin
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
@@ -63,6 +64,7 @@ class RemielleRunInterface(OneDragonRunInterface):
         text.addWidget(self.run_detail)
         row.addLayout(text, 1)
         self.start_btn: PrimaryPushButton = PrimaryPushButton('开始', card, FluentIcon.PLAY)
+        apply_primary_skin(self.start_btn)
         self.stop_btn: PushButton = PushButton('停止', card, FluentIcon.CLOSE)
         self.start_btn.clicked.connect(self._on_start_clicked)
         self.stop_btn.clicked.connect(self._on_stop_clicked)

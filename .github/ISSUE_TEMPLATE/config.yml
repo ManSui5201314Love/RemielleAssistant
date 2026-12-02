@@ -1,4 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Community
-    url: https://one-dragon.com/zzz/zh/home.html
+  - name: 使用指南
+    url: https://github.com/ManSui5201314Love/RemielleAssistant/blob/main/docs/USER_GUIDE.md
+    about: 配置、运行、定时计划与问题排查

@@ -1,46 +1,25 @@
 # -*- mode: python ; coding: utf-8 -*-
-
+from pathlib import Path
+root = Path(SPECPATH).parent
 
 a = Analysis(
-    ['..\\src\\zzz_od\\gui\\zzz_installer.py'],
-    pathex=[],
+    [str(root / 'src/zzz_od/installer/setup.py')],
+    pathex=[str(root / 'src')],
     binaries=[],
     datas=[
-        ('../config/project.yml', 'resources/config'),
-        ('../config/repository.yml', 'resources/config'),
-        ('../assets/text', 'resources/assets/text'),
-        ('../assets/ui', 'resources/assets/ui')
+        (str(root / 'deploy/dist/payload.zip'), 'resources/install'),
+        (str(root / 'deploy/dist/payload-manifest.json'), 'resources/install'),
+        (str(root / 'assets/ui/logo.ico'), 'resources/assets/ui'),
     ],
-    hiddenimports=[],
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    excludes=[],
-    noarchive=False,
-    optimize=0,
+    hiddenimports=[], hookspath=[], hooksconfig={}, runtime_hooks=[],
+    excludes=['numpy', 'scipy', 'onnxruntime', 'cv2', 'qfluentwidgets', 'one_dragon', 'one_dragon_qt'],
+    noarchive=False, optimize=0,
 )
 pyz = PYZ(a.pure)
-
 exe = EXE(
-    pyz,
-    a.scripts,
-    a.binaries,
-    a.datas,
-    [],
-    name='RemielleAssistant-Installer',
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=True,
-    upx_exclude=[],
-    runtime_tmpdir=None,
-    console=False,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
-    codesign_identity=None,
-    entitlements_file=None,
-    uac_admin=False,
-    icon=['..\\assets\\ui\\logo.ico'],
+    pyz, a.scripts, a.binaries, a.datas, [], name='RemielleAssistant-Setup-0.25.0',
+    debug=False, bootloader_ignore_signals=False, strip=False, upx=False,
+    runtime_tmpdir=None, console=False, disable_windowed_traceback=False,
+    uac_admin=False, icon=[str(root / 'assets/ui/logo.ico')],
     version='RemielleAssistant-version.txt',
 )

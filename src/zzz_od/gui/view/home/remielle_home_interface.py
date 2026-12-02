@@ -14,7 +14,6 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton,
     ScrollArea,
-    SimpleCardWidget,
     SubtitleLabel,
     TitleLabel,
     qconfig,
@@ -33,6 +32,14 @@ from zzz_od.gui.dialog.pre_flight_check_dialog import (
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_mascot import RemielleMascot
 from zzz_od.gui.widgets.remielle_task_row import RemielleTaskRow
+from zzz_od.gui.widgets.remielle_theme import (
+    DARK_PALETTE,
+    LIGHT_PALETTE,
+    RemielleIconBadge,
+    SkinTone,
+    apply_primary_skin,
+    tone_colors,
+)
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
@@ -41,14 +48,22 @@ if TYPE_CHECKING:
 class OverviewStat(RemielleCard):
     """概览数值与来源说明。"""
 
-    def __init__(self, title: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+    def __init__(self, title: str, parent: QWidget | None = None, *,
+                 icon: FluentIcon = FluentIcon.INFO, tone: SkinTone = 'violet') -> None:
+        super().__init__(parent, tone=tone)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
-        layout.addWidget(CaptionLabel(title, self))
+        heading = QHBoxLayout()
+        caption = CaptionLabel(title, self)
+        caption.setTextColor(LIGHT_PALETTE.muted, DARK_PALETTE.muted)
+        heading.addWidget(caption, 1)
+        heading.addWidget(RemielleIconBadge(icon, self, tone))
+        layout.addLayout(heading)
         self.value: SubtitleLabel = SubtitleLabel('—', self)
+        self.value.setTextColor(*tone_colors(tone))
         self.value.setWordWrap(True)
         self.note: CaptionLabel = CaptionLabel('', self)
+        self.note.setTextColor(LIGHT_PALETTE.muted, DARK_PALETTE.muted)
         self.note.setWordWrap(True)
         layout.addWidget(self.value)
         layout.addWidget(self.note)
@@ -84,19 +99,23 @@ class RemielleHomeInterface(BaseInterface):
         layout.setSpacing(16)
 
         # CG 只由窗口背景绘制，欢迎卡透出同一张底图，避免重复的人物构图。
-        hero = SimpleCardWidget(self.view)
+        hero = RemielleCard(self.view, hero=True)
         hero_layout = QHBoxLayout(hero)
         hero_layout.setContentsMargins(24, 16, 16, 16)
         text = QVBoxLayout()
         text.setSpacing(10)
         text.addStretch(1)
         self.status_label: CaptionLabel = CaptionLabel('正在读取运行状态', hero)
+        self.status_label.setTextColor(*tone_colors('rose'))
         text.addWidget(self.status_label)
-        text.addWidget(TitleLabel('蕾米埃尔小助手', hero))
+        title = TitleLabel('蕾米埃尔小助手', hero)
+        title.setTextColor(LIGHT_PALETTE.text, DARK_PALETTE.text)
+        text.addWidget(title)
         description = BodyLabel('把日常交给我，留些时间给喜欢的事。', hero)
         description.setWordWrap(True)
         text.addWidget(description)
         self.start_button: PrimaryPushButton = PrimaryPushButton(text='开始运行', parent=hero, icon=FluentIcon.PLAY)
+        apply_primary_skin(self.start_button)
         self.start_button.clicked.connect(self._start_one_dragon)
         links = QHBoxLayout()
         links.addWidget(self.start_button)
@@ -115,8 +134,14 @@ class RemielleHomeInterface(BaseInterface):
         hero_layout.addWidget(self.mascot)
         layout.addWidget(hero)
 
-        self.stats: list[OverviewStat] = [OverviewStat(title, self.view) for title in
-                                          ('当前账号', '今日任务', '电量估算', '下次定时')]
+        self.stats: list[OverviewStat] = [
+            OverviewStat(title, self.view, icon=icon, tone=tone) for title, icon, tone in (
+                ('当前账号', FluentIcon.PEOPLE, 'rose'),
+                ('今日任务', FluentIcon.ACCEPT, 'violet'),
+                ('电量估算', FluentIcon.POWER_BUTTON, 'aqua'),
+                ('下次定时', FluentIcon.CALENDAR, 'gold'),
+            )
+        ]
         self.stats_grid: QGridLayout = QGridLayout()
         self.stats_grid.setSpacing(12)
         layout.addLayout(self.stats_grid)

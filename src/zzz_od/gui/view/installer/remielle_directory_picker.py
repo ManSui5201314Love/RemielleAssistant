@@ -18,6 +18,7 @@ from one_dragon_qt.windows.window import PhosTitleBar
 from zzz_od.branding import APP_ICON, APP_TITLE
 from zzz_od.gui.view.installer.remielle_installer_interface import RemielleInstallBanner
 from zzz_od.gui.widgets.remielle_background import install_remielle_background
+from zzz_od.gui.widgets.remielle_theme import apply_primary_skin
 
 
 class RemielleDirectoryPickerInterface(DirectoryPickerInterface):
@@ -25,6 +26,7 @@ class RemielleDirectoryPickerInterface(DirectoryPickerInterface):
 
     def _init_ui(self) -> None:
         super()._init_ui()
+        apply_primary_skin(self.confirm_btn)
         layout = self.layout()
         layout.setContentsMargins(24, 20, 24, 24)
         layout.setSpacing(18)

@@ -1,0 +1,62 @@
+"""构建独立发行包与自有安装器，仅从受 Git 跟踪的资源收集内容。"""
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+DEPLOY = ROOT / 'deploy'
+DIST = DEPLOY / 'dist'
+
+
+def run_spec(name: str) -> None:
+    subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', str(DEPLOY / name)], cwd=DEPLOY, check=True)
+
+
+def main() -> None:
+    run_spec('RemielleAssistant.spec')
+    portable = DIST / 'RemielleAssistant'
+    tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode('utf-8').split('\0')
+    prefixes = ('src/', 'assets/', 'config/')
+    extra = {'pyproject.toml', 'uv.toml', 'LICENSE', 'README.md', 'docs/USER_GUIDE.md', 'docs/ACKNOWLEDGEMENTS.md'}
+    for name in sorted(set(tracked) | extra):
+        if name and (name.startswith(prefixes) or name in extra):
+            source = ROOT / name
+            if source.is_file():
+                target = portable / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+    files = {}
+    with ZipFile(DIST / 'payload.zip', 'w', ZIP_DEFLATED, compresslevel=6) as archive:
+        for path in sorted(portable.rglob('*')):
+            if path.is_file() and '__pycache__' not in path.parts:
+                name = path.relative_to(portable).as_posix()
+                if name.endswith(('.pyc', '.pyo')):
+                    continue
+                with path.open('rb') as stream:
+                    digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+                files[name] = {'size': path.stat().st_size, 'sha256': digest}
+                archive.write(path, name)
+    manifest = {'app': 'RemielleAssistant', 'version': '0.25.0', 'files': files}
+    (DIST / 'payload-manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
+    with ZipFile(DIST / 'RemielleAssistant-0.25.0-Windows-x64.zip', 'w', ZIP_DEFLATED, compresslevel=6) as archive:
+        for path in sorted(portable.rglob('*')):
+            if path.is_file() and '__pycache__' not in path.parts and not path.name.endswith(('.pyc', '.pyo')):
+                archive.write(path, 'RemielleAssistant/' + path.relative_to(portable).as_posix())
+    run_spec('RemielleAssistant-Installer.spec')
+    artifacts = [DIST / 'RemielleAssistant-0.25.0-Windows-x64.zip', DIST / 'RemielleAssistant-Setup-0.25.0.exe']
+    checksums = []
+    for path in artifacts:
+        with path.open('rb') as stream:
+            checksums.append(f'{hashlib.file_digest(stream, "sha256").hexdigest()}  {path.name}')
+    (DIST / 'SHA256SUMS.txt').write_text('\n'.join(checksums) + '\n', encoding='utf-8')
+    print(json.dumps({'artifacts': [str(path) for path in artifacts], 'payload_files': len(files)}, ensure_ascii=False))
+
+
+if __name__ == '__main__':
+    main()

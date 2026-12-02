@@ -9,8 +9,8 @@ from qfluentwidgets import (
 )
 
 from one_dragon.base.operation.one_dragon_env_context import OneDragonEnvContext
-from one_dragon.version import __version__
 from one_dragon_qt.widgets.vertical_scroll_interface import VerticalScrollInterface
+from zzz_od.branding import APP_VERSION
 
 
 class LikeInterface(VerticalScrollInterface):
@@ -28,7 +28,7 @@ class LikeInterface(VerticalScrollInterface):
         main_layout.setSpacing(14)
         main_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         main_layout.addWidget(TitleLabel(self.ctx.project_config.display_name, main_widget))
-        main_layout.addWidget(BodyLabel(f'绝区零日常与战斗辅助 · {__version__}', main_widget))
+        main_layout.addWidget(BodyLabel(f'绝区零日常与战斗辅助 · {APP_VERSION}', main_widget))
         links = (
             (FluentIcon.HOME, '项目主页', '更新记录、源码和使用说明',
              self.ctx.project_config.github_homepage),
@@ -52,10 +52,11 @@ class LikeInterface(VerticalScrollInterface):
         credits.setWordWrap(True)
         main_layout.addWidget(credits)
         references = (
-            ('原始项目', '自动化框架与游戏辅助能力',
-             'https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon'),
+            ('项目与贡献', '源码、版本记录与贡献方式',
+             self.ctx.project_config.github_homepage),
             ('参考项目', '三月七小助手', 'https://github.com/moesnow/March7thAssistant'),
-            ('支持原始作者', '前往原作者的赞助说明', 'https://one-dragon.com/like/like.html'),
+            ('许可与素材', '代码来源、人物素材与开源署名',
+             f'{self.ctx.project_config.github_homepage}/blob/main/docs/ACKNOWLEDGEMENTS.md'),
         )
         for title, content, url in references:
             main_layout.addWidget(HyperlinkCard(

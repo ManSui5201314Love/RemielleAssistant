@@ -1,5 +1,12 @@
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QSizePolicy, QWidget
+from PySide6.QtGui import QIntValidator
+from PySide6.QtWidgets import (
+    QGridLayout,
+    QHBoxLayout,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 from qfluentwidgets import (
     CaptionLabel,
     Dialog,
@@ -7,6 +14,7 @@ from qfluentwidgets import (
     LineEdit,
     PrimaryPushButton,
     PushButton,
+    StrongBodyLabel,
     ToolButton,
 )
 
@@ -44,6 +52,8 @@ from zzz_od.application.notorious_hunt.notorious_hunt_config import (
     NotoriousHuntBuffEnum,
 )
 from zzz_od.context.zzz_context import ZContext
+from zzz_od.gui.widgets.remielle_card import RemielleCard
+from zzz_od.gui.widgets.remielle_theme import apply_primary_skin, apply_settings_skin
 
 
 class ChargePlanCard(DraggableListItem):
@@ -84,43 +94,70 @@ class ChargePlanCard(DraggableListItem):
 
         run_times_label = CaptionLabel(text=gt('已运行次数'))
         self.run_times_input = LineEdit()
+        self.run_times_input.setValidator(QIntValidator(0, 2147483647, self.run_times_input))
         self.run_times_input.textChanged.connect(self._on_run_times_changed)
+        self.run_times_input.editingFinished.connect(self.init_run_times_input)
 
         plan_times_label = CaptionLabel(text=gt('计划次数'))
         self.plan_times_input = LineEdit()
+        self.plan_times_input.setValidator(QIntValidator(0, 2147483647, self.plan_times_input))
         self.plan_times_input.textChanged.connect(self._on_plan_times_changed)
+        self.plan_times_input.editingFinished.connect(self.init_plan_times_input)
 
         self.move_top_btn = ToolButton(FluentIcon.PIN, None)
         self.move_top_btn.clicked.connect(self._on_move_top_clicked)
         self.del_btn = ToolButton(FluentIcon.DELETE, None)
         self.del_btn.clicked.connect(self._on_del_clicked)
 
-        # 创建 MultiLineSettingCard 作为 content_widget
-        content_widget = MultiLineSettingCard(
-            icon=FluentIcon.CALENDAR,
-            title='',
-            line_list=[
-                [
-                    self.category_combo_box,
-                    self.mission_type_combo_box,
-                    self.mission_combo_box,
-                ],
-                [
-                    self.card_num_box,
-                    self.notorious_hunt_buff_num_opt,
-                    self.predefined_team_opt,
-                    self.auto_battle_combo_box,
-                ],
-                [
-                    run_times_label,
-                    self.run_times_input,
-                    plan_times_label,
-                    self.plan_times_input,
-                    self.move_top_btn,
-                    self.del_btn,
-                ]
-            ]
-        )
+        content_widget = RemielleCard()
+        layout = QVBoxLayout(content_widget)
+        layout.setContentsMargins(16, 12, 16, 14)
+        layout.setSpacing(10)
+        header = QHBoxLayout()
+        self.plan_title: StrongBodyLabel = StrongBodyLabel('新增计划' if idx < 0 else f'计划 {idx + 1:02d}')
+        header.addWidget(self.plan_title)
+        header.addStretch(1)
+        self.move_top_btn.setToolTip('移到计划列表顶部')
+        self.move_top_btn.setAccessibleName('置顶计划')
+        self.del_btn.setToolTip('删除这项计划，可在计划管理中撤销')
+        self.del_btn.setAccessibleName('删除计划')
+        header.addWidget(self.move_top_btn)
+        header.addWidget(self.del_btn)
+        layout.addLayout(header)
+        fields = QGridLayout()
+        fields.setHorizontalSpacing(14)
+        fields.setVerticalSpacing(8)
+        self._fields: dict[QWidget, QWidget] = {}
+        for index, (label, control) in enumerate((
+            ('副本类别', self.category_combo_box), ('材料类型', self.mission_type_combo_box),
+            ('关卡目标', self.mission_combo_box), ('每轮用卡', self.card_num_box),
+            ('预设编队', self.predefined_team_opt), ('战斗方案', self.auto_battle_combo_box),
+            ('恶名增益', self.notorious_hunt_buff_num_opt),
+        )):
+            field = QWidget(content_widget)
+            field_layout = QVBoxLayout(field)
+            field_layout.setContentsMargins(0, 0, 0, 0)
+            field_layout.setSpacing(4)
+            field_layout.addWidget(CaptionLabel(label, field))
+            control.setMinimumWidth(0)
+            control.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            control.setAccessibleName(label)
+            field_layout.addWidget(control)
+            self._fields[control] = field
+            fields.addWidget(field, index // 2, index % 2)
+        fields.setColumnStretch(0, 1)
+        fields.setColumnStretch(1, 1)
+        layout.addLayout(fields)
+        counts = QHBoxLayout()
+        counts.addWidget(run_times_label)
+        self.run_times_input.setFixedWidth(72)
+        counts.addWidget(self.run_times_input)
+        counts.addSpacing(10)
+        counts.addWidget(plan_times_label)
+        self.plan_times_input.setFixedWidth(72)
+        counts.addWidget(self.plan_times_input)
+        counts.addStretch(1)
+        layout.addLayout(counts)
 
         # 调用 DraggableListItem 的 __init__
         DraggableListItem.__init__(
@@ -132,8 +169,14 @@ class ChargePlanCard(DraggableListItem):
 
         self.init_with_plan(plan, config)
 
+    def _set_field_visible(self, control: QWidget, visible: bool) -> None:
+        """条件参数与标题一起显隐，避免留下孤立标签。"""
+        control.setVisible(visible)
+        self._fields[control].setVisible(visible)
+
     def after_update_item(self) -> None:
         self.idx = self.index
+        self.plan_title.setText(f'计划 {self.idx + 1:02d}')
         self.init_with_plan(self.data, self.config)
 
     def init_category_combo_box(self) -> None:
@@ -143,19 +186,19 @@ class ChargePlanCard(DraggableListItem):
     def init_mission_type_combo_box(self) -> None:
         config_list = self.ctx.compendium_service.get_charge_plan_mission_type_list(self.plan.category_name)
         self.mission_type_combo_box.set_items(config_list, self.plan.mission_type_name)
-        self.mission_type_combo_box.setVisible(
+        self._set_field_visible(self.mission_type_combo_box,
             self.plan.category_name != '合成电池'
         )
 
     def init_mission_combo_box(self) -> None:
         config_list = self.ctx.compendium_service.get_charge_plan_mission_list(self.plan.category_name, self.plan.mission_type_name)
         self.mission_combo_box.set_items(config_list, self.plan.mission_name)
-        self.mission_combo_box.setVisible(self.plan.category_name == '实战模拟室')
+        self._set_field_visible(self.mission_combo_box, self.plan.category_name == '实战模拟室')
 
     def init_card_num_box(self) -> None:
         config_list = [config_enum.value for config_enum in CardNumEnum]
         self.card_num_box.set_items(config_list, self.plan.card_num)
-        self.card_num_box.setVisible(self.plan.category_name == '实战模拟室')
+        self._set_field_visible(self.card_num_box, self.plan.category_name == '实战模拟室')
 
     def init_notorious_hunt_buff_num_opt(self) -> None:
         """
@@ -163,7 +206,7 @@ class ChargePlanCard(DraggableListItem):
         """
         config_list = [config_enum.value for config_enum in NotoriousHuntBuffEnum]
         self.notorious_hunt_buff_num_opt.set_items(config_list, self.plan.notorious_hunt_buff_num)
-        self.notorious_hunt_buff_num_opt.setVisible(self.plan.category_name == '恶名狩猎')
+        self._set_field_visible(self.notorious_hunt_buff_num_opt, self.plan.category_name == '恶名狩猎')
 
     def init_predefined_team_opt(self) -> None:
         """
@@ -172,14 +215,14 @@ class ChargePlanCard(DraggableListItem):
         config_list = ([ConfigItem('游戏内配队', -1)] +
                        [ConfigItem(team.name, team.idx) for team in self.ctx.team_config.team_list])
         self.predefined_team_opt.set_items(config_list, self.plan.predefined_team_idx)
-        self.predefined_team_opt.setVisible(
+        self._set_field_visible(self.predefined_team_opt,
             self.plan.category_name != '合成电池'
         )
 
     def init_auto_battle_box(self) -> None:
         config_list = get_auto_battle_op_config_list(sub_dir='auto_battle')
         self.auto_battle_combo_box.set_items(config_list, self.plan.auto_battle_config)
-        self.auto_battle_combo_box.setVisible(
+        self._set_field_visible(self.auto_battle_combo_box,
             self.plan.category_name != '合成电池'
             and self.plan.predefined_team_idx == -1
         )
@@ -268,10 +311,14 @@ class ChargePlanCard(DraggableListItem):
         self._emit_value()
 
     def _on_run_times_changed(self) -> None:
+        if not self.run_times_input.hasAcceptableInput():
+            return
         self.plan.run_times = int(self.run_times_input.text())
         self._emit_value()
 
     def _on_plan_times_changed(self) -> None:
+        if not self.plan_times_input.hasAcceptableInput():
+            return
         self.plan.plan_times = int(self.plan_times_input.text())
         self._emit_value()
 
@@ -416,7 +463,7 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
         self.content_widget = Column()
 
         self.help_opt = HelpCard(
-            url='https://one-dragon.com/zzz/zh/feat/feat_one_dragon/charge_plan.html',
+            url='https://github.com/ManSui5201314Love/RemielleAssistant/blob/main/docs/USER_GUIDE.md',
             title='体力计划说明',
             content='合理安排每日体力消耗，支持自定义优先级和循环执行',
         )
@@ -497,10 +544,35 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
 
         self.card_list: list[ChargePlanCard] = []
 
-        self.plus_btn = PrimaryPushButton(text=gt('新增'))
+        self.plus_btn = PrimaryPushButton(FluentIcon.ADD, gt('添加计划'))
+        apply_primary_skin(self.plus_btn)
         self.plus_btn.clicked.connect(self._on_add_clicked)
-        self.content_widget.add_widget(self.plus_btn, stretch=1)
-
+        # 先展示将执行的计划，通用偏好收进独立分组。
+        while self.content_widget.v_layout.count():
+            self.content_widget.v_layout.takeAt(0)
+        header = QWidget(self.content_widget)
+        heading = QHBoxLayout(header)
+        heading.setContentsMargins(0, 4, 0, 4)
+        title_column = QVBoxLayout()
+        title_column.addWidget(StrongBodyLabel('刷本计划', header))
+        title_column.addWidget(CaptionLabel('按从上到下的顺序执行，拖动卡片可调整优先级。', header))
+        heading.addLayout(title_column, 1)
+        heading.addWidget(self.plus_btn)
+        self.content_widget.add_widget(header)
+        self.empty_label: CaptionLabel = CaptionLabel('还没有体力计划，点击“添加计划”选择要刷取的内容。')
+        self.empty_label.setWordWrap(True)
+        self.content_widget.add_widget(self.empty_label)
+        self.content_widget.add_widget(self.drag_list)
+        self.remove_setting_card.setTitle('计划管理')
+        self.content_widget.add_widget(self.remove_setting_card)
+        self.preferences: ExpandSettingCardGroup = ExpandSettingCardGroup(
+            FluentIcon.SETTING, '执行偏好', '循环、跳过、每日重置与电量恢复', content_wrap=True)
+        self.preferences.addSettingCards([
+            self.loop_opt, self.skip_plan_opt, self.daily_reset_plan_times_opt, self.restore_charge_opt])
+        self.content_widget.add_widget(self.preferences)
+        self.content_widget.add_widget(self.double_reward_group)
+        self.content_widget.add_widget(self.help_opt)
+        apply_settings_skin(self.content_widget)
         return self.content_widget
 
     def on_interface_shown(self) -> None:
@@ -537,6 +609,7 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
 
     def update_plan_list_display(self):
         plan_list = self.config.plan_list
+        self.empty_label.setVisible(not plan_list)
 
         # 清空原来的卡片再创建新的卡片, 以防止部分信息未更新
         self.drag_list.clear()
