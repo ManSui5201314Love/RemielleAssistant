@@ -87,7 +87,13 @@ def check_release_ui(output: Path) -> dict:
                 report.grab().save(str(output / filename))
                 screenshots.append(filename)
                 report.close()
+                for animation in report.findChildren(QPropertyAnimation):
+                    animation.setCurrentTime(animation.duration())
+                app.processEvents()
+                assert not report.isVisible()
                 report.deleteLater()
+                QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+                assert not isValid(report)
                 window.switchTo(window.overview_interface)
                 app.processEvents()
                 filename = f'packaged-overview-{theme.value.lower()}.png'
