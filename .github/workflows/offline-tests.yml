@@ -9,6 +9,8 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONIOENCODING: utf-8
+      # 离线测试不安装输入驱动，避免 vgamepad 的交互式 MSI 阻塞无人值守构建。
+      VGAMEPAD_SKIP_VIGEMBUS_INSTALL: 'true'
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
