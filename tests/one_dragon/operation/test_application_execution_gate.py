@@ -376,3 +376,36 @@ def test_scheduled_submission_cannot_cross_a_new_stop_request(execution) -> None
     app.execute.assert_not_called()
     future = rc.submit_application('daily', 1, 'one_dragon', expected_stop_generation=rc.stop_generation)
     assert future.result(timeout=3).finish_reason == RunFinishReason.COMPLETED
+
+
+def test_external_controls_keep_root_identity_and_reject_stale_requests(execution) -> None:
+    """子任务可切换显示信息，外部控制仍只认实际持有运行权的根任务。"""
+    rc, _, app = execution
+    entered, release = Event(), Event()
+    def execute() -> OperationResult:
+        rc.current_app_id = 'child'
+        rc.current_instance_idx = 2
+        entered.set()
+        assert release.wait(3)
+        return OperationResult(True, '完成')
+    app.execute.side_effect = execute
+    future = rc.submit_application('daily', 1, 'one_dragon')
+    try:
+        assert entered.wait(3)
+        root = rc.execution_snapshot()
+        assert root['app_id'] == 'daily' and root['instance_idx'] == 1
+        assert root['busy'] and root['run_id']
+        assert not rc.control_execution(root['run_id'], 2, 'stop')
+        assert not rc.control_execution('previous-run', 1, 'stop')
+        assert rc.control_execution(root['run_id'], 1, 'pause')
+        assert not rc.control_execution(root['run_id'], 1, 'pause')
+        assert rc.control_execution(root['run_id'], 1, 'resume')
+        assert not rc.control_execution(root['run_id'], 1, 'resume')
+        assert rc.control_execution(root['run_id'], 1, 'stop')
+    finally:
+        release.set()
+    assert future.result(timeout=3).finish_reason == RunFinishReason.STOPPED
+    app.execute.side_effect = None
+    assert rc.run_application('daily', 1, 'one_dragon').finish_reason == RunFinishReason.COMPLETED
+    assert not rc.control_execution(root['run_id'], 1, 'stop')
+    assert rc.stop_generation == 1

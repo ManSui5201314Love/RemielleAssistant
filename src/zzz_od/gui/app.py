@@ -24,7 +24,9 @@ try:
     from zzz_od.branding import APP_ICON, APP_TITLE, APP_VERSION
     from zzz_od.context.zzz_context import ZContext
     from zzz_od.gui.desktop_pet import DesktopPetManager
+    from zzz_od.gui.dialog.pet_chat_window import PetChatWindow
     from zzz_od.gui.services.update_controller import UpdateController
+    from zzz_od.gui.system_tray import ApplicationTray
     from zzz_od.gui.widgets.remielle_background import install_remielle_background
     from zzz_od.gui.widgets.remielle_navigation import RemielleNavigationInterface
 
@@ -104,7 +106,9 @@ try:
             )
             self.update_controller.state_changed.connect(self.tools_interface.set_update_status)
             self.desktop_pet_manager = DesktopPetManager(self)
+            self.pet_chat_window: PetChatWindow | None = None
             self.desktop_pet_manager.return_to_assistant.connect(self._show_assistant)
+            self.desktop_pet_manager.talk_requested.connect(self._open_pet_chat)
             self.desktop_pet_manager.errorOccurred.connect(
                 lambda message: self.overview_interface.show_info_bar('桌宠设置未保存', message, duration=8000)
             )
@@ -112,6 +116,10 @@ try:
                 lambda x, y, pose: self.desktop_pet_manager.show_pet(QPoint(x, y), pose)
             )
             self.desktop_pet_manager.restore()
+            self.tray: ApplicationTray = ApplicationTray(self)
+            self.tray.chat_requested.connect(self._open_pet_chat)
+            self.tray.pet_requested.connect(self.desktop_pet_manager.show_pet)
+            self.tray.quit_requested.connect(self._request_exit)
 
             # 延迟发送应用启动事件，等待窗口完全显示
             self._launch_timer = QTimer()
@@ -181,6 +189,13 @@ try:
             )
             self.overview_interface = RemielleHomeInterface(self.ctx, parent=self)
             self.add_sub_interface(self.overview_interface)
+
+            from zzz_od.gui.services.chat_controller import ChatController
+            from zzz_od.gui.view.ai.remielle_chat_interface import RemielleChatInterface
+
+            self.chat_controller = ChatController(self.ctx, self.schedule_controller, self)
+            self.chat_interface = RemielleChatInterface(self.chat_controller, self)
+            self.add_sub_interface(self.chat_interface)
 
             from zzz_od.gui.view.tasks.remielle_tasks_navigator import (
                 RemielleTasksNavigator,
@@ -333,6 +348,7 @@ try:
             self.navigationInterface.refresh_account()
             self.overview_interface.refresh_status()
             self.tasks_interface.tasks_page.refresh_status()
+            self.chat_controller.account_changed()
 
         def on_ctx_ready(self) -> None:
             """工厂注册完成后清理早期缓存，界面刷新通过 Qt 信号回到主线程。"""
@@ -391,9 +407,26 @@ try:
 
         def _show_assistant(self) -> None:
             """从桌宠返回主窗口，恢复最小化状态并激活。"""
-            self.showNormal()
-            self.raise_()
-            self.activateWindow()
+            self.tray.restore()
+
+        def _open_chat(self) -> None:
+            """桌宠与主窗口使用同一份对话和配置。"""
+            self._show_assistant()
+            self.switchTo(self.chat_interface)
+
+        def _open_pet_chat(self) -> None:
+            """主窗口可以留在托盘，小窗使用同一个对话控制器。"""
+            if self.pet_chat_window is None:
+                self.pet_chat_window = PetChatWindow(self.chat_controller)
+                self.pet_chat_window.assistant_requested.connect(self._open_chat)
+            pet = self.desktop_pet_manager.pet
+            anchor = pet.pos() + QPoint(pet.width() + 12, 0) if pet is not None else None
+            self.pet_chat_window.show_near(anchor)
+
+        def _request_exit(self) -> None:
+            """恢复窗口以显示原有退出确认，再执行整个程序的关闭流程。"""
+            self._show_assistant()
+            self.close()
 
         def closeEvent(self, event: QCloseEvent) -> None:
             """窗口关闭事件"""
@@ -401,6 +434,12 @@ try:
             if not event.isAccepted():
                 return
             self._launch_timer.stop()
+            self.chat_controller.shutdown()
+            self.tray.shutdown()
+            if self.pet_chat_window is not None:
+                self.pet_chat_window.close()
+                self.pet_chat_window.deleteLater()
+                self.pet_chat_window = None
             self.update_controller.shutdown()
             self.desktop_pet_manager.shutdown()
             self.schedule_controller.shutdown()

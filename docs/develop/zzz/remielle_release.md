@@ -1,4 +1,4 @@
-# 蕾米埃尔 0.30.2 发行与安装
+# 蕾米埃尔 0.31.0 发行与安装
 
 发行入口为 `zzz_od.win_exe.assistant`，沿用现有 GUI、任务与识别内核，打包自己的 Python 运行时和完整资源。源码入口与旧配置继续兼容。发行版通过本仓 Release 更新，启动时不隐式克隆或覆盖源码。
 
@@ -23,14 +23,14 @@ uv run python deploy/build_release.py
 `RemielleAssistant-Installer.spec` 仅打包本项目的 Qt 安装向导与校验程序，不导入旧安装器。
 程序发现工厂时仍读取原目录，账号、任务和 YAML 格式保持不变。
 
-输出位于 `deploy/dist/`：`RemielleAssistant-0.30.2-Windows-x64.zip`、
-`RemielleAssistant-Setup-0.30.2.exe`、`SHA256SUMS.txt`。
+输出位于 `deploy/dist/`：`RemielleAssistant-0.31.0-Windows-x64.zip`、
+`RemielleAssistant-Setup-0.31.0.exe`、`SHA256SUMS.txt`。
 安装器内部每个文件也有 SHA-256 和大小清单。包清单验证失败不会切换安装目录。
 
 ## 隔离检查
 
 ```powershell
-& .\deploy\dist\RemielleAssistant-Setup-0.30.2.exe --install-to "$PWD\work\isolated-app" --report "$PWD\work\install-report.json"
+& .\deploy\dist\RemielleAssistant-Setup-0.31.0.exe --install-to "$PWD\work\isolated-app" --report "$PWD\work\install-report.json"
 $env:__COMPAT_LAYER = 'RunAsInvoker'
 & "$PWD\work\isolated-app\RemielleAssistant.exe" --ui-smoke "$PWD\work\ui-report.json"
 Remove-Item Env:\__COMPAT_LAYER
@@ -59,7 +59,7 @@ Remove-Item Env:\__COMPAT_LAYER
 
 另外修正艾莲七处状态写入参数：`state` 使用 `自定义-艾莲-快速蓄力`，仅 `states` 条件表达式使用方括号。离线回归加载全部内置战斗配置，校验状态名和新角色头像，不启动战斗或输入设备。
 
-当前产品版本与发布标签分别使用 `0.30.2`、`v0.30.2`，安装包与便携包文件名统一使用 `0.30.2`。旧发行包保留，下载入口指向最新版本，便于区分和回退。安装目录与配置格式不变。
+当前产品版本与发布标签分别使用 `0.31.0`、`v0.31.0`，安装包与便携包文件名统一使用 `0.31.0`。旧发行包保留，下载入口指向最新版本，便于区分和回退。安装目录与配置格式不变。
 
 ## 0.30.1 更新与桌宠
 
@@ -72,7 +72,7 @@ Remove-Item Env:\__COMPAT_LAYER
 下载本仓发行附件后，运行：
 
 ```powershell
-powershell -NoProfile -File .\deploy\verify_release.ps1 -File .\RemielleAssistant-Setup-0.30.2.exe -Tag v0.30.2
+powershell -NoProfile -File .\deploy\verify_release.ps1 -File .\RemielleAssistant-Setup-0.31.0.exe -Tag v0.31.0
 ```
 
 也支持便携 zip。工具从本仓 GitHub Release API 获取同名资产的 SHA256 digest 和大小，缺失或非法元数据会拒绝通过。exe 有签名时必须有效，未签名会明确警告；校验不会启动文件。此校验需要网络，API 无法访问时不能得出通过结论。
@@ -82,3 +82,13 @@ powershell -NoProfile -File .\deploy\verify_release.ps1 -File .\RemielleAssistan
 界面、定时任务与后端共享核心执行入口，运行权覆盖准备、账号切换、执行和恢复配置；停止请求与线程完成分开处理。每次结果携带独立运行标识，后端不再读取其他任务可能覆盖的全局结果。提交竞争按排队或跳过处理，同一计划执行期间合并后续触发，保存失败只补写记录，不重放游戏任务。
 
 计划配置继续使用 YAML v1，旧账号和任务配置无需迁移。设计、边界与回归重点见 [调度与执行生命周期](../one_dragon/scheduling_lifecycle.md)。
+
+## 0.31.0 对话与 Agent
+
+新增原生蕾米埃尔对话页与桌宠独立对话小窗，支持 DeepSeek V4 / V4 Pro。两处共用唯一对话控制器，主窗口可最小化至整个助手的托盘图标，桌宠、生成与定时服务继续运行。用户选择「结使化程度」：从容应答、微光共鸣、羽翼展开、结使化，默认羽翼展开。页面沿用深浅主题与 CG 背景，话题按钮只填入输入框，由用户发送。
+
+模型通过白名单读取必要账号记录、查询运行结果；启动任务、暂停 / 恢复 / 停止以及增删定时计划，均先展示具体账号和目标供确认。执行仍进入现有核心与定时服务。已受理不等于完成，过期确认、账号切换及旧运行标识都不能误操作新任务。
+
+密钥和连续对话所需的协议状态使用当前 Windows 用户 DPAPI 加密。可见历史按账号保存在本机，支持新建与删除。升级保留 `config/remielle_ai.yml` 和 `config/ai/`；换 Windows 用户或搬到另一台电脑后，旧加密状态可能无法解密，应重新保存密钥并新建对话，原文件会保留。
+
+冻结包检查增加深浅对话页、确认卡与 DPAPI 密钥 / 对话协议往返验证。离线模拟服务覆盖流式返回、取消、错误、连续工具对话和重启恢复；这些检查不等于真实 DeepSeek 或游戏实跑。本版未提供长期记忆、语音、Live2D 或任意命令执行。架构与隐私边界见 [AI 对话与工具](remielle_ai.md)。

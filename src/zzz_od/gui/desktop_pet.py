@@ -92,6 +92,7 @@ class DesktopPet(QWidget):
         pause.setCheckable(True)
         pause.setChecked(self.mascot._movie is not None and self.mascot._movie.state().name == 'Paused')
         pause.toggled.connect(self.mascot.set_paused)
+        menu.addAction('和蕾米埃尔聊聊', self.manager.talk_requested.emit)
         menu.addAction('返回助手', self.manager.return_to_assistant.emit)
         menu.addAction('关闭桌宠', self.close)
         menu.exec(self.mapToGlobal(position))
@@ -107,6 +108,7 @@ class DesktopPetManager(QObject):
     """主窗口持有管理器；退出调用 shutdown，启动调用 restore。"""
 
     return_to_assistant = Signal()
+    talk_requested = Signal()
     errorOccurred = Signal(str)
 
     def __init__(self, parent: QObject | None = None, config_path: Path | None = None) -> None:

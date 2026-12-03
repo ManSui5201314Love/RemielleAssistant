@@ -1,0 +1,429 @@
+"""原生对话宿主：模型在线程中运行，账号和业务工具只在 Qt 主线程处理。"""
+from __future__ import annotations
+
+import time
+from concurrent.futures import Future, TimeoutError
+from dataclasses import dataclass, field
+from pathlib import Path
+from threading import Event, Thread
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+from PySide6.QtCore import QCoreApplication, QObject, Qt, QThread, QTimer, Signal, Slot
+
+from one_dragon.utils.log_utils import log
+from one_dragon.utils.os_utils import get_work_dir
+from zzz_od.ai.agent import Agent
+from zzz_od.ai.game_tools import TOOL_DEFINITIONS, GameTools, ToolRequest
+from zzz_od.ai.persona import system_prompt
+from zzz_od.ai.provider import Cancelled, DeepSeekProvider, ProviderError
+from zzz_od.ai.storage import ChatSettings, ConversationStore, SecretStore
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from zzz_od.context.zzz_context import ZContext
+    from zzz_od.gui.services.schedule_controller import ScheduleController
+
+
+@dataclass(slots=True)
+class Turn:
+    """一次生成的身份，迟到的信号不能混入其他账号或会话。"""
+
+    id: str
+    account: int
+    conversation_id: str
+    user_index: int
+    cancel: Event = field(default_factory=Event)
+    partial: str = ''
+
+
+@dataclass(slots=True)
+class Invocation:
+    """工作线程向 Qt 主线程请求一个已注册工具。"""
+
+    turn: Turn
+    name: str
+    arguments: dict[str, Any]
+    result: Future[dict[str, Any]] = field(default_factory=Future)
+
+
+class ChatController(QObject):
+    """会话、设置、取消和具体操作确认的唯一界面入口。"""
+
+    changed = Signal()
+    delta = Signal(str)
+    activity = Signal(str)
+    approval_requested = Signal(object)
+    busy_changed = Signal(bool)
+    error = Signal(str)
+    _stream = Signal(object, str)
+    _progress = Signal(object, str)
+    _finished = Signal(object, str, str, str, object)
+    _tool = Signal(object)
+
+    def __init__(self, ctx: ZContext, schedules: ScheduleController,
+                 parent: QObject | None = None, root: Path | None = None,
+                 provider_factory: Callable[..., Any] | None = None) -> None:
+        app = QCoreApplication.instance()
+        if app is None or QThread.currentThread() != app.thread():
+            raise RuntimeError('对话控制器必须在 Qt 主线程创建')
+        super().__init__(parent)
+        self.ctx: ZContext = ctx
+        self.root: Path = root or Path(get_work_dir()) / 'config'
+        self.config: ChatSettings = ChatSettings(self.root / 'remielle_ai.yml')
+        self.secrets: SecretStore = SecretStore(self.root / 'ai' / 'deepseek.bin')
+        self.store: ConversationStore = ConversationStore(self.root / 'ai' / 'conversations')
+        self.tools: GameTools = GameTools(ctx, schedules)
+        self._provider_factory: Callable[..., Any] = provider_factory or DeepSeekProvider
+        self._account: int = ctx.current_instance_idx
+        self._turn: Turn | None = None
+        self._thread: Thread | None = None
+        self._closed: Event = Event()
+        self._pending: tuple[str, Invocation, ToolRequest, float] | None = None
+        self.current_conversation_id: str = ''
+        self.messages: list[dict[str, Any]] = []
+        self.conversations: list[dict[str, Any]] = []
+        self.status_text: str = self.config.load_error or '来，今天想聊些什么？'
+        self._stream.connect(self._on_stream, Qt.ConnectionType.QueuedConnection)
+        self._progress.connect(self._on_progress, Qt.ConnectionType.QueuedConnection)
+        self._finished.connect(self._on_finished, Qt.ConnectionType.QueuedConnection)
+        self._tool.connect(self._on_tool, Qt.ConnectionType.QueuedConnection)
+        self._timer: QTimer = QTimer(self)
+        self._timer.setInterval(500)
+        self._timer.timeout.connect(self._expire_approval)
+        self._timer.start()
+        self.reload()
+
+    @property
+    def busy(self) -> bool:
+        """取消后等待工作线程退出，不能并发发起下一轮。"""
+        return self._turn is not None
+
+    @property
+    def streaming_text(self) -> str:
+        """页面重新打开时恢复当前轮的正文，不暴露内部推理。"""
+        turn = self._turn
+        return turn.partial if (turn is not None and turn.account == self._account
+                                and turn.conversation_id == self.current_conversation_id) else ''
+
+    @property
+    def settings(self) -> dict[str, Any]:
+        """只提供是否存在密钥，界面永远拿不到原值。"""
+        return {'model': self.config.model, 'intensity': self.config.intensity,
+                'has_key': self.secrets.path.is_file()}
+
+    @property
+    def pending_approval(self) -> dict[str, str] | None:
+        if self._pending is None:
+            return None
+        request_id, _, request, _ = self._pending
+        return {'id': request_id, 'title': request.title, 'details': request.details}
+
+    def _fail(self, message: str) -> None:
+        """仅记录预先清理过的界面消息，不输出 Provider 请求或原始异常。"""
+        self.status_text = message
+        log.warning('对话：%s', message)
+        self.error.emit(message)
+
+    def _idle(self) -> bool:
+        if self._closed.is_set():
+            return False
+        if self.busy:
+            self._fail('请先停止本轮生成，再修改会话或设置')
+            return False
+        return True
+
+    def reload(self) -> None:
+        """刷新本地快照，不联网，不重置正在显示的流式内容。"""
+        if self._closed.is_set():
+            return
+        if self.ctx.current_instance_idx != self._account:
+            self.account_changed()
+            return
+        try:
+            self.conversations = self.store.list(self._account)
+            if not self.current_conversation_id and self.conversations:
+                self.current_conversation_id = self.conversations[0]['id']
+            if self.current_conversation_id:
+                self.messages = self.store.load(self._account, self.current_conversation_id)['messages']
+        except (ValueError, OSError) as error:
+            self._fail(str(error))
+            self.messages = []
+        self.changed.emit()
+
+    def account_changed(self) -> None:
+        """停止旧账号对话和确认，已确认的游戏任务继续遵守既有生命周期。"""
+        if self._closed.is_set():
+            return
+        self.cancel()
+        self._account = self.ctx.current_instance_idx
+        self.current_conversation_id = ''
+        self.messages = []
+        self.conversations = []
+        self.reload()
+
+    def new_conversation(self) -> None:
+        if not self._idle():
+            return
+        try:
+            self.current_conversation_id = self.store.create(self._account)['id']
+        except (ValueError, OSError) as error:
+            self._fail(str(error))
+            return
+        self.reload()
+
+    def select_conversation(self, conversation_id: str) -> None:
+        if not self._idle():
+            return
+        try:
+            messages = self.store.load(self._account, conversation_id)['messages']
+        except (ValueError, OSError) as error:
+            # 损坏的文件仍可选中并明确删除，但不能当作空会话覆盖。
+            if any(item['id'] == conversation_id for item in self.conversations):
+                self.current_conversation_id = conversation_id
+                self.messages = []
+                self.changed.emit()
+            self._fail(str(error))
+            return
+        self.current_conversation_id = conversation_id
+        self.messages = messages
+        self.changed.emit()
+
+    def delete_conversation(self) -> None:
+        if not self._idle() or not self.current_conversation_id:
+            return
+        try:
+            self.store.delete(self._account, self.current_conversation_id)
+        except (ValueError, OSError) as error:
+            self._fail(str(error))
+            return
+        self.current_conversation_id = ''
+        self.messages = []
+        self.reload()
+
+    def save_settings(self, model: str, intensity: str, key: str | None = None) -> bool:
+        if not self._idle():
+            return False
+        try:
+            self.config.validate(model, intensity)
+            if self.config.load_error:
+                raise ValueError(self.config.load_error)
+            if key is not None:
+                self.secrets.save(key)
+            self.config.save(model, intensity)
+        except (ValueError, OSError) as error:
+            self._fail(str(error))
+            return False
+        self.status_text = '对话设置已保存。下一轮就按这个来。'
+        self.changed.emit()
+        return True
+
+    def delete_key(self) -> bool:
+        if not self._idle():
+            return False
+        try:
+            self.secrets.delete()
+        except OSError:
+            self._fail('删除本地密钥失败，请检查目录权限')
+            return False
+        self.status_text = '本机密钥已删除，对话记录仍然保留。'
+        self.changed.emit()
+        return True
+
+    def send(self, text: str) -> bool:
+        """先保存用户消息，再启动本轮；没有密钥时不创建虚假的请求状态。"""
+        if not self._idle():
+            return False
+        if self.ctx.current_instance_idx != self._account:
+            self.account_changed()
+        if not isinstance(text, str) or not text.strip() or len(text) > 8000:
+            self._fail('请输入 1 到 8000 字的消息')
+            return False
+        try:
+            if self.config.load_error:
+                raise ValueError(self.config.load_error)
+            provider = self._provider_factory(self.secrets.read(), self.config.model, self.config.intensity)
+            prompt = system_prompt()
+            if not self.current_conversation_id:
+                self.current_conversation_id = self.store.create(self._account)['id']
+            user_index, history = self.store.begin(self._account, self.current_conversation_id, text.strip())
+            context: list[dict[str, Any]] = [{'role': 'system', 'content': prompt}, *history]
+        except (ValueError, OSError, ProviderError) as error:
+            self._fail(str(error))
+            return False
+        turn = Turn(uuid4().hex, self._account, self.current_conversation_id, user_index)
+        self._turn = turn
+        self.status_text = '蕾米埃尔正在想一想…'
+        self.reload()
+        self.busy_changed.emit(True)
+        self._thread = Thread(target=self._run, args=(turn, provider, context), name='remielle-chat', daemon=True)
+        self._thread.start()
+        return True
+
+    def _run(self, turn: Turn, provider: Any, context: list[dict[str, Any]]) -> None:
+        """后台只访问本轮上下文，存储与 UI 状态统一回到主线程落地。"""
+        content, state, message = '', 'complete', ''
+        exchange: list[dict[str, Any]] = []
+        try:
+            agent = Agent(provider, lambda name, args, cancel: self._invoke(turn, name, args), TOOL_DEFINITIONS)
+            content = agent.run(context, turn.cancel,
+                                lambda text: self._emit(self._stream, turn, text),
+                                lambda text: self._emit(self._progress, turn, text))
+            if turn.cancel.is_set():
+                raise Cancelled()
+            exchange = [context[-1], *agent.generated]
+        except Cancelled:
+            state, message = 'cancelled', '本轮生成已停止；已确认启动的游戏任务继续运行。'
+        except ProviderError as error:
+            state, message = 'error', str(error)
+        except Exception as error:
+            # 边界保留错误类型，不记录可能带密钥或完整请求的异常正文。
+            log.error('对话工作线程异常，类型：%s', type(error).__name__)
+            state, message = 'error', '本轮对话发生异常，请重试；游戏任务状态请在运行页面查看。'
+        self._emit(self._finished, turn, content, state, message, exchange)
+
+    def _emit(self, signal: Any, *args: Any) -> None:
+        """退出后不再接触 Qt 对象，工作线程允许在网络超时后自行退出。"""
+        if not self._closed.is_set():
+            signal.emit(*args)
+
+    def _invoke(self, turn: Turn, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """等待真实主线程结果；取消和退出可随时中断等待，不使用 sleep 同步。"""
+        invocation = Invocation(turn, name, arguments)
+        self._emit(self._tool, invocation)
+        while not self._closed.is_set() and not turn.cancel.is_set():
+            try:
+                return invocation.result.result(timeout=0.1)
+            except TimeoutError:
+                continue
+        raise Cancelled()
+
+    @Slot(object, str)
+    def _on_stream(self, turn: Turn, text: str) -> None:
+        if self._turn is not turn or turn.cancel.is_set():
+            return
+        turn.partial += text
+        if turn.account == self._account and turn.conversation_id == self.current_conversation_id:
+            self.delta.emit(text)
+
+    @Slot(object, str)
+    def _on_progress(self, turn: Turn, text: str) -> None:
+        if self._turn is turn and not turn.cancel.is_set() and turn.account == self._account:
+            self.status_text = text
+            self.activity.emit(text)
+
+    @Slot(object)
+    def _on_tool(self, invocation: Invocation) -> None:
+        turn = invocation.turn
+        if self._closed.is_set() or self._turn is not turn or turn.cancel.is_set() or turn.account != self._account:
+            invocation.result.set_result({'ok': False, 'state': 'cancelled'})
+            return
+        try:
+            if invocation.name in {'get_account_state', 'get_run_result'}:
+                self.status_text = '正在查看当前账号的本地记录…'
+                self.activity.emit(self.status_text)
+                invocation.result.set_result(self.tools.read(invocation.name, invocation.arguments, turn.account))
+                return
+            if self._pending is not None:
+                raise ValueError('已有一个待确认请求，不能同时执行新的操作')
+            request = self.tools.prepare(invocation.name, invocation.arguments, turn.account)
+            self._pending = (uuid4().hex, invocation, request, time.monotonic() + 300)
+            self.status_text = '操作已准备好，等你确认。'
+            self.activity.emit(self.status_text)
+            self.approval_requested.emit(self.pending_approval)
+        except ValueError as error:
+            invocation.result.set_result({'ok': False, 'error': str(error)})
+        except Exception as error:
+            log.error('读取对话工具失败，类型：%s', type(error).__name__)
+            invocation.result.set_result({'ok': False, 'error': '工具暂不可用，请在相应功能页检查配置与日志'})
+
+    def approve(self, request_id: str, accepted: bool) -> None:
+        """明确确认具体操作；旧卡、双击和取消后的确认均不产生副作用。"""
+        if self._pending is None or self._pending[0] != request_id:
+            return
+        _, invocation, request, deadline = self._pending
+        self._pending = None
+        self.approval_requested.emit(None)
+        if invocation.result.done():
+            return
+        if (not accepted or self._closed.is_set() or invocation.turn.cancel.is_set()
+                or self._turn is not invocation.turn or time.monotonic() > deadline):
+            result = {'ok': False, 'state': 'declined', 'message': '用户未确认，此操作没有执行。不要自行重复请求此操作。'}
+        else:
+            try:
+                result = self.tools.execute(request)
+            except ValueError as error:
+                result = {'ok': False, 'state': 'not_applied', 'error': str(error)}
+            except Exception as error:
+                log.error('对话操作失败，类型：%s', type(error).__name__)
+                result = {'ok': False, 'state': 'failed', 'error': '操作失败，请查看对应功能页与日志，不要自动重复执行'}
+        try:
+            self.store.append(invocation.turn.account, invocation.turn.conversation_id, 'system',
+                              f'{request.title}\n{request.details}\n结果：{self.tools.describe_result(result)}')
+        except (ValueError, OSError):
+            # 操作已经产生真实结果，不能因为审计写失败而让模型再次执行。
+            self._fail('操作结果已返回，但本地对话记录写入失败，请检查磁盘；不要重复执行此操作')
+        invocation.result.set_result(result)
+
+    def _expire_approval(self) -> None:
+        if self._pending is not None and time.monotonic() >= self._pending[3]:
+            self.approve(self._pending[0], False)
+
+    def cancel(self) -> None:
+        """停止生成和待确认请求，不隐式停止另一个系统中的游戏运行。"""
+        if self._turn is None:
+            return
+        self._turn.cancel.set()
+        if self._pending is not None:
+            self.approve(self._pending[0], False)
+        self.status_text = '正在停止生成…已启动的游戏任务不会因此停止。'
+        self.activity.emit(self.status_text)
+
+    @Slot(object, str, str, str, object)
+    def _on_finished(self, turn: Turn, content: str, state: str, message: str,
+                     exchange: list[dict[str, Any]]) -> None:
+        if self._turn is not turn:
+            return
+        if turn.cancel.is_set():
+            state, message = 'cancelled', '本轮生成已停止；已确认启动的游戏任务继续运行。'
+        if self._pending is not None:
+            self.approve(self._pending[0], False)
+        self._turn = None
+        self._thread = None
+        try:
+            if state == 'complete':
+                self.store.complete(turn.account, turn.conversation_id, turn.user_index, content, exchange)
+            else:
+                self.store.append(turn.account, turn.conversation_id, 'assistant', turn.partial or message, state)
+            if message and turn.partial:
+                self.store.append(turn.account, turn.conversation_id, 'system', message, state)
+        except (ValueError, OSError):
+            message = '回复已生成，但本地记录保存失败，请检查磁盘权限与空间。'
+            # 会话不丢掉当前可见答案，即使落盘失败也提供明确反馈。
+            if turn.account == self._account:
+                self.messages.append({'role': 'assistant', 'content': content or turn.partial or message, 'state': state})
+                self.changed.emit()
+        else:
+            self.reload()
+        self.status_text = message or '我在，接着说吧。'
+        self.busy_changed.emit(False)
+        self.activity.emit(self.status_text)
+        if state == 'error':
+            self._fail(message)
+
+    def shutdown(self) -> None:
+        """退出不等待网络，也不让迟到的模型请求操作游戏或写入已关闭页面。"""
+        if self._closed.is_set():
+            return
+        self.cancel()
+        if self._turn is not None:
+            turn = self._turn
+            try:
+                self.store.append(turn.account, turn.conversation_id, 'assistant',
+                                  turn.partial or '应用已退出，本轮生成中断。', 'cancelled')
+            except (ValueError, OSError):
+                log.error('退出时无法保存被中断的对话')
+        self._closed.set()
+        self._timer.stop()
+        self._turn = None

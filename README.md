@@ -9,7 +9,7 @@
 面向 Windows 的绝区零自动化助手 · 清晰的任务设置 · 可持久保存的定时计划
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows)
-![Version](https://img.shields.io/badge/Version-0.30.2-8B75BC)
+![Version](https://img.shields.io/badge/Version-0.31.0-8B75BC)
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![PySide6](https://img.shields.io/badge/UI-PySide6%20%2B%20Fluent-8B75BC)
 [![License](https://img.shields.io/badge/License-GPL--3.0-8B75BC)](LICENSE)
@@ -59,6 +59,7 @@
 | 页面 | 可以做什么 |
 | --- | --- |
 | **总览** | 查看当前账号、今日进度、电量估算与下次定时；一键开始已启用的任务 |
+| **蕾米埃尔** | 使用 DeepSeek 聊天、查看账号记录，经确认调用现有任务与定时计划 |
 | **任务** | 搜索与筛选任务，调整顺序、启用状态，在右侧编辑原有设置 |
 | **运行** | 开始、暂停、继续和停止；查看实时日志；展开运行范围与结束后操作 |
 | **定时计划** | 搜索与筛选计划，新建、编辑、复制、停用和删除；管理等待队列与冲突处理 |
@@ -79,16 +80,22 @@
 
 把首页蕾米埃尔拖到窗口外，或在工具箱点击「请蕾米埃尔到桌面」，即可打开桌宠。右键切换动作、大小、置顶、漫步、暂停及下次恢复；关闭桌宠后不会自动再出现。原有六张 GIF 和 CG 保留。
 
+桌宠右键「和蕾米埃尔聊聊」打开独立对话小窗，与主窗口共享当前账号、历史和模型设置。主窗口最小化后收进整个小助手的托盘图标，桌宠、聊天和定时任务继续运行；单击或双击托盘图标恢复，右键菜单提供对话、显示桌宠和退出。关闭按钮仍退出程序；关闭对话小窗只收起视图。
+
+| 桌宠对话小窗 | 整个小助手的托盘菜单 |
+| :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-pet-chat-dark.png"><img src=".github/image/remielle-pet-chat-light.png" alt="与主窗口共享会话的桌宠对话"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-tray-dark.png"><img src=".github/image/remielle-tray-light.png" alt="蕾米埃尔小助手托盘菜单"></picture> |
+
 每次启动异步检查本仓 GitHub 正式版；工具箱也可手动检查或离线阅读更新信。安装版下载更新后校验大小与 SHA-256，安装前再次校验，任务与资源下载空闲后由独立安装器接手。源码运行请到发行页另行安装。
 
 ### 下载安装版
 
-前往 [0.30.2 正式版下载页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest)，选择：
+前往 [0.31.0 正式版下载页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest)，选择：
 
 | 文件 | 用途 |
 | --- | --- |
-| **RemielleAssistant-Setup-0.30.2.exe** | 自有安装向导，选择目录后校验并安装；包含 Python 运行环境 |
-| **RemielleAssistant-0.30.2-Windows-x64.zip** | 便携版，完整解压后运行 `RemielleAssistant.exe` |
+| **RemielleAssistant-Setup-0.31.0.exe** | 自有安装向导，选择目录后校验并安装；包含 Python 运行环境 |
+| **RemielleAssistant-0.31.0-Windows-x64.zip** | 便携版，完整解压后运行 `RemielleAssistant.exe` |
 | **SHA256SUMS.txt** | 核对下载文件的 SHA-256 |
 | **verify_release.ps1** | 对照本仓 Release 资产验证文件大小、SHA-256 和可用的签名信息，不启动文件 |
 
@@ -104,6 +111,26 @@
 原作者遥测已关闭；模型与 OCR 资源下载加入 SHA-256、大小和解压检查，兼容原有下载源。主仓提供离线测试与 Windows CI。已同步的 3.4 角色与战斗配置优化继续保留。
 
 安装包目前没有代码签名证书。下载后请使用 `verify_release.ps1` 或 SHA-256 清单核对；校验结果会明确区分文件完整性与签名状态。
+
+### 与蕾米埃尔对话
+
+侧栏「蕾米埃尔」或桌宠菜单「和蕾米埃尔聊聊」打开对话。「对话设置」只提供 DeepSeek **V4 / V4 Pro**；填写自己的 API 密钥，选择「结使化程度」后保存即可。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-chat-dark.png">
+  <img src=".github/image/remielle-chat-light.png" alt="蕾米埃尔对话与结使化设置">
+</picture>
+
+| 结使化程度 | 适合怎样的交流 |
+| --- | --- |
+| 从容应答 | 日常问题，轻快回应 |
+| 微光共鸣 | 多想一步，再告诉你 |
+| 羽翼展开（默认） | 梳理线索，认真推敲 |
+| 结使化 | 深入分析，解开难题 |
+
+这些名称是本助手的界面表达。聊天需要联网，API 用量按自己的 DeepSeek 账户计费；启动和切换页面不会调用模型。密钥与协议续接数据使用当前 Windows 用户加密，普通对话记录按账号保存在本机。启动任务、暂停或停止、修改或删除定时计划均需确认具体操作，使用现有调度入口。电量为本地估算，任务结果以程序返回为准。
+
+使用与数据说明见 [对话指南](docs/USER_GUIDE.md#与蕾米埃尔对话)；角色书来源与边界见 [AI 模块设计](docs/develop/zzz/remielle_ai.md)。
 
 ### 从源码运行
 
@@ -155,7 +182,7 @@ $env:PYTHONPATH = 'src'
 - **看板娘**：保留原来的六套官方透明 GIF；连点三次轮换表情，每次点击都有弹跳反馈。
 - **欢迎区**：一张连续 CG 配合原有 Q 版形象；主窗口使用随深浅主题切换的官方 CG 背景。
 - **应用图标**：参考官方蕾米埃尔形象生成粉发、羽饰与紫色缎带图标，用于窗口、启动器与安装器。
-- **产品版本**：统一为 `0.30.2`，名称旁直接显示；启动器与源码诊断信息可悬停查看、点击复制。
+- **产品版本**：统一为 `0.31.0`，名称旁直接显示；启动器与源码诊断信息可悬停查看、点击复制。
 
 发行安装器由本项目独立实现，提供路径选择、深浅主题、文件校验、取消、升级保留配置与失败回退；不调用旧安装器。
 
@@ -163,7 +190,7 @@ $env:PYTHONPATH = 'src'
 
 ## 开发与致谢
 
-当前正式版为 **0.30.2**。下一功能版本目标为 **0.31.0**，计划整合蕾米埃尔 AI 对话、角色书、账号状态感知与工具调用；尚未交付的能力以 [后续计划](docs/ROADMAP.md) 标注为准。版本递增、测试版渠道与未来四段版本的兼容要求见 [版本规范](docs/VERSIONING.md)。
+当前产品版本为 **0.31.0**，整合蕾米埃尔 AI 对话、角色书、账号状态感知与经确认的工具调用，可下载状态以 [正式发行页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest) 为准。真实模型与游戏实跑仍需用户环境验证；后续工作见 [后续计划](docs/ROADMAP.md)。版本递增、测试版渠道与未来四段版本的兼容要求见 [版本规范](docs/VERSIONING.md)。
 
 蕾米埃尔的界面与安装体验在本仓库继续开发，界面排布参考 [March7thAssistant](https://github.com/moesnow/March7thAssistant)。自动化框架与依赖的来源见 [开源致谢](docs/ACKNOWLEDGEMENTS.md)，感谢原作者与所有贡献者。
 

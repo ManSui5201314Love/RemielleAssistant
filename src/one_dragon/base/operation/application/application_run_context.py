@@ -528,6 +528,33 @@ class ApplicationRunContext:
             return (future is not None and self._execution is not None
                     and self._execution.future is future)
 
+    def execution_snapshot(self) -> dict[str, object]:
+        """原子读取根运行身份，供外部入口确认后操作时核对，避免误认下一次运行。"""
+        with self._state_lock:
+            session = self._execution
+            return {
+                'run_id': session.run_id if session is not None else None,
+                'app_id': session.app_id if session is not None else self.current_app_id,
+                'instance_idx': session.instance_idx if session is not None else self.current_instance_idx,
+                'phase': self.run_phase.value, 'busy': self.is_busy,
+                'status': self.run_status_text,
+            }
+
+    def control_execution(self, run_id: str, instance_idx: int, action: str) -> bool:
+        """身份和动作在同一锁内校验；过期确认不能停止、暂停或恢复新任务。"""
+        with self._state_lock:
+            session = self._execution
+            if session is None or session.run_id != run_id or session.instance_idx != instance_idx:
+                return False
+            if action == 'stop':
+                self.stop_running()
+                return True
+            expected = {'pause': RunPhase.RUNNING, 'resume': RunPhase.PAUSED}.get(action)
+            if expected is not None and self.run_phase == expected:
+                self.switch_context_pause_and_run()
+                return True
+            return False
+
     def switch_context_pause_and_run(self) -> None:
         """
         切换暂停和运行状态。

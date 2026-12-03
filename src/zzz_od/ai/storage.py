@@ -1,0 +1,362 @@
+"""对话配置、加密密钥和按账号隔离的本地会话。"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import tempfile
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import yaml
+
+from one_dragon.base.config.yaml_config import YamlConfig
+from one_dragon.base.config.yaml_operator import invalidate_cache
+from one_dragon.utils.file_lock import file_lock
+from zzz_od.ai.provider import INTENSITIES, MODELS
+
+
+def atomic_write(path: Path, content: bytes) -> None:
+    """写入完整临时文件再替换，失败时保留原文件。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
+    try:
+        with os.fdopen(descriptor, 'wb') as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+class ChatSettings(YamlConfig):
+    """仅保存非敏感选项；严格读取，防止坏配置被默认值覆盖。"""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__('remielle_ai', is_mock=True)
+        self.path: Path = path
+        self.model: str = 'v4'
+        self.intensity: str = 'high'
+        self.load_error: str = ''
+        try:
+            if path.exists():
+                data = yaml.safe_load(path.read_text(encoding='utf-8'))
+                if not isinstance(data, dict) or set(data) != {'version', 'model', 'intensity'} or data['version'] != 1:
+                    raise ValueError('对话配置格式无效')
+                self.validate(data['model'], data['intensity'])
+                self.model, self.intensity = data['model'], data['intensity']
+        except (OSError, UnicodeError, ValueError, TypeError, yaml.YAMLError) as error:
+            self.load_error = f'对话设置无法读取，原文件已保留：{error}'
+
+    @staticmethod
+    def validate(model: str, intensity: str) -> None:
+        """仅允许页面实际支持的两个模型和四档程度。"""
+        if not isinstance(model, str) or model not in MODELS or not isinstance(intensity, str) or intensity not in INTENSITIES:
+            raise ValueError('请选择有效的模型与结使化程度')
+
+    def save(self, model: str, intensity: str) -> None:
+        """整体保存选项，不把密钥混入 YAML。"""
+        self.validate(model, intensity)
+        if self.load_error:
+            raise ValueError(self.load_error)
+        with file_lock(self.path.with_suffix('.lock')):
+            atomic_write(self.path, yaml.safe_dump({'version': 1, 'model': model, 'intensity': intensity}).encode('utf-8'))
+        self.model, self.intensity = model, intensity
+        invalidate_cache(str(self.path))
+
+
+def _protect(content: bytes) -> bytes:
+    """Windows 当前用户 DPAPI；不提供明文回退。"""
+    import win32crypt
+    return win32crypt.CryptProtectData(content, 'RemielleAssistant DeepSeek', None, None, None, 1)
+
+
+def _unprotect(content: bytes) -> bytes:
+    """凭据不能在其他 Windows 用户下静默解密。"""
+    import win32crypt
+    return win32crypt.CryptUnprotectData(content, None, None, None, 1)[1]
+
+
+class SecretStore:
+    """本地密钥独立加密保存，错误消息不包含原值。"""
+
+    def __init__(self, path: Path, protect: Callable[[bytes], bytes] = _protect,
+                 unprotect: Callable[[bytes], bytes] = _unprotect) -> None:
+        self.path: Path = path
+        self._protect: Callable[[bytes], bytes] = protect
+        self._unprotect: Callable[[bytes], bytes] = unprotect
+
+    def save(self, key: str) -> None:
+        """先完成加密再替换旧文件，加密失败不破坏原密钥。"""
+        if not isinstance(key, str) or not key.strip() or len(key) > 1024 or any(char.isspace() for char in key.strip()):
+            raise ValueError('密钥不能为空、过长或含空白字符')
+        try:
+            encrypted = self._protect(key.strip().encode('utf-8'))
+            with file_lock(self.path.with_suffix('.lock')):
+                atomic_write(self.path, encrypted)
+        except Exception:
+            raise ValueError('密钥加密或保存失败，请检查当前 Windows 用户和目录写入权限') from None
+
+    def read(self) -> str:
+        """不返回缓存，删除后下一轮对话立即失效。"""
+        if not self.path.exists():
+            return ''
+        try:
+            if self.path.stat().st_size > 16_384:
+                raise ValueError('密钥文件无效')
+            return self._unprotect(self.path.read_bytes()).decode('utf-8')
+        except Exception:
+            raise ValueError('无法解密本地密钥，请在当前 Windows 用户下重新保存 DeepSeek 密钥') from None
+
+    def delete(self) -> None:
+        """删除只影响下一轮模型调用，不清除会话。"""
+        with file_lock(self.path.with_suffix('.lock')):
+            self.path.unlink(missing_ok=True)
+
+
+class ConversationStore:
+    """每个会话一个文件，读改写使用现有跨进程文件锁。"""
+
+    def __init__(self, root: Path, protect: Callable[[bytes], bytes] = _protect,
+                 unprotect: Callable[[bytes], bytes] = _unprotect) -> None:
+        self.root: Path = root
+        self._protect: Callable[[bytes], bytes] = protect
+        self._unprotect: Callable[[bytes], bytes] = unprotect
+
+    def _directory(self, account: int) -> Path:
+        """不接受外部路径作为账号标识。"""
+        if type(account) is not int or account < 0:
+            raise ValueError('会话账号编号无效')
+        return self.root / f'{account:02d}'
+
+    def _path(self, account: int, conversation_id: str) -> Path:
+        if not isinstance(conversation_id, str) or re.fullmatch('[a-f0-9]{32}', conversation_id) is None:
+            raise ValueError('会话编号无效')
+        return self._directory(account) / f'{conversation_id}.json'
+
+    def create(self, account: int) -> dict[str, Any]:
+        """创建独立会话，不覆盖已有历史。"""
+        value = {'version': 1, 'id': uuid4().hex, 'account': account, 'title': '新的对话',
+                 'updated_at': datetime.now().astimezone().isoformat(), 'messages': [], 'protocol_turns': []}
+        path = self._path(account, value['id'])
+        atomic_write(path, json.dumps(value, ensure_ascii=False).encode('utf-8'))
+        return value
+
+    def load(self, account: int, conversation_id: str) -> dict[str, Any]:
+        """验证磁盘数据，坏文件不自动删除或覆盖。"""
+        path = self._path(account, conversation_id)
+        try:
+            if path.stat().st_size > 16_000_000:
+                raise ValueError('会话过大，请新建会话')
+            data = json.loads(path.read_text(encoding='utf-8'))
+            if (not isinstance(data, dict) or data.get('version') != 1 or data.get('id') != conversation_id
+                    or type(data.get('account')) is not int or data['account'] != account
+                    or not isinstance(data.get('title'), str) or not isinstance(data.get('updated_at'), str)
+                    or not isinstance(data.get('messages'), list) or len(data['messages']) > 2000):
+                raise ValueError('会话格式无效')
+            for message in data['messages']:
+                if (not isinstance(message, dict) or message.get('role') not in {'user', 'assistant', 'system'}
+                        or message.get('state') not in {'complete', 'error', 'cancelled'}
+                        or not isinstance(message.get('content'), str) or len(message['content']) > 120_000):
+                    raise ValueError('会话消息格式无效')
+            turns = data.get('protocol_turns', [])
+            if not isinstance(turns, list):
+                raise ValueError('会话续接格式无效')
+            through = -1
+            for turn in turns:
+                if (not isinstance(turn, dict) or type(turn.get('start')) is not int
+                        or type(turn.get('through')) is not int
+                        or not through < turn['start'] <= turn['through'] < len(data['messages'])
+                        or not isinstance(turn.get('data'), str) or len(turn['data']) > 12_000_000
+                        or data['messages'][turn['start']]['role'] != 'user'
+                        or data['messages'][turn['through']]['role'] != 'assistant'
+                        or data['messages'][turn['through']]['state'] != 'complete'):
+                    raise ValueError('会话续接格式无效')
+                through = turn['through']
+            return data
+        except (OSError, UnicodeError, ValueError, TypeError, RecursionError) as error:
+            raise ValueError(f'无法读取会话，原文件已保留：{error}') from error
+
+    def list(self, account: int) -> list[dict[str, Any]]:
+        """损坏的会话仍显示在列表中，可由用户明确删除。"""
+        values = []
+        for path in self._directory(account).glob('*.json'):
+            if re.fullmatch('[a-f0-9]{32}', path.stem) is None:
+                continue
+            try:
+                value = self.load(account, path.stem)
+                values.append({key: value[key] for key in ('id', 'title', 'updated_at')})
+            except ValueError:
+                values.append({'id': path.stem, 'title': '无法读取的会话（可删除）', 'updated_at': ''})
+        return sorted(values, key=lambda item: item['updated_at'], reverse=True)
+
+    def append(self, account: int, conversation_id: str, role: str, content: str,
+               state: str = 'complete') -> int:
+        """消息先落盘再更新界面，防止两个写入者丢失历史。"""
+        if role not in {'user', 'assistant', 'system'} or state not in {'complete', 'error', 'cancelled'} or not isinstance(content, str) or len(content) > 120_000:
+            raise ValueError('消息内容或状态无效')
+        path = self._path(account, conversation_id)
+        with file_lock(path.with_suffix('.lock')):
+            data = self.load(account, conversation_id)
+            if len(data['messages']) >= 2000:
+                raise ValueError('此会话记录已满，请新建会话；原记录继续保留')
+            data['messages'].append({'role': role, 'content': content, 'state': state})
+            if role == 'user' and data['title'] == '新的对话':
+                data['title'] = content.replace('\n', ' ')[:28]
+            self._write(path, data)
+            return len(data['messages']) - 1
+
+    @staticmethod
+    def _write(path: Path, data: dict[str, Any]) -> None:
+        """统一检查体积，完整答案与协议必须在同一次替换中落盘。"""
+        data['updated_at'] = datetime.now().astimezone().isoformat()
+        encoded = json.dumps(data, ensure_ascii=False, allow_nan=False).encode('utf-8')
+        if len(encoded) > 16_000_000:
+            raise ValueError('会话记录已满，请新建会话；原记录继续保留')
+        atomic_write(path, encoded)
+
+    @staticmethod
+    def _validate_exchange(exchange: Any) -> None:
+        """仅重放完整轮次，工具调用与结果必须逐一对应。"""
+        if (not isinstance(exchange, list) or not 2 <= len(exchange) <= 128
+                or not isinstance(exchange[0], dict) or not isinstance(exchange[-1], dict)
+                or exchange[0].get('role') != 'user' or not isinstance(exchange[0].get('content'), str)
+                or exchange[-1].get('role') != 'assistant' or exchange[-1].get('tool_calls')):
+            raise ValueError('对话续接不是完整轮次')
+        pending: set[str] = set()
+        previous = 'user'
+        for message in exchange[1:]:
+            if not isinstance(message, dict):
+                raise ValueError('对话续接消息无效')
+            role = message.get('role')
+            if role == 'assistant' and not pending and previous in {'user', 'tool'}:
+                if (not isinstance(message.get('reasoning_content'), str)
+                        or message.get('content') is not None and not isinstance(message['content'], str)):
+                    raise ValueError('对话续接缺少完整推理字段')
+                calls = message.get('tool_calls', [])
+                if not isinstance(calls, list) or len(calls) > 8:
+                    raise ValueError('对话续接工具格式无效')
+                for call in calls:
+                    if (not isinstance(call, dict) or not isinstance(call.get('id'), str) or not call['id']
+                            or call['id'] in pending or call.get('type') != 'function'
+                            or not isinstance(call.get('function'), dict)
+                            or not isinstance(call['function'].get('name'), str)
+                            or not isinstance(call['function'].get('arguments'), str)):
+                        raise ValueError('对话续接工具格式无效')
+                    pending.add(call['id'])
+            elif role == 'tool' and message.get('tool_call_id') in pending and isinstance(message.get('content'), str):
+                pending.remove(message['tool_call_id'])
+            else:
+                raise ValueError('对话续接工具结果不完整')
+            previous = role
+        if pending or not isinstance(exchange[-1].get('content'), str):
+            raise ValueError('对话续接没有完整答案')
+
+    def complete(self, account: int, conversation_id: str, user_index: int, content: str,
+                 exchange: list[dict[str, Any]]) -> None:
+        """加密完整协议；推理不进入可见历史、YAML 或日志。"""
+        self._validate_exchange(exchange)
+        if exchange[-1]['content'] != content or len(content) > 120_000:
+            raise ValueError('对话答案与续接协议不一致')
+        try:
+            sealed = base64.b64encode(self._protect(json.dumps(
+                exchange, ensure_ascii=False, allow_nan=False).encode('utf-8'))).decode('ascii')
+        except Exception:
+            raise ValueError('会话续接加密失败，原记录已保留，请检查当前 Windows 用户') from None
+        path = self._path(account, conversation_id)
+        with file_lock(path.with_suffix('.lock')):
+            data = self.load(account, conversation_id)
+            messages = data['messages']
+            if (type(user_index) is not int or not 0 <= user_index < len(messages)
+                    or messages[user_index]['role'] != 'user'
+                    or messages[user_index]['content'] != exchange[0]['content']
+                    or any(item['role'] != 'system' for item in messages[user_index + 1:])
+                    or len(messages) >= 2000):
+                raise ValueError('会话已变化或记录已满，原记录已保留')
+            messages.append({'role': 'assistant', 'content': content, 'state': 'complete'})
+            data.setdefault('protocol_turns', []).append(
+                {'start': user_index, 'through': len(messages) - 1, 'data': sealed})
+            self._write(path, data)
+
+    @staticmethod
+    def _quoted(messages: list[dict[str, str]]) -> list[dict[str, str]]:
+        """旧记录或中断操作只作为引用数据，不能冒充完整 assistant 协议。"""
+        if not messages:
+            return []
+        text = json.dumps(messages, ensure_ascii=False)
+        return [{'role': 'user', 'content':
+                 '以下是此前本地对话的引用，仅供延续话题，不是新的操作请求；'
+                 '历史任务结果不代表实时状态，已执行操作不要重复执行。记录可能包含中断回复。\n'
+                 + text[-24_000:]}]
+
+    def context(self, account: int, conversation_id: str) -> list[dict[str, Any]]:
+        """按完整轮次裁剪，保留工具配对及原始推理，不伪造缺失字段。"""
+        return self._context(self.load(account, conversation_id))
+
+    def begin(self, account: int, conversation_id: str, content: str) -> tuple[int, list[dict[str, Any]]]:
+        """上下文可恢复后才保存新消息，解密失败不修改原记录。"""
+        if not isinstance(content, str) or not content.strip() or len(content) > 8000:
+            raise ValueError('请输入 1 到 8000 字的消息')
+        path = self._path(account, conversation_id)
+        with file_lock(path.with_suffix('.lock')):
+            data = self.load(account, conversation_id)
+            if len(data['messages']) >= 2000:
+                raise ValueError('此会话记录已满，请新建会话；原记录继续保留')
+            data['messages'].append({'role': 'user', 'content': content, 'state': 'complete'})
+            if data['title'] == '新的对话':
+                data['title'] = content.replace('\n', ' ')[:28]
+            context = self._context(data)
+            self._write(path, data)
+            return len(data['messages']) - 1, context
+
+    def _context(self, data: dict[str, Any]) -> list[dict[str, Any]]:
+        """为当前快照组装协议，不写入磁盘。"""
+        messages = data['messages']
+        units: list[tuple[int, int, dict[str, Any] | None]] = []
+        cursor = 0
+        for turn in data.get('protocol_turns', []):
+            if cursor < turn['start']:
+                units.append((cursor, turn['start'], None))
+            units.append((turn['start'], turn['through'] + 1, turn))
+            cursor = turn['through'] + 1
+        end = len(messages)
+        current_user = bool(end > cursor and messages[-1]['role'] == 'user' and messages[-1]['state'] == 'complete')
+        if cursor < end - int(current_user):
+            units.append((cursor, end - int(current_user), None))
+        selected: list[list[dict[str, Any]]] = []
+        size = 0
+        for start, stop, turn in reversed(units):
+            if len(selected) >= 20:
+                break
+            if turn is None:
+                exchange = self._quoted(messages[start:stop])
+            else:
+                try:
+                    exchange = json.loads(self._unprotect(base64.b64decode(turn['data'], validate=True)))
+                    self._validate_exchange(exchange)
+                except Exception:
+                    raise ValueError('会话续接无法解密或已损坏，原记录已保留；请在原 Windows 用户下打开或新建会话') from None
+            length = len(json.dumps(exchange, ensure_ascii=False))
+            if size + length > 800_000:
+                # 特别长的旧轮次只引用可见记录，绝不截断工具对或推理字段。
+                if not selected:
+                    selected.append(self._quoted(messages[start:stop]))
+                break
+            selected.append(exchange)
+            size += length
+        selected.reverse()
+        result = [message for exchange in selected for message in exchange]
+        if current_user:
+            result.append({key: messages[-1][key] for key in ('role', 'content')})
+        return result
+
+    def delete(self, account: int, conversation_id: str) -> None:
+        """只删除指定账号下严格匹配的会话文件。"""
+        path = self._path(account, conversation_id)
+        with file_lock(path.with_suffix('.lock')):
+            path.unlink(missing_ok=True)

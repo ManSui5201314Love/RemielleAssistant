@@ -16,14 +16,35 @@ def check_release_ui(output: Path) -> dict:
     from one_dragon.envs.update_service import UpdateService
     from one_dragon_qt.overlay.overlay_manager import OverlayManager
     from one_dragon_qt.widgets.install_card.code_install_card import CodeInstallCard
+    from zzz_od.ai.provider import DeepSeekProvider
+    from zzz_od.ai.storage import ConversationStore, SecretStore
     from zzz_od.branding import APP_VERSION
     from zzz_od.context.zzz_context import ZContext
     from zzz_od.gui.app import AppWindow
     from zzz_od.gui.desktop_pet import DesktopPetManager
+    from zzz_od.gui.services.chat_controller import ChatController
     from zzz_od.update_service import REPOSITORY, ReleaseAsset, ReleaseInfo
     from zzz_od.update_service import UpdateService as ProductUpdateService
 
     output.mkdir(parents=True, exist_ok=True)
+    # 冻结包必须实际执行加解密，单纯打开页面无法发现 win32crypt 漏包。
+    crypto_root = output / 'isolated-crypto'
+    secrets = SecretStore(crypto_root / 'test-key.bin')
+    test_key = 'offline-smoke-dummy-key'
+    secrets.save(test_key)
+    assert secrets.read() == test_key and test_key.encode() not in secrets.path.read_bytes()
+    secrets.delete()
+    assert secrets.read() == ''
+    conversations = ConversationStore(crypto_root / 'conversations')
+    conversation_id = conversations.create(1)['id']
+    user_index, _ = conversations.begin(1, conversation_id, '离线测试')
+    exchange = [{'role': 'user', 'content': '离线测试'},
+                {'role': 'assistant', 'content': '离线回答', 'reasoning_content': 'offline-smoke-private-state'}]
+    conversations.complete(1, conversation_id, user_index, '离线回答', exchange)
+    assert ConversationStore(conversations.root).context(1, conversation_id) == exchange
+    protocol_file = next((conversations.root / '01').glob('*.json'))
+    assert b'offline-smoke-private-state' not in protocol_file.read_bytes()
+    conversations.delete(1, conversation_id)
     app = QApplication.instance() or QApplication([])
     from qfluentwidgets import setFontFamilies
     font_path = Path("C:/Windows/Fonts/msyh.ttc")
@@ -38,6 +59,10 @@ def check_release_ui(output: Path) -> dict:
           patch.object(CodeInstallCard, 'check_and_update_display'),
           patch('zzz_od.gui.app.DesktopPetManager',
                 side_effect=lambda parent: DesktopPetManager(parent, config_path=output / 'isolated-pet.json')),
+          patch('zzz_od.gui.services.chat_controller.ChatController',
+                side_effect=lambda ctx, schedules, parent: ChatController(
+                    ctx, schedules, parent, root=output / 'isolated-chat')),
+          patch.object(DeepSeekProvider, 'complete') as model_query,
           patch.object(ProductUpdateService, 'fetch_latest') as product_query,
           patch.object(UpdateService, 'get_launcher_version_info') as launcher_query):
         ctx = ZContext()
@@ -81,6 +106,47 @@ def check_release_ui(output: Path) -> dict:
                 filename = f'packaged-tasks-{theme.value.lower()}.png'
                 window.grab().save(str(output / filename))
                 screenshots.append(filename)
+                window.switchTo(window.chat_interface)
+                window.chat_interface.on_interface_shown()
+                window.chat_interface.settings_panel.show()
+                window.chat_interface.intensity_combo.setCurrentIndex(3)
+                app.processEvents()
+                filename = f'packaged-chat-settings-{theme.value.lower()}.png'
+                window.grab().save(str(output / filename))
+                screenshots.append(filename)
+                # 确认卡使用静态离线样例；不创建模型轮次或执行真实工具。
+                window.chat_interface.approval_title.setText('创建定时计划 · 离线界面样例')
+                window.chat_interface.approval_details.setPlainText(
+                    '账号：当前账号\n任务：每日流程\n时间：每天 09:00（电脑本地时间）\n'
+                    '忙碌时排队；电脑和应用需要保持运行。')
+                window.chat_interface.approval_card.show()
+                app.processEvents()
+                filename = f'packaged-chat-approval-{theme.value.lower()}.png'
+                window.grab().save(str(output / filename))
+                screenshots.append(filename)
+                window.chat_interface.approval_card.hide()
+                # 从实际桌宠信号打开独立小窗，主窗口保持隐藏。
+                window.hide()
+                window.desktop_pet_manager.talk_requested.emit()
+                pet_chat = window.pet_chat_window
+                assert pet_chat is not None and pet_chat.page.controller is window.chat_controller
+                assert pet_chat.isVisible() and not window.isVisible()
+                pet_chat.page.settings_panel.show()
+                app.processEvents()
+                filename = f'packaged-pet-chat-{theme.value.lower()}.png'
+                pet_chat.grab().save(str(output / filename))
+                screenshots.append(filename)
+                pet_chat.close()
+                assert not window.chat_controller._closed.is_set()
+                window.tray.restore_action.trigger()
+                assert window.isVisible()
+                assert '蕾米埃尔小助手' in window.tray.icon.toolTip()
+                window.tray.menu.popup(QPoint(40, 40))
+                app.processEvents()
+                filename = f'packaged-tray-menu-{theme.value.lower()}.png'
+                window.tray.menu.grab().save(str(output / filename))
+                screenshots.append(filename)
+                window.tray.menu.close()
                 report = ExecutionReportDialog(ctx.execution_history, window)
                 report_text = report.content.toPlainText()
                 assert report.content.isReadOnly()
@@ -170,6 +236,7 @@ def check_release_ui(output: Path) -> dict:
                 pet.close()
             launcher_query.assert_not_called()
             product_query.assert_not_called()
+            model_query.assert_not_called()
             result = {'success': True, 'version': APP_VERSION,
                       'factory_count': len(ctx.factory_manager.plugin_infos),
                       'default_task_count': len(ctx.run_context.default_group_apps),
@@ -181,7 +248,9 @@ def check_release_ui(output: Path) -> dict:
                       'model_resource_card_count': len(resource_page.model_resource_cards),
                       'launcher_update_enabled': ctx.project_config.launcher_update_enabled}
             result.update(update_views_checked=True, desktop_pet_checked=True,
-                          pet_configuration_isolated=True, startup_network_skipped=True)
+                          pet_configuration_isolated=True, startup_network_skipped=True,
+                          ai_views_checked=True, ai_configuration_isolated=True, ai_network_skipped=True,
+                          ai_dpapi_roundtrip_checked=True, pet_chat_checked=True, application_tray_checked=True)
             assert result['factory_count'] >= 20
             assert result['default_task_count'] == 20 and result['factory_scan_failures'] == 0
             assert not result['controller_initialized'] and not result['keyboard_listener_started']

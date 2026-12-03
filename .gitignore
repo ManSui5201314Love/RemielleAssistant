@@ -36,6 +36,9 @@ config/dodge_assistant.yml
 config/zzz_one_dragon.yml
 config/one_dragon.yml
 config/schedule.yml
+config/remielle_ai.yml
+config/remielle_ai.lock
+config/ai/
 config/pip.yml
 config/agent_template_generator.yml
 config/push.yml

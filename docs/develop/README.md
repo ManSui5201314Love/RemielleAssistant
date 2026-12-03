@@ -6,7 +6,7 @@
 
 ## 文档索引
 
-- **蕾米埃尔小助手**：[使用指南](../USER_GUIDE.md) · [后续计划](../ROADMAP.md) · [版本规范](../VERSIONING.md) · [界面结构](zzz/remielle_ui.md) · [定时计划](one_dragon/schedule.md) · [发行与独立安装器](zzz/remielle_release.md)
+- **蕾米埃尔小助手**：[使用指南](../USER_GUIDE.md) · [后续计划](../ROADMAP.md) · [版本规范](../VERSIONING.md) · [界面结构](zzz/remielle_ui.md) · [角色对话与 Agent](zzz/remielle_ai.md) · [定时计划](one_dragon/schedule.md) · [发行与独立安装器](zzz/remielle_release.md)
 
 - **开发环境与工具**：[快速开始](setup/quickstart.md) · [相关仓库](setup/repositories.md) · [AI 编码助手接入](setup/ai_coding.md)
 - **编码规范**：[agent_guidelines.md](spec/agent_guidelines.md)
