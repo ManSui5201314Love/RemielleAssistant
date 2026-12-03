@@ -58,12 +58,16 @@ config/
 - 应用注册 - 所有需要运行的应用都将 `ApplicationFactory` 注册进来，后续用于获取应用相关内容。
 - 提供应用运行记录的统一刷新接口。
 - 返回 `ApplicationRunResult` 作为统一结束语义，`STOP` 只表示状态停止，具体结果通过 `RunFinishReason` 区分为正常完成、停止、失败和未启动。
-- 通过 `last_run_result` 固化最近一次已经确定的运行终态，保证重复停止和并发收口复用首次结果，不重复派发 STOP 事件或覆盖结束原因。
-- `last_application_result` 保存应用 `execute()` 返回的 `OperationResult`，用于读取应用自身的成功状态和状态文本；它与 `ApplicationRunResult` 分别表示应用执行结果和运行生命周期结果。
+- `last_run_result` 保存最近结果。停止请求先产生 STOP 快照，线程退出时创建最终结果，保留人工停止原因并补充实际执行结果，不修改已经派发的事件对象。
+- `ApplicationRunResult` 携带 `run_id`、根应用与账号信息和本次 `operation_result`。异步调用方应读取 Future 返回的结果；`last_application_result` 仍保留供旧页面读取，但可能被下一次运行替换。
+- `submit_application()` 与 `submit_operation()` 共享运行权及线程池。准备钩子在取得运行权后执行，配置恢复完成后才释放。`stop_submission()` 只停止匹配的 Future，不会误停后来的任务。
+- `run_phase` / `run_status_text` 区分准备、运行、暂停、停止中、收尾和空闲；停止后的工作线程仍占用运行权。定时宿主通过 `stop_generation` 及提交时的预期序号处理异步停止消息。
 - GUI 的 `after_done` 配置和 CLI 的收尾参数只在整套任务入口使用：CLI 在 `run_application()` 返回后执行 finalizer；GUI 在 `AppRunner.finished` 回调中读取当时的 `after_done` 并执行 finalizer。
 - 整套任务 GUI 使用 `after_done` 配置表达是否执行运行后动作：无操作、关闭游戏、关机、休眠或睡眠；通用 `ApplicationRunContext.run_application()` 只负责运行应用并返回 `ApplicationRunResult`，不负责关闭游戏、关机、休眠或睡眠。
 
 通用 GUI 的 `AppRunner` 只保存本次异步调用返回的 `ApplicationRunResult`。整套任务界面在线程 `finished` 后读取当前 `after_done`，再决定是否调用整套任务专属 finalizer；普通应用和 `run_app_by_item()` 不执行结束后动作。
+
+准入、排队和停止边界详见[调度与执行生命周期](../scheduling_lifecycle.md)。运行权限于同一进程、同一上下文。
 
 可以自由组合不同的应用成为一个应用组，每个应用组会有一个唯一标识 `group_id`。
 

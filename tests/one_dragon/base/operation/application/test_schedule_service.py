@@ -388,3 +388,72 @@ def test_restart_recovery_never_overwrites_invalid_file(tmp_path: Path) -> None:
         service.tick()
     assert path.read_text(encoding="utf-8") == "tasks: ["
     assert launched == []
+
+
+def test_busy_admission_keeps_fifo_without_reporting_failure(tmp_path: Path) -> None:
+    h = Harness(tmp_path / 'schedule.yml', [task('one'), task('two')])
+    available = False
+
+    def launch(item: ScheduleTask) -> Future | None:
+        return h.launch(item) if available else None
+
+    h.service = ScheduleService(h.config, launch, lambda: h.busy, lambda: h.now)
+    h.tick('2026-12-01T10:01:00')
+    assert h.started == []
+    assert h.service.pending_count == 2
+    assert h.config.get_task('one').last_status == 'queued'
+    available = True
+    h.tick('2026-12-01T10:01:01')
+    assert h.started == ['one']
+    h.futures[0].set_result(SimpleNamespace(finish_reason='COMPLETED'))
+    h.tick('2026-12-01T10:01:02')
+    assert h.started == ['one', 'two']
+
+
+def test_busy_admission_honors_skip_policy(tmp_path: Path) -> None:
+    h = Harness(tmp_path / 'schedule.yml', [task(busy_policy='skip')])
+    h.service = ScheduleService(h.config, lambda _: None, lambda: False, lambda: h.now)
+    h.tick('2026-12-01T10:01:00')
+    assert h.config.get_task('daily').last_status == 'skipped'
+    assert h.service.pending_count == 0
+
+
+def test_active_plan_consumes_next_slot_without_duplicate_or_status_overwrite(tmp_path: Path) -> None:
+    h = Harness(tmp_path / 'schedule.yml', [task()])
+    h.tick('2026-12-01T10:01:00')
+    h.tick('2026-12-02T10:01:00')
+    assert h.started == ['daily']
+    assert h.service.pending_count == 0
+    assert h.config.get_task('daily').last_status == 'running'
+    assert h.config.get_task('daily').last_trigger_at == '2026-12-02T10:01:00'
+    h.futures[0].set_result(SimpleNamespace(finish_reason='COMPLETED'))
+    h.tick('2026-12-02T10:01:10')
+    assert h.config.get_task('daily').last_status == 'completed'
+    assert h.started == ['daily']
+
+
+def test_failed_launch_write_retries_result_without_launching_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    h = Harness(tmp_path / 'schedule.yml', [task()])
+    attempts: list[str] = []
+
+    def launch(item: ScheduleTask) -> Future:
+        attempts.append(item.id)
+        raise ValueError('目标不存在')
+
+    h.service = ScheduleService(h.config, launch, lambda: False, lambda: h.now)
+    save = h.config.save
+
+    def fail_result_write() -> None:
+        if h.config.data['tasks'][0]['last_status'] == 'failed':
+            raise OSError('结果写入失败')
+        save()
+
+    monkeypatch.setattr(h.config, 'save', fail_result_write)
+    with pytest.raises(OSError, match='结果写入失败'):
+        h.tick('2026-12-01T10:01:00')
+    assert h.service.pending_count == 1
+    monkeypatch.setattr(h.config, 'save', save)
+    h.tick('2026-12-01T10:01:01')
+    assert attempts == ['daily']
+    assert h.config.get_task('daily').last_status == 'failed'
+    assert h.service.pending_count == 0

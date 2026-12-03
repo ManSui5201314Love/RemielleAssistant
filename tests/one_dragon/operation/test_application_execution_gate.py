@@ -1,7 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pytest
 
@@ -193,17 +193,14 @@ def test_stop_cannot_be_overwritten_by_start_state_commit(execution) -> None:
         rc.stop_running()
         stopped.set()
 
-    try:
-        with ThreadPoolExecutor(max_workers=2) as worker:
-            stopping = worker.submit(stop)
-            starting = worker.submit(rc.start_running)
-            starting.result(timeout=3)
-            stopping.result(timeout=3)
-        assert rc.is_context_stop
-        assert rc.last_run_result.finish_reason == RunFinishReason.STOPPED
-        assert original_is_set()
-    finally:
-        rc._execution_lock.release()
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        stopping = worker.submit(stop)
+        starting = worker.submit(rc._run_claimed_application, 'daily', 1, 'one_dragon', 60, False)
+        starting.result(timeout=3)
+        stopping.result(timeout=3)
+    assert rc.is_context_stop
+    assert rc.last_run_result.finish_reason == RunFinishReason.STOPPED
+    assert original_is_set()
 
 
 def test_stop_cannot_be_cleared_during_execution_reservation(execution) -> None:
@@ -234,3 +231,148 @@ def test_stop_cannot_be_cleared_during_execution_reservation(execution) -> None:
         assert rc.last_run_result.finish_reason == RunFinishReason.STOPPED
     finally:
         rc._execution_lock.release()
+
+
+def test_scope_snapshot_failure_releases_execution(execution) -> None:
+    rc, ctx, app = execution
+    type(ctx.one_dragon_config).temp_instance_indices = PropertyMock(
+        side_effect=OSError('账号范围读取失败')
+    )
+    result = rc.run_application('daily', 1, 'one_dragon', single_instance=True)
+    assert result.finish_reason == RunFinishReason.FAILED
+    assert '账号范围读取失败' in result.status
+    assert not rc.is_busy
+    app.execute.assert_not_called()
+
+
+def test_foreign_start_cannot_enter_reserved_initialization(execution) -> None:
+    rc, _, app = execution
+    entered, release = Event(), Event()
+    blocker = rc._executor.submit(lambda: (entered.set(), release.wait(3)))
+    assert entered.wait(3)
+    try:
+        future = rc.submit_application('daily', 1, 'one_dragon')
+        assert rc.start_running() is False
+        assert rc.is_context_stop
+        assert rc.run_status_text == '准备中'
+    finally:
+        release.set()
+        blocker.result(timeout=3)
+    assert future.result(timeout=3).finish_reason == RunFinishReason.COMPLETED
+    assert app.execute.call_count == 1
+
+
+def test_initialization_and_stop_have_truthful_status(execution) -> None:
+    rc, ctx, _ = execution
+    entered, release = Event(), Event()
+
+    def initialize() -> bool:
+        entered.set()
+        assert release.wait(3)
+        return True
+
+    ctx.controller.init_before_context_run.side_effect = initialize
+    future = rc.submit_application('daily', 1, 'one_dragon')
+    try:
+        assert entered.wait(3)
+        assert rc.run_status_text == '准备中'
+        rc.stop_running()
+        assert rc.run_status_text == '停止中'
+    finally:
+        release.set()
+    assert future.result(timeout=3).finish_reason == RunFinishReason.STOPPED
+    assert rc.run_status_text == '空闲'
+
+
+def test_scope_restoration_failure_reports_cause(execution) -> None:
+    rc, ctx, _ = execution
+
+    def restore(indices: list[int]) -> None:
+        if indices == [9]:
+            assert rc.is_busy
+            assert rc.run_status_text == '收尾中'
+            raise OSError('账号范围恢复失败')
+
+    ctx.one_dragon_config.set_temp_instance_indices.side_effect = restore
+    result = rc.run_application('daily', 1, 'one_dragon', single_instance=True)
+    assert result.finish_reason == RunFinishReason.FAILED
+    assert '账号范围恢复失败' in result.status
+    assert not rc.is_busy
+
+
+def test_final_result_keeps_root_identity_and_own_operation_result(execution) -> None:
+    rc, _, app = execution
+
+    def execute() -> OperationResult:
+        rc.current_app_id = 'group_child'
+        rc.current_instance_idx = 2
+        rc.stop_running()
+        return OperationResult(True, '已退出执行循环')
+
+    app.execute.side_effect = execute
+    result = rc.run_application('daily', 1, 'one_dragon')
+    assert result.finish_reason == RunFinishReason.STOPPED
+    assert result.app_id == 'daily'
+    assert result.instance_idx == 1
+    assert result.run_id
+    assert result.operation_result.status == '已退出执行循环'
+    app.execute.side_effect = None
+    rc.run_application('daily', 1, 'one_dragon')
+    assert result.operation_result.status == '已退出执行循环'
+    assert result.run_id != rc.last_run_result.run_id
+
+
+def test_preparation_is_guarded_and_can_select_refreshed_instance(execution) -> None:
+    rc, ctx, _ = execution
+    prepared: list[bool] = []
+
+    def prepare() -> int:
+        prepared.append(rc.is_busy)
+        ctx.current_instance_idx = 2
+        return 2
+
+    result = rc.run_application('daily', 1, 'one_dragon', prepare=prepare)
+    assert result.finish_reason == RunFinishReason.COMPLETED
+    assert result.instance_idx == 2
+    assert prepared == [True]
+    assert rc.start_running()
+    rejected = rc.run_application('daily', 1, 'one_dragon', prepare=prepare)
+    assert rejected.finish_reason == RunFinishReason.NOT_STARTED
+    assert prepared == [True]
+
+
+def test_operation_submission_uses_same_gate_and_finishes_normally(execution) -> None:
+    rc, _, _ = execution
+    entered, release = Event(), Event()
+    op = MagicMock()
+
+    def execute() -> OperationResult:
+        entered.set()
+        assert release.wait(3)
+        return OperationResult(True, '操作完成')
+
+    op.execute.side_effect = execute
+    future = rc.submit_operation(lambda: op, 'open_game', 1, 'one_dragon')
+    try:
+        assert entered.wait(3)
+        assert rc.submit_application('daily', 1, 'one_dragon') is None
+        assert rc.is_context_running
+    finally:
+        release.set()
+    result = future.result(timeout=3)
+    assert result.finish_reason == RunFinishReason.COMPLETED
+    assert result.operation_result.success
+    assert rc.stop_generation == 0
+    assert not rc.is_busy
+
+
+def test_scheduled_submission_cannot_cross_a_new_stop_request(execution) -> None:
+    rc, _, app = execution
+    previous_generation = rc.stop_generation
+    rc.stop_running()
+    future = rc.submit_application('daily', 1, 'one_dragon', expected_stop_generation=previous_generation)
+    assert future is None
+    assert not rc.is_busy
+    app.execute.assert_not_called()
+    future = rc.submit_application('daily', 1, 'one_dragon', expected_stop_generation=rc.stop_generation)
+    assert future.result(timeout=3).finish_reason == RunFinishReason.COMPLETED

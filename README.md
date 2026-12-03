@@ -9,7 +9,7 @@
 面向 Windows 的绝区零自动化助手 · 清晰的任务设置 · 可持久保存的定时计划
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows)
-![Version](https://img.shields.io/badge/Version-0.30.1-8B75BC)
+![Version](https://img.shields.io/badge/Version-0.30.2-8B75BC)
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![PySide6](https://img.shields.io/badge/UI-PySide6%20%2B%20Fluent-8B75BC)
 [![License](https://img.shields.io/badge/License-GPL--3.0-8B75BC)](LICENSE)
@@ -83,12 +83,12 @@
 
 ### 下载安装版
 
-前往 [0.30.1 正式版下载页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest)，选择：
+前往 [0.30.2 正式版下载页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest)，选择：
 
 | 文件 | 用途 |
 | --- | --- |
-| **RemielleAssistant-Setup-0.30.1.exe** | 自有安装向导，选择目录后校验并安装；包含 Python 运行环境 |
-| **RemielleAssistant-0.30.1-Windows-x64.zip** | 便携版，完整解压后运行 `RemielleAssistant.exe` |
+| **RemielleAssistant-Setup-0.30.2.exe** | 自有安装向导，选择目录后校验并安装；包含 Python 运行环境 |
+| **RemielleAssistant-0.30.2-Windows-x64.zip** | 便携版，完整解压后运行 `RemielleAssistant.exe` |
 | **SHA256SUMS.txt** | 核对下载文件的 SHA-256 |
 | **verify_release.ps1** | 对照本仓 Release 资产验证文件大小、SHA-256 和可用的签名信息，不启动文件 |
 
@@ -96,6 +96,8 @@
 
 安装到独立空目录；使用本安装器的旧目录可以直接升级。个人配置、识别模型、已有本地应用和自定义文件会保留；失败时恢复原安装。
 程序不再在启动时隐式克隆源码。识别模型按功能需要下载，模型、OCR 和环境资源继续使用兼容的原下载源。
+
+0.30.2 统一界面、定时计划和后端的任务运行权：准备与收尾期间保持占用，人工停止后等待实际退出；提交竞争保留排队顺序，执行中的计划不会重复堆积，结果保存失败只重试记录。详见 [调度生命周期](docs/develop/one_dragon/scheduling_lifecycle.md)。
 
 0.30.0 增加任务准备检查与本地运行报告：缺少配置会显示具体原因和处理入口，执行失败与恢复失败会向上汇总，避免误报完成。设置加载失败可重试，已移除插件市场与壁纸模式，保留原有深浅主题、六套角色动画和 CG。
 
@@ -153,7 +155,7 @@ $env:PYTHONPATH = 'src'
 - **看板娘**：保留原来的六套官方透明 GIF；连点三次轮换表情，每次点击都有弹跳反馈。
 - **欢迎区**：一张连续 CG 配合原有 Q 版形象；主窗口使用随深浅主题切换的官方 CG 背景。
 - **应用图标**：参考官方蕾米埃尔形象生成粉发、羽饰与紫色缎带图标，用于窗口、启动器与安装器。
-- **产品版本**：统一为 `0.30.1`，名称旁直接显示；启动器与源码诊断信息可悬停查看、点击复制。
+- **产品版本**：统一为 `0.30.2`，名称旁直接显示；启动器与源码诊断信息可悬停查看、点击复制。
 
 发行安装器由本项目独立实现，提供路径选择、深浅主题、文件校验、取消、升级保留配置与失败回退；不调用旧安装器。
 

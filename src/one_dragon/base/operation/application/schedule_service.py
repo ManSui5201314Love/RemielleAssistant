@@ -18,15 +18,16 @@ class _PendingTask:
 
     task: ScheduleTask
     revision: int
+    launch_error: str | None = None
 
 
 class ScheduleService:
     """当前分钟触发，忙碌时排队或跳过，不补跑离线期间的计划。"""
 
-    def __init__(self, config: ScheduleConfig, launch: Callable[[ScheduleTask], Future[Any]], is_busy: Callable[[], bool], clock: Callable[[], datetime] = datetime.now) -> None:
-        """注入现有应用启动入口、占用判断与本地时钟。"""
+    def __init__(self, config: ScheduleConfig, launch: Callable[[ScheduleTask], Future[Any] | None], is_busy: Callable[[], bool], clock: Callable[[], datetime] = datetime.now) -> None:
+        """launch 返回 None 仅表示临时未获得运行权；无效目标和实际故障应抛异常。"""
         self.config: ScheduleConfig = config
-        self._launch: Callable[[ScheduleTask], Future[Any]] = launch
+        self._launch: Callable[[ScheduleTask], Future[Any] | None] = launch
         self._is_busy: Callable[[], bool] = is_busy
         self._clock: Callable[[], datetime] = clock
         self._last_minute: datetime = self._minute(clock())
@@ -155,7 +156,14 @@ class ScheduleService:
 
     def _claim(self, task: ScheduleTask, at: datetime | None) -> bool:
         """先持久化触发记录，再加入等待队列，失败时不启动。"""
-        if any(item.task.id == task.id for item in self._pending):
+        running = self.running_task_id == task.id
+        if running or any(item.task.id == task.id for item in self._pending):
+            if at is not None:
+                self.config.update_runtime(
+                    task.id, last_status=task.last_status or ('running' if running else 'queued'),
+                    last_message='本计划仍在运行，已合并此次触发' if running else '本计划已在排队，已合并此次触发',
+                    last_trigger_at=at.isoformat(), enabled=False if task.repeat == 'once' else None,
+                )
             return False
         busy = self._busy() or bool(self._pending)
         skip = busy and task.busy_policy == 'skip'
@@ -175,16 +183,29 @@ class ScheduleService:
         """按配置顺序交出一个请求，等待 Future 完成后再执行后续项。"""
         while self._pending and not self._busy() and not self._stopped:
             request = self._pending[0]
+            if request.launch_error is not None:
+                # 写入失败保留结果，下次只重试落盘，不再调用启动入口。
+                self._record(request.task.id, 'failed', request.launch_error)
+                self._pending.popleft()
+                continue
             self._record(request.task.id, 'running', '任务正在运行')
-            self._pending.popleft()
             try:
                 future = self._launch(request.task)
-                if not isinstance(future, Future):
-                    raise TypeError('任务启动入口必须返回 Future')
+                if future is not None and not isinstance(future, Future):
+                    raise TypeError('任务启动入口必须返回 Future 或 None')
             except Exception as error:
-                self._record(request.task.id, 'failed', f'任务启动失败：{error}')
+                request.launch_error = f'任务启动失败：{error}'
+                continue
             else:
+                if future is None:
+                    if request.task.busy_policy == 'skip':
+                        self._record(request.task.id, 'skipped', '提交时运行权已被占用，已按配置跳过本次计划')
+                        self._pending.popleft()
+                        continue
+                    self._record(request.task.id, 'queued', '提交时运行权已被占用，保留原顺序等待运行')
+                    break
                 self._running = (request, future)
+                self._pending.popleft()
 
     def _expire_once(self, task: ScheduleTask, now: datetime) -> None:
         """过期一次性任务保留在列表中，明确说明没有执行。"""

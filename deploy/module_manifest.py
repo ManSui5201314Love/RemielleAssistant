@@ -138,7 +138,7 @@ if not getattr(sys, 'frozen', False):
     from shapely.geometry import Polygon
     from shiboken6 import isValid
     from soundcard.mediafoundation import SoundcardRuntimeWarning
-    from threading import Event, Lock, RLock, Thread
+    from threading import Event, Lock, RLock, Thread, get_ident
     from types import ModuleType, TracebackType
     from typing import Any, Callable, ClassVar, Dict, IO, Iterable, List, Literal, NamedTuple, Optional, Protocol, TYPE_CHECKING, Tuple, Type, TypeVar, Union, cast
     from unittest.mock import patch

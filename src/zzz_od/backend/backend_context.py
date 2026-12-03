@@ -13,12 +13,9 @@ game 切片方法（``check_window``/``capture``/``analyze``）从
 """
 
 import asyncio
-import threading
-import time
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from datetime import datetime
-from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -27,16 +24,15 @@ from one_dragon.base.controller.pc_clipboard import PcClipboard
 from one_dragon.base.geometry.point import Point
 from one_dragon.base.geometry.rectangle import Rect
 from one_dragon.base.operation.application import application_const
-from one_dragon.base.operation.application.application_run_context import (
-    RunFinishReason,
-)
-from one_dragon.base.operation.operation_base import OperationResult
 from one_dragon.base.screen.screen_area import ScreenArea, ScreenAreaType
 from one_dragon.base.screen.screen_match import find_screen_matches
 from one_dragon.utils import cv2_utils, debug_utils, os_utils
 from one_dragon.utils.log_utils import mask_text
 from zzz_od.application.shiyu_defense import shiyu_defense_const
 from zzz_od.backend.app_registry import _app_description
+from zzz_od.backend.run_slot import RunSlot as RunSlot
+from zzz_od.backend.run_slot import RunState as RunState
+from zzz_od.backend.run_slot import RunType as RunType
 from zzz_od.backend.schemas import (
     AnalyzeScreenResult,
     ApplicationInfo,
@@ -71,13 +67,6 @@ _VISION_HINT = (
 )
 
 
-def _iso(ts: float | None) -> str | None:
-    """epoch 秒 → ISO 字符串(None 透传)。"""
-    if ts is None:
-        return None
-    return datetime.fromtimestamp(ts).isoformat()
-
-
 def _validate_pc_rect(pc_rect: list[int]) -> str | None:
     """校验 pc_rect=[x1,y1,x2,y2];合法返 None,否则返错误描述。"""
     if (not isinstance(pc_rect, list) or len(pc_rect) != 4
@@ -100,254 +89,6 @@ def _area_result(success: bool, screen_name: str, area_name: str, action: str | 
         'area_count': count,
         'error': error,
     }
-
-
-class RunState(str, Enum):
-    """运行槽状态。
-
-    IDLE:从未运行;RUNNING:operation 活(含 stop 后退出中的间隙,统一报 RUNNING);
-    SUCCESS/FAILED/STOPPED:终态(固化)。无 PAUSED(当前不可达)、无 STOPPING(框架无此态)。
-    """
-
-    IDLE = 'idle'
-    RUNNING = 'running'
-    SUCCESS = 'success'
-    FAILED = 'failed'
-    STOPPED = 'stopped'
-
-
-class RunType(str, Enum):
-    """运行单元类型:app 路径委托 run_application,op 路径槽自管生命周期。"""
-
-    APPLICATION = 'application'
-    OPERATION = 'operation'
-
-
-class RunSlot:
-    """单跑道运行槽:MCP/HTTP 共享,固化终态,运行中读 operation 实例。
-
-    状态判据用固化字段 terminal_state(单一事实源),不读 run_context 推中间态。
-    详见 docs/superpowers/specs/2026-07-02-mcp-async-operation-design.md。
-    """
-
-    def __init__(self, ctx: 'ZContext', thread_name_prefix: str = 'zzz_backend_run') -> None:
-        self._ctx: ZContext = ctx
-        self._lock: threading.Lock = threading.Lock()
-        self._executor: ThreadPoolExecutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=thread_name_prefix)
-        self.source: str | None = None
-        self.op_id: str | None = None          # 唯一标识(定位用):app 路径=app_id、op 路径=display_name 或类名
-        self.run_type: RunType | None = None   # APPLICATION / OPERATION
-        self.app: str | None = None            # 展示名(_run 内固化):op 路径=op.op_name、app 路径=get_application_name
-        self.started_at: float | None = None
-        self.finished_at: float | None = None
-        self.terminal_state: RunState | None = None
-        self.last_status: str | None = None
-        self.failed_node: str | None = None
-        self.future: Future | None = None
-        self.current_op: Operation | None = None
-
-    def is_running(self) -> bool:
-        """当前槽是否有未完成的运行。"""
-        with self._lock:
-            return self.future is not None and not self.future.done()
-
-    def has_history(self) -> bool:
-        """当前槽是否有可查询的历史运行。"""
-        with self._lock:
-            return self.started_at is not None
-
-    def _start(
-        self,
-        source: str,
-        op_factory: 'Callable[[ZContext], Operation] | None' = None,
-        app_id: str | None = None,
-        instance_idx: int | None = None,
-        group_id: str | None = None,
-        display_name: str | None = None,
-        refresh_config: 'Callable[[], None] | None' = None,
-    ) -> tuple[bool, Future | None]:
-        """触发运行(单跑道)。op_factory 与 app_id 二选一,互斥校验。
-
-        - op 路径(op_factory):槽自管 start_running/execute/stop_running(open_game / 自定义 op)。
-        - app 路径(app_id):委托 run_application(复用 GUI/CLI 共享入口)。
-
-        check 与 submit 在同一把锁内原子,消除跨槽 check-then-act 竞态。
-
-        Args:
-            source: 触发方标识(如 ``"mcp"``/``"http"``)。
-            op_factory: operation 构造器(op 路径,与 app_id 互斥)。
-            app_id: 应用 id(app 路径,与 op_factory 互斥)。
-            instance_idx: 账号实例下标;op 路径 None 时取 ctx.current_instance_idx。
-            group_id: 应用组 id(app 路径)。
-            display_name: op 路径定位标识(如 op_id);None 时 _run 内 fallback 类名。
-            refresh_config: 配置刷新钩子(app 路径在 run_application 前、_start 已赢锁后调用)。
-
-        Returns:
-            (ok, future):ok=False 表示已有运行在进行(future=None);ok=True 表示已启动。
-
-        Raises:
-            ValueError: op_factory 与 app_id 同时传或同时缺省。
-        """
-        if (op_factory is None) == (app_id is None):
-            raise ValueError('op_factory 与 app_id 必须二选一')
-        with self._lock:
-            if self.future is not None and not self.future.done():
-                return False, None                         # 单跑道:已在跑就拒(拒绝路径不刷新配置)
-            self.terminal_state = None
-            self.last_status = None
-            self.failed_node = None
-            self.finished_at = None
-            self.op_id = app_id or display_name            # app 路径=app_id;op 路径=display_name,未传则 _run 内 fallback 类名
-            self.run_type = RunType.APPLICATION if app_id is not None else RunType.OPERATION
-            self.app = None                                # 展示名待 _run 填
-            self.source = source
-            self.started_at = time.time()
-            self.future = self._executor.submit(
-                self._run, source, op_factory, app_id, instance_idx, group_id, refresh_config,
-            )
-            return True, self.future
-
-    def _run(
-        self,
-        source: str,
-        op_factory: 'Callable[[ZContext], Operation] | None',
-        app_id: str | None,
-        instance_idx: int | None,
-        group_id: str | None,
-        refresh_config: 'Callable[[], None] | None',
-    ) -> OperationResult | None:
-        """后台线程:按 app / op 分派执行,顶层 try/except/finally 固化终态。
-
-        - app 路径:refresh_config → 委托 run_application → 读 last_application_result。
-        - op 路径:start_running → op_factory(ctx) → op.execute() → stop_running。
-
-        任何异常都固化终态(镜像原 RunSlot 安全网),避免卡 terminal_state=None/RUNNING。
-        """
-        ctx = self._ctx
-        run_context = ctx.run_context
-        result: OperationResult | None = None
-        failed_node: str | None = None
-        try:
-            if app_id is not None:
-                # —— app 路径:委托 run_application(共享入口)——
-                if refresh_config is not None:
-                    refresh_config()                       # 槽线程内、_start 已赢锁后、run_application 前(修刷新竞态)
-                # 刷新后再读实例下标(refresh_config 可能切实例),修 instance_idx 回归
-                run_context.current_instance_idx = ctx.current_instance_idx
-                try:
-                    self.app = run_context.get_application_name(app_id)   # 固化应用中文名
-                except Exception:  # noqa: BLE001
-                    self.app = app_id
-                run_result = run_context.run_application(
-                    app_id, run_context.current_instance_idx, group_id
-                )
-                if run_result.finish_reason == RunFinishReason.NOT_STARTED:
-                    result = OperationResult(
-                        success=False,
-                        status=f'应用运行失败: {run_result.finish_reason}',
-                    )
-                else:
-                    result = run_context.last_application_result
-                    if result is None:
-                        result = OperationResult(
-                            success=False,
-                            status=f'应用运行失败: {run_result.finish_reason}',
-                        )
-            else:
-                # —— op 路径:槽自管生命周期(open_game / 自定义 op 通用)——
-                run_context.current_instance_idx = instance_idx if instance_idx is not None else ctx.current_instance_idx
-                if not run_context.start_running():
-                    result = OperationResult(success=False, status='start_running 失败(有其它运行)')
-                else:
-                    op: Operation | None = None
-                    try:
-                        op = op_factory(ctx)
-                        with self._lock:
-                            self.current_op = op
-                            if self.op_id is None:
-                                self.op_id = op.__class__.__name__   # open_game 未传 display_name 时 fallback 类名
-                            self.app = op.op_name or op.__class__.__name__   # 优先 Operation.op_name(中文),空时类名
-                        result = op.execute()
-                    except Exception as e:  # noqa: BLE001 execute 抛异常也兜住,避免卡 RUNNING
-                        result = OperationResult(success=False, status=f'执行异常: {e}')
-                    finally:
-                        # 清除句柄前本地捕获失败节点(修 failed_node 丢失),与原 RunSlot 一致
-                        failed_node = getattr(getattr(op, '_current_node', None), 'cn', None) if op is not None else None
-                        with self._lock:
-                            self.current_op = None
-                        run_context.stop_running()
-        except Exception as e:  # noqa: BLE001 兜底:refresh_config/run_application 等抛异常也固化,避免卡 RUNNING
-            result = OperationResult(success=False, status=f'执行异常: {e}')
-        finally:
-            # —— 固化终态(任何路径都执行,镜像原 RunSlot finally)——
-            terminal = (RunState.SUCCESS if (result is not None and result.success)
-                        else RunState.STOPPED if (result is not None and result.status == '人工结束')
-                        else RunState.FAILED)
-            if failed_node is None:
-                failed_node = self._node_name() or (result.status if result is not None else None)
-            with self._lock:
-                self.terminal_state = terminal
-                self.last_status = result.status if result is not None else '执行异常'
-                self.failed_node = failed_node if terminal == RunState.FAILED else None   # 仅 FAILED 记失败节点
-                self.finished_at = time.time()
-        return result
-
-    def _node_name(self) -> str | None:
-        """统一读进度句柄的当前节点(app 路径读 current_application,op 路径读 current_op)。"""
-        op = self.current_op or self._ctx.run_context.current_application
-        node = getattr(op, '_current_node', None) if op is not None else None
-        return getattr(node, 'cn', None) if node is not None else None
-
-    def _query_status(self) -> RunStatusResult:
-        """查询运行状态。判据用固化 terminal_state(单一事实源),不读 run_context。
-
-        终态:返固化 terminal_state + last_status/failed_node。
-        运行中(started_at 非 None 且 terminal_state None):统一 RUNNING,
-        进度读 progress = current_op or run_context.current_application(Application 也是 Operation)。
-        空闲(从未运行,started_at None):返 idle。
-        """
-        with self._lock:
-            if self.terminal_state is not None:
-                duration = (self.finished_at - self.started_at) if (self.finished_at and self.started_at) else None
-                return RunStatusResult(
-                    state=self.terminal_state.value,
-                    source=self.source, app=self.app,
-                    started_at=_iso(self.started_at), duration_seconds=duration,
-                    last_status=self.last_status, failed_node=self.failed_node,
-                )
-            source = self.source
-            app = self.app
-            started_at = self.started_at
-            op = self.current_op
-            if started_at is None:
-                return RunStatusResult(state=RunState.IDLE.value, source=source)
-        # 进度句柄:op 路径读 current_op,app 路径(current_op=None)读 run_context.current_application
-        progress = op if op is not None else self._ctx.run_context.current_application
-        node = getattr(progress, '_current_node', None) if progress is not None else None
-        current_node = getattr(node, 'cn', None) if node is not None else None
-        retry_count = getattr(progress, 'node_retry_times', None) if progress is not None else None
-        duration = (time.time() - started_at) if started_at else None
-        return RunStatusResult(
-            state=RunState.RUNNING.value,
-            source=source, app=app,
-            started_at=_iso(started_at), duration_seconds=duration,
-            current_node=current_node, retry_count=retry_count,
-        )
-
-    def _stop(self) -> tuple[bool, str | None]:
-        """发出停止信号(run_context.stop_running 直接设 STOP,非阻塞)。
-
-        operation 实际退出有过渡期(下一轮才退),期间 _query_status 仍报 running。
-
-        Returns:
-            (stopped, source):无运行 → (False, None);否则 (True, 被停运行的触发方)。
-        """
-        with self._lock:
-            if self.future is None or self.future.done():
-                return False, None
-            source = self.source
-        self._ctx.run_context.stop_running()
-        return True, source
 
 
 class BackendNotReadyError(Exception):
@@ -816,13 +557,13 @@ class ZzzBackendContext:
         """触发运行(op 原语入口,供 open_game 等经适配器调用)。
 
         单跑道委托 ``run_slot._start``(op 路径):已有运行在进行时返回 ``ok=False``，
-        适配器据此返回并发拒绝；其余由 RunSlot 在后台线程内执行 operation。
-        单跑道互斥由 ``run_slot._start`` 锁内 check-then-submit 原子保证。
+        适配器据此返回并发拒绝；操作由 ApplicationRunContext 的共享执行器运行。
+        RunSlot 仅固化该次结果，应用和独立操作共用全局运行权。
 
         Args:
             source: 触发方标识，如 ``"mcp"``/``"http"``。
             op_factory: operation 构造器，由适配器提供。
-            display_name: op 路径定位标识(如 op_id);None 时 _run 内 fallback 类名。
+            display_name: op 路径定位标识(如 op_id);None 时使用操作类名。
 
         Returns:
             ``(ok, future)``：``ok=False`` 表示已有运行在进行(``future=None``)；
@@ -850,9 +591,8 @@ class ZzzBackendContext:
     def _start_app(self, source: str, app_id: str, group_id: str) -> tuple[bool, Future | None]:
         """app 路径统一入口:委托 ``run_slot._start`` 的 app 分派。
 
-        ``refresh_config`` 作为钩子注入槽线程:仅在 ``_start`` 赢锁后、``run_application``
-        前执行(拒绝路径不进 ``_run``,不刷新),修原 ``run_one_dragon``/``run_standalone_app``
-        的刷新竞态;``instance_idx`` 由 ``_run`` 在刷新后重读(可能切实例)。
+        ``refresh_config`` 在上下文取得全局运行权后执行，拒绝路径不刷新配置。
+        准备钩子返回刷新后的账号下标，运行结果保存本次账号和独立执行结果。
 
         Args:
             source: 触发方标识。

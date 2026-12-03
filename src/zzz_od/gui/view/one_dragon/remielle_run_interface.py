@@ -126,7 +126,11 @@ class RemielleRunInterface(OneDragonRunInterface):
         if not self.ctx.ready_for_application:
             self.state_text.setText('正在初始化')
             self.start_btn.setEnabled(False)
-        name = run.get_application_name(run.current_app_id) if run.current_app_id else ''
+        name = ''
+        if run.current_app_id:
+            name = (run.get_application_name(run.current_app_id)
+                    if run.is_app_registered(run.current_app_id)
+                    else getattr(run.current_application, 'op_name', '') or run.current_app_id)
         if run.is_busy:
             self.run_detail.setText(name or '正在准备或结束当前任务，请稍候。')
         else:

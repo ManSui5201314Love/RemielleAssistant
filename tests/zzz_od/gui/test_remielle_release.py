@@ -10,8 +10,8 @@ def test_product_version_matches_package_without_reusing_kernel_tag():
     root = Path(__file__).resolve().parents[3]
     project = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
     assert APP_NAME == '蕾米埃尔小助手'
-    assert APP_VERSION == project['project']['version'] == '0.30.1'
-    assert APP_TITLE == '蕾米埃尔小助手 · 0.30.1'
+    assert APP_VERSION == project['project']['version'] == '0.30.2'
+    assert APP_TITLE == '蕾米埃尔小助手 · 0.30.2'
     lock = tomllib.loads((root / 'uv.lock').read_text(encoding='utf-8'))
     package = next(item for item in lock['package'] if item['name'] == 'remielleassistant')
     assert package['version'] == APP_VERSION

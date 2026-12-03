@@ -29,8 +29,9 @@ from zzz_od.gui.services import schedule_controller as module
 class FakeEventBus:
     """记录监听并允许从任意线程下发事件。"""
 
-    def __init__(self) -> None:
+    def __init__(self, owner: FakeRunContext) -> None:
         self.listeners: list[Any] = []
+        self.owner = owner
 
     def listen_event(self, event_id: str, callback: Any) -> None:
         self.listeners.append(callback)
@@ -39,6 +40,8 @@ class FakeEventBus:
         self.listeners.remove(callback)
 
     def emit(self, reason: RunFinishReason) -> None:
+        if reason == RunFinishReason.STOPPED:
+            self.owner.stop_generation += 1
         result = ApplicationRunResult(reason, 'daily', 1, 'one_dragon')
         for callback in tuple(self.listeners):
             callback(ContextEventItem('stop', result))
@@ -48,11 +51,12 @@ class FakeRunContext:
     """提交仅返回 Future，绝不运行真实应用。"""
 
     def __init__(self) -> None:
-        self.event_bus = FakeEventBus()
+        self.event_bus = FakeEventBus(self)
         self.is_busy = False
         self.calls: list[tuple[str, int, str, bool]] = []
         self.future: Future[Any] | None = Future()
         self.stop_count = 0
+        self.stop_generation = 0
         self.pause_count = 0
         self.run_status_text = '空闲'
 
@@ -62,12 +66,15 @@ class FakeRunContext:
     def is_app_standalone_available(self, app_id: str) -> bool:
         return app_id == 'daily'
 
-    def submit_application(self, app_id: str, instance_idx: int, group_id: str, *, single_instance: bool) -> Future[Any] | None:
+    def submit_application(self, app_id: str, instance_idx: int, group_id: str, *, single_instance: bool, expected_stop_generation: int | None = None) -> Future[Any] | None:
+        if expected_stop_generation != self.stop_generation:
+            return None
         self.calls.append((app_id, instance_idx, group_id, single_instance))
         return self.future
 
     def stop_running(self) -> None:
         self.stop_count += 1
+        self.stop_generation += 1
 
     def switch_context_pause_and_run(self) -> None:
         self.pause_count += 1
@@ -160,12 +167,17 @@ def test_target_game_path_does_not_use_current_account(host: Any) -> None:
     assert '游戏路径' in controller.error_message
 
 
-def test_none_submission_reports_failure(host: Any) -> None:
+def test_none_submission_remains_queued_until_admitted(host: Any) -> None:
     host.ctx.run_context.future = None
     host.controller.upsert(task())
     host.controller.run_now('a')
-    assert '运行权' in host.controller.error_message
-    assert host.config.get_task('a').last_status == 'failed'
+    assert host.controller.error_message == ''
+    assert host.config.get_task('a').last_status == 'queued'
+    assert host.controller.service.pending_count == 1
+    host.ctx.run_context.future = Future()
+    host.controller._tick()
+    assert host.config.get_task('a').last_status == 'running'
+    assert host.controller.service.pending_count == 0
 
 
 def test_future_result_is_collected_by_qt_tick(host: Any) -> None:
@@ -190,6 +202,32 @@ def test_only_stopped_event_cancels_queue_and_crosses_qt_thread(host: Any) -> No
     assert host.controller.service.pending_count == 1
     host.app.processEvents()
     assert host.controller.service.pending_count == 0
+
+
+def test_stop_generation_cancels_queue_before_delayed_event_arrives(host: Any) -> None:
+    host.ctx.run_context.is_busy = True
+    host.controller.upsert(task())
+    host.controller.run_now('a')
+    # 核心已经停止并退出，但事件总线尚未把 STOP 回调交给 Qt。
+    host.ctx.run_context.stop_generation += 1
+    host.ctx.run_context.is_busy = False
+    host.controller._tick()
+    assert host.ctx.run_context.calls == []
+    assert host.config.get_task('a').last_status == 'cancelled'
+
+
+def test_late_stop_event_does_not_cancel_new_user_request(host: Any) -> None:
+    host.ctx.run_context.is_busy = True
+    host.controller.upsert(task('old'))
+    host.controller.upsert(task('new'))
+    host.controller.run_now('old')
+    host.ctx.run_context.event_bus.emit(RunFinishReason.STOPPED)
+    # 下一次用户操作先同步停止序号，然后建立新请求；STOP 信号还在 Qt 队列。
+    assert host.controller.run_now('new')
+    assert host.config.get_task('old').last_status == 'cancelled'
+    host.app.processEvents()
+    assert host.config.get_task('new').last_status == 'queued'
+    assert host.controller.service.pending_count == 1
 
 
 def test_stop_and_pause_controls(host: Any) -> None:

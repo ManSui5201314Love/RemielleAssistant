@@ -47,6 +47,7 @@ class ScheduleController(QObject):
         self._error_serial: int = 0
         self._closed: bool = False
         self._cancel_requests: set[str | None] = set()
+        self._seen_stop_generation: int = ctx.run_context.stop_generation
         self._fingerprint: tuple[Any, ...] | None = None
         self.service: ScheduleService = ScheduleService(config if config is not None else ScheduleConfig(), self._launch, self._is_busy)
         self._stop_received.connect(self._on_stop_received, Qt.ConnectionType.QueuedConnection)
@@ -72,6 +73,7 @@ class ScheduleController(QObject):
             return fallback
         serial = self._error_serial
         try:
+            self._sync_stop_generation()
             result = callback()
         except Exception as error:
             self._report_error(action, error)
@@ -84,9 +86,11 @@ class ScheduleController(QObject):
 
     def _is_busy(self) -> bool:
         """初始化期间仅排队，准备完成后才尝试取得现有运行权。"""
-        return bool(self._cancel_requests) or not self.ctx.ready_for_application or self.ctx.run_context.is_busy
+        return (bool(self._cancel_requests) or not self.ctx.ready_for_application
+                or self.ctx.run_context.stop_generation != self._seen_stop_generation
+                or self.ctx.run_context.is_busy)
 
-    def _launch(self, task: ScheduleTask) -> Future[ApplicationRunResult]:
+    def _launch(self, task: ScheduleTask) -> Future[ApplicationRunResult] | None:
         """核实目标后提交；账号切换由持有运行权的上下文负责。"""
         try:
             if not self.ctx.ready_for_application:
@@ -101,10 +105,10 @@ class ScheduleController(QObject):
             game_path = GameAccountConfig(task.instance_idx).game_path
             if not game_path or not Path(game_path).is_file():
                 raise ValueError(f'账号 {task.instance_idx} 的游戏路径未配置或文件不存在：{game_path}')
-            future = run_context.submit_application(task.app_id, task.instance_idx, task.group_id, single_instance=True)
-            if future is None:
-                raise RuntimeError('未取得应用运行权，任务未启动，请确认其他运行已经结束')
-            return future
+            return run_context.submit_application(
+                task.app_id, task.instance_idx, task.group_id, single_instance=True,
+                expected_stop_generation=self._seen_stop_generation,
+            )
         except Exception as error:
             # 纯服务会记录 failed，Qt 宿主同时向界面提供可读错误。
             self._report_error('定时任务启动失败', error)
@@ -170,6 +174,13 @@ class ScheduleController(QObject):
         self._cancel_requests.discard(task_id)
         return cancelled
 
+    def _sync_stop_generation(self) -> None:
+        """先取消停止之前的旧队列，再允许用户创建新请求；写失败时保留取消意图。"""
+        generation = self.ctx.run_context.stop_generation
+        if generation != self._seen_stop_generation:
+            self._cancel_pending(None)
+            self._seen_stop_generation = generation
+
     def stop_all(self) -> None:
         """先撤销等待队列，再停止当前运行，避免停止后启动下一项。"""
         def stop() -> None:
@@ -189,9 +200,9 @@ class ScheduleController(QObject):
 
     @Slot(object)
     def _on_stop_received(self, result: object) -> None:
-        """正常结束也会收到 STOP；仅用户停止才取消后续等待请求。"""
+        """STOP 仅作唤醒提示，是否取消由停止序号决定，旧事件不能取消新队列。"""
         if not self._closed and getattr(result, 'finish_reason', None) == RunFinishReason.STOPPED:
-            self.cancel_pending()
+            self._invoke('同步停止状态失败', self._sync_stop_generation, None)
 
     def reload(self) -> bool:
         """无运行和等待请求时重读磁盘；读取失败锁住旧配置写入。"""
