@@ -14,7 +14,7 @@
 ![PySide6](https://img.shields.io/badge/UI-PySide6%20%2B%20Fluent-8B75BC)
 [![License](https://img.shields.io/badge/License-GPL--3.0-8B75BC)](LICENSE)
 
-[下载安装](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest) · [界面预览](#界面预览) · [使用指南](docs/USER_GUIDE.md) · [开发文档](docs/develop/README.md) · [反馈问题](https://github.com/ManSui5201314Love/RemielleAssistant/issues)
+[下载安装](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest) · [界面预览](#界面预览) · [使用指南](docs/USER_GUIDE.md) · [后续计划](docs/ROADMAP.md) · [开发文档](docs/develop/README.md) · [反馈问题](https://github.com/ManSui5201314Love/RemielleAssistant/issues)
 
 </div>
 
@@ -162,6 +162,8 @@ $env:PYTHONPATH = 'src'
 角色名称与形象权利归米哈游所有。素材的来源、作者署名和使用说明见 [素材说明](assets/ui/remielle/README.md)；图片素材不因收录进仓库而自动适用代码许可证。
 
 ## 开发与致谢
+
+当前正式版为 **0.30.2**。下一功能版本目标为 **0.31.0**，计划整合蕾米埃尔 AI 对话、角色书、账号状态感知与工具调用；尚未交付的能力以 [后续计划](docs/ROADMAP.md) 标注为准。版本递增、测试版渠道与未来四段版本的兼容要求见 [版本规范](docs/VERSIONING.md)。
 
 蕾米埃尔的界面与安装体验在本仓库继续开发，界面排布参考 [March7thAssistant](https://github.com/moesnow/March7thAssistant)。自动化框架与依赖的来源见 [开源致谢](docs/ACKNOWLEDGEMENTS.md)，感谢原作者与所有贡献者。
 
