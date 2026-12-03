@@ -223,7 +223,8 @@ def test_agent_deduplicates_calls_and_keeps_reasoning_out_of_visible_text():
             requests.append(list(messages))
             return next(replies)
     executions = []
-    agent = Agent(Fake(), lambda name, args, cancel: executions.append(name) or {'state': 'running'}, [])
+    agent = Agent(Fake(), lambda name, args, cancel: executions.append(name) or {'state': 'running'},
+                  [{'type': 'function', 'function': {'name': 'get_status'}}])
     assert agent.run([{'role': 'user', 'content': '状态'}], Event(), lambda text: None, lambda text: None) == '任务仍在运行。'
     assert executions == ['get_status']
     assert requests[1][1]['reasoning_content'] == 'thought'
@@ -238,3 +239,85 @@ def test_invalid_arguments_are_not_executed():
     agent = Agent(Fake(), lambda *args: executions.append(args), [])
     agent.run([], Event(), lambda text: None, lambda text: None)
     assert executions == []
+
+
+def test_legacy_settings_enable_web_search_and_save_explicit_off(tmp_path):
+    path = tmp_path / 'ai.yml'
+    path.write_text('version: 1\nmodel: v4-pro\nintensity: low\n', encoding='utf-8')
+    config = ChatSettings(path)
+    assert config.web_search is True and not config.load_error
+    config.save('v4-pro', 'low', web_search=False)
+    restored = ChatSettings(path)
+    assert restored.web_search is False and restored.model == 'v4-pro'
+    path.write_text('version: 2\nmodel: v4\nintensity: high\nweb_search: yesplease\n', encoding='utf-8')
+    damaged = ChatSettings(path)
+    assert damaged.load_error
+    before = path.read_bytes()
+    with pytest.raises(ValueError):
+        damaged.save('v4', 'high')
+    assert path.read_bytes() == before
+
+
+def test_agent_rejects_unknown_tools_and_deduplicates_changed_ids_for_writes():
+    replies = iter([
+        Reply('', [ToolCall('bad', 'run_shell', '{"cmd":"bad"}')]),
+        Reply('', [ToolCall('a', 'start_task', '{"app_id":"daily"}')]),
+        Reply('', [ToolCall('b', 'start_task', '{ "app_id": "daily" }')]),
+        Reply('已受理。'),
+    ])
+    class Fake:
+        def complete(self, messages, tools, cancel, delta):
+            return next(replies)
+    from zzz_od.ai.game_tools import TOOL_DEFINITIONS
+    executions = []
+    agent = Agent(Fake(), lambda *args: executions.append(args) or {'ok': True, 'state': 'accepted'}, TOOL_DEFINITIONS)
+    assert agent.run([], Event(), lambda _: None, lambda _: None) == '已受理。'
+    assert [entry[0] for entry in executions] == ['start_task']
+    assert '不在' in agent.generated[1]['content']
+
+
+def test_sources_are_saved_with_answer_and_reloaded_without_changing_protocol(tmp_path):
+    store = ConversationStore(tmp_path)
+    chat = store.create(1)
+    index = store.append(1, chat['id'], 'user', '更新公告')
+    exchange = [{'role': 'user', 'content': '更新公告'},
+                {'role': 'assistant', 'content': '公告 [web1]', 'reasoning_content': ''}]
+    sources = [{'id': 'web1', 'url': 'https://example.com/news', 'title': '官方公告',
+                'published_at': None, 'retrieved_at': '2026-12-04T13:00:00+08:00'}]
+    store.complete(1, chat['id'], index, '公告 [web1]', exchange, sources=sources)
+    assert store.load(1, chat['id'])['messages'][-1]['sources'] == sources
+    assert store.context(1, chat['id']) == exchange
+    sources[0]['url'] = 'file:///private'
+    with pytest.raises(ValueError):
+        store.complete(1, chat['id'], index, '公告 [web1]', exchange, sources=sources)
+
+
+def test_agent_queries_fresh_state_after_write_and_bounds_total_calls():
+    from zzz_od.ai.game_tools import TOOL_DEFINITIONS
+    executed = []
+    replies = iter([
+        Reply('', [ToolCall('read1', 'get_account_state', '{"section":"summary"}')]),
+        Reply('', [ToolCall('write', 'start_task', '{"app_id":"daily"}')]),
+        Reply('', [ToolCall('read2', 'get_account_state', '{"section":"summary"}')]),
+        Reply('任务已启动，仍在运行。'),
+    ])
+    class Fake:
+        def complete(self, *args):
+            return next(replies)
+    agent = Agent(Fake(), lambda name, *args: executed.append(name) or {'ok': True}, TOOL_DEFINITIONS)
+    agent.run([], Event(), lambda _: None, lambda _: None)
+    assert executed == ['get_account_state', 'start_task', 'get_account_state']
+
+    class Repeating:
+        def __init__(self):
+            self.round = 0
+
+        def complete(self, *args):
+            self.round += 1
+            return Reply('', [ToolCall(f'r{self.round}-{i}', 'get_account_state', '{}') for i in range(8)])
+    executed.clear()
+    provider = Repeating()
+    agent = Agent(provider, lambda name, *args: executed.append(name) or {'ok': True}, TOOL_DEFINITIONS)
+    with pytest.raises(ProviderError, match='上限'):
+        agent.run([], Event(), lambda _: None, lambda _: None)
+    assert len(executed) == 24 and provider.round == 4

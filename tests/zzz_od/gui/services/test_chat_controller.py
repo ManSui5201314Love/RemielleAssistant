@@ -190,3 +190,141 @@ def test_rejection_is_reported_to_model_without_executing(controller, app):
     until(app, lambda: not controller.busy)
     controller.tools.execute.assert_not_called()
     assert any('declined' in message['content'] for message in controller.messages)
+
+
+def question():
+    return {'question': '要安排在什么时候？', 'options': [
+        {'id': 'morning', 'label': '早上九点', 'description': '每天 09:00'},
+        {'id': 'evening', 'label': '晚上八点', 'description': '每天 20:00'}], 'allow_custom': True}
+
+
+def test_question_pauses_turn_then_resumes_with_validated_choice_and_audit(controller, app):
+    import json
+    answers = []
+    class Fake:
+        def complete(self, messages, tools, cancel, delta):
+            if messages[-1]['role'] == 'user':
+                assert any(item['function']['name'] == 'ask_user_question' for item in tools)
+                return Reply('', [ToolCall('ask1', 'ask_user_question', json.dumps(question()))])
+            answers.append(json.loads(messages[-1]['content']))
+            return Reply('好，选在早上。还没有创建计划。')
+    assert controller.save_settings('v4', 'high', 'offline-test-key')
+    controller._provider_factory = lambda *args: Fake()
+    assert controller.send('帮我安排时间')
+    until(app, lambda: getattr(controller, 'pending_question', None) is not None or not controller.busy)
+    pending = controller.pending_question
+    assert pending and controller.busy and controller.pending_approval is None
+    assert not controller.answer_question(pending['id'], 'invented', '')
+    assert controller.pending_question
+    assert controller.answer_question(pending['id'], 'morning', '')
+    assert not controller.answer_question(pending['id'], 'evening', '')
+    until(app, lambda: not controller.busy)
+    assert answers[0]['choice_id'] == 'morning' and answers[0]['answer'] == '早上九点'
+    assert any('早上九点' in message['content'] for message in controller.messages if message['role'] == 'system')
+    assert controller.messages[-1]['state'] == 'complete'
+
+
+def test_question_audit_failure_is_still_visible_after_answer_finishes(controller, app):
+    import json
+    provider(controller, [Reply('', [ToolCall('q', 'ask_user_question', json.dumps(question()))]), Reply('选择已收到。')])
+    controller.send('先问我')
+    until(app, lambda: controller.pending_question is not None)
+    original = controller.store.append
+    controller.store.append = Mock(side_effect=OSError('disk unavailable'))
+    controller.answer_question(controller.pending_question['id'], 'morning')
+    controller.store.append = original
+    until(app, lambda: not controller.busy)
+    assert '记录保存失败' in controller.status_text
+
+
+@pytest.mark.parametrize('action', ['cancel', 'switch', 'shutdown', 'expire', 'skip'])
+def test_pending_question_cannot_survive_cancel_switch_exit_or_timeout(controller, app, action):
+    import json
+    provider(controller, [Reply('', [ToolCall('ask1', 'ask_user_question', json.dumps(question()))]), Reply('暂时不安排。')])
+    controller.send('安排一下')
+    until(app, lambda: getattr(controller, 'pending_question', None) is not None or not controller.busy)
+    assert controller.pending_question
+    old = controller.pending_question['id']
+    if action == 'switch':
+        controller.ctx.current_instance_idx = 2
+        controller.account_changed()
+    elif action == 'expire':
+        from unittest.mock import patch
+        with patch('zzz_od.gui.services.chat_controller.time.monotonic', return_value=time.monotonic() + 601):
+            controller._expire_approval()
+    elif action == 'skip':
+        controller.skip_question(old)
+    else:
+        getattr(controller, action)()
+    assert controller.pending_question is None
+    assert not controller.answer_question(old, 'morning', '')
+    until(app, lambda: not controller.busy)
+
+
+def test_web_setting_controls_registration_and_sources_survive_restart(controller, app):
+    from unittest.mock import Mock
+    source = {'id': 'web1', 'url': 'https://example.com/news', 'title': '公告',
+              'published_at': None, 'retrieved_at': '2026-12-04T12:00:00+08:00'}
+    seen = []
+    class Fake:
+        def complete(self, messages, tools, cancel, delta):
+            seen.append([item['function']['name'] for item in tools])
+            if messages[-1]['role'] == 'user' and 'web_search' in seen[-1]:
+                return Reply('', [ToolCall('web1', 'web_search', '{"query":"绝区零 公告"}')])
+            return Reply('查看公告 [web1]')
+    controller._provider_factory = lambda *args: Fake()
+    controller._web_factory = Mock(return_value=SimpleNamespace(sources=[source], execute=Mock(return_value={'ok': True})))
+    controller.save_settings('v4', 'high', 'offline-test-key', web_search=True)
+    controller.send('最新公告')
+    until(app, lambda: not controller.busy)
+    assert 'web_search' in seen[0] and controller.sources == [source]
+    restored = ChatController(controller.ctx, SimpleNamespace(), root=controller.root)
+    try:
+        assert restored.sources == [source]
+    finally:
+        restored.shutdown()
+    controller.save_settings('v4', 'high', web_search=False)
+    controller.send('再聊聊')
+    until(app, lambda: not controller.busy)
+    assert 'web_search' not in seen[-1] and controller.sources == []
+    assert controller._web_factory.call_count == 1
+
+
+def test_selected_answer_does_not_bypass_separate_game_confirmation(controller, app):
+    import json
+    provider(controller, [Reply('', [ToolCall('q', 'ask_user_question', json.dumps(question()))]),
+                          Reply('', [ToolCall('w', 'start_task', '{"app_id":"daily"}')]), Reply('没有执行。')])
+    controller.tools.prepare = Mock(return_value=ToolRequest('start_task', {}, 1, '启动日常', '当前账号'))
+    controller.tools.execute = Mock()
+    controller.send('问我再决定')
+    until(app, lambda: controller.pending_question is not None)
+    controller.answer_question(controller.pending_question['id'], 'morning')
+    until(app, lambda: controller.pending_approval is not None)
+    controller.tools.execute.assert_not_called()
+    controller.approve(controller.pending_approval['id'], False)
+    until(app, lambda: not controller.busy)
+    controller.tools.execute.assert_not_called()
+
+
+def test_tool_round_stream_is_replaced_and_cancellation_still_unblocks(controller, app):
+    waiting = Event()
+    def final(cancel, delta):
+        delta('本轮新正文')
+        waiting.set()
+        cancel.wait(3)
+        raise Cancelled()
+    provider(controller, [Reply('先去查查', [ToolCall('r', 'get_account_state', '{}')]), final])
+    controller.tools.read = Mock(return_value={'ok': True})
+    controller.send('看看任务')
+    until(app, lambda: waiting.is_set() and '本轮新正文' in controller.streaming_text)
+    assert controller.streaming_text == '本轮新正文'
+    controller.cancel()
+    until(app, lambda: not controller.busy)
+
+
+def test_invalid_question_is_returned_as_error_without_showing_a_card(controller, app):
+    provider(controller, [Reply('', [ToolCall('q', 'ask_user_question', '{"question":"x","options":[]}')]), Reply('我重新说明一下。')])
+    controller.send('问我')
+    until(app, lambda: not controller.busy)
+    assert controller.pending_question is None
+    assert controller.messages[-1]['state'] == 'complete'

@@ -5,8 +5,8 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from zzz_od.gui.services.chat_controller import ChatController
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QTextCursor
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QTextCursor
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QPlainTextEdit,
@@ -23,12 +23,16 @@ from qfluentwidgets import (
     PasswordLineEdit,
     PrimaryPushButton,
     PushButton,
+    SwitchButton,
     TextEdit,
     TitleLabel,
     qconfig,
 )
 
 from one_dragon_qt.widgets.base_interface import BaseInterface
+from zzz_od.ai.web_tools import public_url
+from zzz_od.gui.widgets.chat_combo_box import ChatComboBox
+from zzz_od.gui.widgets.chat_question_card import ChatQuestionCard
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_theme import apply_primary_skin, skin_palette
 
@@ -52,7 +56,7 @@ class RemielleChatInterface(BaseInterface):
         notice.setWordWrap(True)
         layout.addWidget(notice)
         row = QHBoxLayout()
-        self.conversation_combo: ComboBox = ComboBox(self)
+        self.conversation_combo: ChatComboBox = ChatComboBox(self)
         self.new_button: PushButton = PushButton('新对话', self)
         self.delete_button: PushButton = PushButton('删除', self)
         self.settings_button: PushButton = PushButton('对话设置', self)
@@ -74,6 +78,16 @@ class RemielleChatInterface(BaseInterface):
         choices.addWidget(BodyLabel('结使化程度', self))
         choices.addWidget(self.intensity_combo, 1)
         settings.addLayout(choices)
+        search = QHBoxLayout()
+        self.web_search_switch: SwitchButton = SwitchButton(self)
+        self.web_search_switch.setOnText('已开启')
+        self.web_search_switch.setOffText('已关闭')
+        search.addWidget(BodyLabel('联网搜索', self))
+        search.addWidget(self.web_search_switch)
+        search_note = CaptionLabel('使用 DeepSeek 搜索与网页读取，按供应商规则计费', self)
+        search_note.setWordWrap(True)
+        search.addWidget(search_note, 1)
+        settings.addLayout(search)
         keys = QHBoxLayout()
         self.key_input: PasswordLineEdit = PasswordLineEdit(self)
         self.key_input.setPlaceholderText('输入 DeepSeek 密钥（留空保留已存密钥）')
@@ -117,6 +131,21 @@ class RemielleChatInterface(BaseInterface):
         self.history_stack.addWidget(self.welcome)
         self.history_stack.addWidget(self.transcript)
         layout.addWidget(self.history_stack, 1)
+        self.sources_card: RemielleCard = RemielleCard(self)
+        sources = QHBoxLayout(self.sources_card)
+        sources.setContentsMargins(12, 6, 12, 6)
+        self.source_label: CaptionLabel = CaptionLabel('检索来源', self)
+        self.source_combo: ChatComboBox = ChatComboBox(self)
+        self.source_combo.setMinimumWidth(100)
+        self.open_source_button: PushButton = PushButton('打开来源', self)
+        sources.addWidget(self.source_label)
+        sources.addWidget(self.source_combo, 1)
+        sources.addWidget(self.open_source_button)
+        layout.addWidget(self.sources_card)
+        self.question_card: ChatQuestionCard = ChatQuestionCard(self)
+        self.question_card.answered.connect(self._answer_question)
+        self.question_card.skipped.connect(controller.skip_question)
+        layout.addWidget(self.question_card)
         self.approval_card: RemielleCard = RemielleCard(self)
         approval = QVBoxLayout(self.approval_card)
         self.approval_title: BodyLabel = BodyLabel(self)
@@ -160,12 +189,16 @@ class RemielleChatInterface(BaseInterface):
         self.stop_button.clicked.connect(controller.cancel)
         self.approve_button.clicked.connect(lambda: self._approve(True))
         self.reject_button.clicked.connect(lambda: self._approve(False))
+        self.open_source_button.clicked.connect(self._open_source)
         controller.changed.connect(self.refresh)
         controller.delta.connect(self._delta)
+        controller.stream_reset.connect(self._reset_stream)
         controller.activity.connect(self.activity_label.setText)
         controller.error.connect(self.activity_label.setText)
         controller.busy_changed.connect(self._busy)
         controller.approval_requested.connect(lambda _: self._approval())
+        controller.question_requested.connect(lambda _: self._question())
+        controller.sources_changed.connect(self._sources)
         qconfig.themeChangedFinished.connect(self._apply_theme)
         self._apply_theme()
         self.refresh()
@@ -178,6 +211,7 @@ class RemielleChatInterface(BaseInterface):
             editor.setStyleSheet(
                 f"QPlainTextEdit {{ background: {palette.panel_top}; color: {palette.text}; "
                 f"border: 1px solid {palette.edge}; border-radius: 8px; padding: 10px; }}")
+        self.question_card.apply_theme()
 
     def on_interface_shown(self) -> None:
         self.controller.reload()
@@ -194,7 +228,8 @@ class RemielleChatInterface(BaseInterface):
 
     def _save_settings(self) -> None:
         key = self.key_input.text().strip() or None
-        if self.controller.save_settings(self.model_combo.currentData(), self.intensity_combo.currentData(), key):
+        if self.controller.save_settings(self.model_combo.currentData(), self.intensity_combo.currentData(), key,
+                                         web_search=self.web_search_switch.isChecked()):
             self.key_input.clear()
             self.refresh()
 
@@ -228,13 +263,47 @@ class RemielleChatInterface(BaseInterface):
             self.approval_details.setPlainText(pending['details'])
             self.approve_button.setEnabled(True)
             self.reject_button.setEnabled(True)
+        self._composer_visibility()
 
     def _busy(self, busy: bool) -> None:
         for widget in (self.conversation_combo, self.new_button, self.delete_button,
-                       self.settings_panel, self.send_button):
+                       self.settings_panel, self.settings_button, self.send_button):
             widget.setEnabled(not busy)
+        if busy:
+            self.settings_panel.hide()
         self.delete_button.setEnabled(not busy and bool(self.controller.conversations))
         self.stop_button.setEnabled(busy)
+
+    def _answer_question(self, request_id: str, choice_id: str | None, text: str) -> None:
+        if not self.controller.answer_question(request_id, choice_id, text):
+            self._question()
+
+    def _question(self) -> None:
+        self.question_card.set_question(self.controller.pending_question)
+        self._composer_visibility()
+
+    def _composer_visibility(self) -> None:
+        """等待交互时由卡片承载输入，保留主输入草稿并让小窗口留出空间。"""
+        self.input.setVisible(self.controller.pending_question is None and self.controller.pending_approval is None)
+
+    def _sources(self) -> None:
+        """仅显示实际工具来源；任意模型正文仍为不可执行的纯文本。"""
+        current = self.source_combo.currentData()
+        self.source_combo.clear()
+        for source in self.controller.sources:
+            if public_url(source.get('url')):
+                self.source_combo.addItem(f"[{source['id']}] {source['title']}", userData=source['url'])
+        count = self.source_combo.count()
+        self.source_label.setText(f'检索来源 · {count}')
+        self.sources_card.setVisible(count > 0)
+        self.open_source_button.setEnabled(count > 0)
+        index = self.source_combo.findData(current)
+        self.source_combo.setCurrentIndex(index if index >= 0 else 0)
+
+    def _open_source(self) -> None:
+        url = self.source_combo.currentData()
+        if public_url(url) and not QDesktopServices.openUrl(QUrl(url)):
+            self.activity_label.setText('无法打开浏览器，可从对话记录复制来源地址。')
 
     def _render_messages(self) -> None:
         texts = []
@@ -242,6 +311,8 @@ class RemielleChatInterface(BaseInterface):
             role = {'user': '你', 'assistant': '蕾米埃尔', 'system': '提示'}.get(message.get('role'), '提示')
             state = {'error': ' · 未完成', 'cancelled': ' · 已取消'}.get(message.get('state'), '')
             texts.append(f"{role}{state}\n{message.get('content', '')}")
+            for source in message.get('sources', []):
+                texts.append(f"来源 [{source['id']}] {source['title']}\n{source['url']}")
         if self._stream:
             texts.append('蕾米埃尔\n' + self._stream)
         self.transcript.setPlainText('\n\n'.join(texts))
@@ -260,6 +331,10 @@ class RemielleChatInterface(BaseInterface):
             self.transcript.insertPlainText(text)
             self.transcript.ensureCursorVisible()
 
+    def _reset_stream(self) -> None:
+        self._stream = ''
+        self._render_messages()
+
     def refresh(self) -> None:
         self._stream = self.controller.streaming_text
         self.conversation_combo.blockSignals(True)
@@ -273,9 +348,12 @@ class RemielleChatInterface(BaseInterface):
         settings = self.controller.settings
         self.model_combo.setCurrentIndex(self.model_combo.findData(settings['model']))
         self.intensity_combo.setCurrentIndex(self.intensity_combo.findData(settings['intensity']))
+        self.web_search_switch.setChecked(settings['web_search'])
         self.key_status.setText('密钥已保存在本机' if settings['has_key'] else '尚未保存密钥')
         self.key_input.clear()
         self.activity_label.setText(self.controller.status_text)
         self._render_messages()
         self._approval()
+        self._question()
+        self._sources()
         self._busy(self.controller.busy)

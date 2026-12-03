@@ -132,6 +132,15 @@
 
 使用与数据说明见 [对话指南](docs/USER_GUIDE.md#与蕾米埃尔对话)；角色书来源与边界见 [AI 模块设计](docs/develop/zzz/remielle_ai.md)。
 
+> **源码开发中**：选项提问、精确查询、联网搜索与网页读取先进入源码验证，尚未包含在 0.31.0 安装包。使用入口、检索计费和取消行为见 [开发功能说明](docs/USER_GUIDE.md#与蕾米埃尔对话)。这批改进完成验收并与后续修复收敛后集中发行。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-ai-tools-dark.png">
+  <img src=".github/image/remielle-ai-tools-light.png" alt="开发源码中的选项提问与检索来源，离线交互演示">
+</picture>
+
+*开发源码界面的离线演示：用户提交回答后继续当前轮，运行任务或保存计划仍需单独确认。*
+
 ### 从源码运行
 
 开发者需另行准备 **Python 3.11 与 uv**。

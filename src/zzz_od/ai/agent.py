@@ -50,16 +50,26 @@ class Agent:
         self.generated: list[dict[str, Any]] = []
 
     def run(self, messages: list[dict[str, Any]], cancel: Event,
-            delta: Callable[[str], None], activity: Callable[[str], None]) -> str:
+            delta: Callable[[str], None], activity: Callable[[str], None],
+            round_started: Callable[[], None] | None = None) -> str:
         """工具结果以 tool 角色续接；同轮重复编号不重复产生副作用。"""
         context = deepcopy(messages)
         self.generated = []
         seen: dict[str, tuple[str, str, dict[str, Any]]] = {}
+        registered = {item['function']['name'] for item in self.tools}
+        once: dict[tuple[str, str], dict[str, Any]] = {}
+        once_names = {'start_task', 'control_task', 'save_schedule', 'delete_schedule', 'ask_user_question'}
+        calls = 0
         for _ in range(8):
             if cancel.is_set():
                 raise Cancelled()
+            if round_started is not None:
+                round_started()
             activity('蕾米埃尔正在想一想…')
             reply = self.provider.complete(context, self.tools, cancel, delta)
+            calls += len(reply.tools)
+            if len(reply.tools) > 8 or calls > 24:
+                raise ProviderError('本轮工具调用已达上限，请先整理已有结果，再继续提出需求')
             assistant: dict[str, Any] = {
                 'role': 'assistant', 'content': reply.content or None,
                 'reasoning_content': reply.reasoning,
@@ -85,8 +95,18 @@ class Agent:
                     except (ValueError, RecursionError):
                         result = {'ok': False, 'error': '工具参数格式无效，请根据工具定义重新生成'}
                     else:
-                        activity('正在核对工具请求…')
-                        result = self.execute(call.name, arguments, cancel)
+                        identity = (call.name, json.dumps(arguments, sort_keys=True, ensure_ascii=False, allow_nan=False))
+                        if call.name not in registered:
+                            result = {'ok': False, 'error': '此工具不在当前允许的列表中，请使用已注册工具'}
+                        elif call.name in once_names and identity in once:
+                            result = once[identity]
+                        else:
+                            activity('正在核对工具请求…')
+                            result = self.execute(call.name, arguments, cancel)
+                            if not isinstance(result, dict):
+                                raise ProviderError('工具没有返回有效结果，本轮已停止')
+                            if call.name in once_names:
+                                once[identity] = result
                     seen[call.id] = (call.name, call.arguments, result)
                 tool = {'role': 'tool', 'tool_call_id': call.id,
                         'content': json.dumps(result, ensure_ascii=False, allow_nan=False)}

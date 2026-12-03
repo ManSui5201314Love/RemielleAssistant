@@ -6,8 +6,9 @@ from unittest.mock import Mock
 
 import pytest
 from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication
-from qfluentwidgets import Theme, setTheme
+from qfluentwidgets import Theme, fontFamilies, setFontFamilies, setTheme
 
 from zzz_od.gui.view.ai.remielle_chat_interface import RemielleChatInterface
 
@@ -17,6 +18,9 @@ class DummyController(QObject):
     delta = Signal(str)
     activity = Signal(str)
     approval_requested = Signal(object)
+    question_requested = Signal(object)
+    sources_changed = Signal()
+    stream_reset = Signal()
     busy_changed = Signal(bool)
     error = Signal(str)
 
@@ -26,12 +30,14 @@ class DummyController(QObject):
         self.messages = []
         self.conversations = [{'id': 'one', 'title': '对话一'}]
         self.current_conversation_id = 'one'
-        self.settings = {'model': 'v4', 'intensity': 'high', 'has_key': False}
+        self.settings = {'model': 'v4', 'intensity': 'high', 'has_key': False, 'web_search': True}
         self.status_text = ''
         self.pending_approval = None
+        self.pending_question = None
+        self.sources = []
         self.streaming_text = ''
         for name in ('send', 'cancel', 'new_conversation', 'select_conversation',
-                     'delete_conversation', 'save_settings', 'delete_key', 'approve', 'reload'):
+                     'delete_conversation', 'save_settings', 'delete_key', 'approve', 'reload', 'answer_question', 'skip_question'):
             setattr(self, name, Mock(return_value=True))
 
 
@@ -56,7 +62,7 @@ def test_settings_and_send_cancel(page) -> None:
         widget.model_combo.setCurrentIndex(1)
         widget.key_input.setText('offline-test-key')
         widget.save_button.click()
-        controller.save_settings.assert_called_with('v4-pro', value, 'offline-test-key')
+        controller.save_settings.assert_called_with('v4-pro', value, 'offline-test-key', web_search=True)
         assert not widget.key_input.text()
     widget.input.setPlainText('查看任务')
     widget.send_button.click()
@@ -171,3 +177,162 @@ def test_expanded_layout_sizes(page, tmp_path) -> None:
             assert widget.send_button.mapTo(widget, widget.send_button.rect().bottomRight()).y() < widget.height()
             assert widget.transcript.height() >= 110
             assert widget.grab().save(str(tmp_path / f'chat-{width}-{theme.value}.png'))
+
+
+def test_question_has_no_default_submission_supports_custom_and_shared_pet(page):
+    from zzz_od.gui.dialog.pet_chat_window import PetChatWindow
+    widget, controller, app = page
+    pending = {'id': 'question1', 'question': '什么时候运行？', 'allow_custom': True, 'options': [
+        {'id': 'morning', 'label': '早晨', 'description': '每天九点'},
+        {'id': 'evening', 'label': '晚上', 'description': '每天八点'}]}
+    controller.pending_question = pending
+    controller.question_requested.emit(pending)
+    card = widget.question_card
+    assert not card.isHidden() and not card.submit_button.isEnabled()
+    card.option_combo.setCurrentIndex(1)
+    assert card.submit_button.isEnabled()
+    controller.answer_question.assert_not_called()
+    card.submit_button.click()
+    controller.answer_question.assert_called_once_with('question1', 'morning', '')
+    pet = PetChatWindow(controller)
+    try:
+        assert pet.page.question_card.question_text.toPlainText() == pending['question']
+        pet.page.question_card.custom_input.setText('下午两点')
+        pet.page.question_card.custom_input.textEdited.emit('下午两点')
+        pet.page.question_card.submit_button.click()
+        controller.answer_question.assert_called_with('question1', None, '下午两点')
+        controller.pending_question = None
+        controller.question_requested.emit(None)
+        assert card.isHidden() and pet.page.question_card.isHidden()
+    finally:
+        pet.close()
+        pet.deleteLater()
+        app.processEvents()
+
+
+def test_source_button_opens_only_actual_tool_results_and_search_toggle_is_saved(page, monkeypatch):
+    widget, controller, _ = page
+    opened = Mock(return_value=True)
+    monkeypatch.setattr('zzz_od.gui.view.ai.remielle_chat_interface.QDesktopServices.openUrl', opened)
+    controller.delta.emit('[伪造来源](file:///private)')
+    assert widget.sources_card.isHidden()
+    controller.sources = [{'id': 'web1', 'title': '<b>官方公告</b>', 'url': 'https://example.com/news',
+                           'published_at': None, 'retrieved_at': '2026-12-04'}]
+    controller.sources_changed.emit()
+    assert not widget.sources_card.isHidden()
+    widget.open_source_button.click()
+    assert opened.call_args.args[0].toString() == 'https://example.com/news'
+    controller.sources[0]['url'] = 'file:///private'
+    controller.sources_changed.emit()
+    widget.open_source_button.click()
+    assert opened.call_count == 1
+    widget.web_search_switch.setChecked(False)
+    widget.save_button.click()
+    assert controller.save_settings.call_args.kwargs['web_search'] is False
+
+
+def test_busy_pet_fits_small_window_with_question_and_sources(page):
+    from zzz_od.gui.dialog.pet_chat_window import PetChatWindow
+    _, controller, app = page
+    controller.busy = True
+    controller.pending_question = {'id': 'q', 'question': '什么时候运行？', 'allow_custom': True,
+                                   'options': [{'id': 'a', 'label': '早晨', 'description': '每天九点'},
+                                               {'id': 'b', 'label': '晚上', 'description': '每天八点'}]}
+    controller.sources = [{'id': 'web1', 'title': '公告', 'url': 'https://example.com/news',
+                           'published_at': None, 'retrieved_at': '2026-12-04'}]
+    pet = PetChatWindow(controller)
+    try:
+        pet.resize(640, 660)
+        pet.show()
+        app.processEvents()
+        assert not pet.page.settings_button.isEnabled()
+        assert pet.page.minimumSizeHint().height() <= pet.page.height()
+        assert pet.page.send_button.mapTo(pet, pet.page.send_button.rect().bottomRight()).y() < pet.height()
+        assert pet.page.transcript.height() >= 110
+    finally:
+        pet.close()
+        pet.deleteLater()
+
+
+def test_stream_reset_keeps_history_but_discards_prior_tool_round_text(page):
+    widget, controller, _ = page
+    controller.messages = [{'role': 'user', 'content': '查询任务', 'state': 'complete'}]
+    controller.changed.emit()
+    controller.delta.emit('先去查查…')
+    controller.stream_reset.emit()
+    controller.delta.emit('最新结果。')
+    assert '查询任务' in widget.transcript.toPlainText()
+    assert '先去查查' not in widget.transcript.toPlainText()
+    assert widget.transcript.toPlainText().count('最新结果。') == 1
+
+
+def test_long_external_titles_and_options_fit_pet_window(page):
+    """网页标题和模型选项不能把桌宠对话窗撑出屏幕。"""
+    from zzz_od.gui.dialog.pet_chat_window import PetChatWindow
+    _, controller, app = page
+    controller.busy = True
+    controller.pending_question = {'id': 'q', 'question': '请选一个时间。', 'allow_custom': True,
+                                   'options': [{'id': 'a', 'label': '早晨' * 40, 'description': '说明' * 100},
+                                               {'id': 'b', 'label': '晚上', 'description': ''}]}
+    controller.sources = [{'id': 'web1', 'title': '很长的网页标题' * 40, 'url': 'https://example.com/news',
+                           'published_at': None, 'retrieved_at': '2026-12-04'}]
+    pet = PetChatWindow(controller)
+    try:
+        pet.resize(640, 660)
+        pet.show()
+        app.processEvents()
+        pet.page.question_card.option_combo.setCurrentIndex(1)
+        app.processEvents()
+        assert pet.width() == 640
+        assert pet.page.minimumSizeHint().width() <= pet.page.width()
+        assert pet.page.question_card.submit_button.mapTo(pet, pet.page.question_card.submit_button.rect().bottomRight()).x() < pet.width()
+        assert pet.page.question_card.option_combo.currentText() == controller.pending_question['options'][0]['label']
+        assert pet.page.question_card.option_combo.toolTip() == controller.pending_question['options'][0]['label']
+        assert controller.sources[0]['title'] in pet.page.source_combo.toolTip()
+    finally:
+        pet.close()
+        pet.deleteLater()
+
+
+def test_small_pet_question_does_not_overlap_with_chinese_font(page):
+    """真实中文字体的行高大于 offscreen 的默认字形，卡片仍需完整容纳。"""
+    from pathlib import Path
+
+    from zzz_od.gui.dialog.pet_chat_window import PetChatWindow
+    _, controller, app = page
+    font_path = Path('C:/Windows/Fonts/msyh.ttc')
+    if not font_path.is_file():
+        pytest.skip('此项检查需要 Windows 中文字体')
+    original_font, original_families = app.font(), fontFamilies()
+    font_id = QFontDatabase.addApplicationFont(str(font_path))
+    setFontFamilies(['Microsoft YaHei', 'Microsoft YaHei UI', 'Segoe UI'])
+    app.setFont(QFont('Microsoft YaHei', 10))
+    controller.busy = True
+    controller.pending_question = {'id': 'q', 'question': '每天什么时候运行日常任务比较合适？', 'allow_custom': True,
+                                   'options': [{'id': 'a', 'label': '早晨 09:00', 'description': '早上运行'},
+                                               {'id': 'b', 'label': '晚上 20:00', 'description': '电脑和小助手需要保持开启。'}]}
+    controller.sources = [{'id': 'web1', 'title': '官方资料', 'url': 'https://example.com/news',
+                           'published_at': None, 'retrieved_at': '2026-12-04'}]
+    pet = PetChatWindow(controller)
+    try:
+        pet.resize(640, 660)
+        pet.show()
+        card = pet.page.question_card
+        card.option_combo.setCurrentIndex(2)
+        pet.page.input.setPlainText('稍后发送的草稿')
+        app.processEvents()
+        assert pet.page.input.isHidden()
+        assert card.question_text.geometry().bottom() < card.option_combo.geometry().top()
+        assert card.description.geometry().bottom() < card.submit_button.geometry().top()
+        assert card.submit_button.geometry().bottom() < card.height()
+        assert pet.page.minimumSizeHint().height() <= pet.page.height()
+        controller.pending_question = None
+        controller.question_requested.emit(None)
+        assert not pet.page.input.isHidden()
+        assert pet.page.input.toPlainText() == '稍后发送的草稿'
+    finally:
+        pet.close()
+        pet.deleteLater()
+        app.setFont(original_font)
+        setFontFamilies(original_families)
+        QFontDatabase.removeApplicationFont(font_id)

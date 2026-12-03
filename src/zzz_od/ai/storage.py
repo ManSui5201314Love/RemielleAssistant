@@ -18,6 +18,7 @@ from one_dragon.base.config.yaml_config import YamlConfig
 from one_dragon.base.config.yaml_operator import invalidate_cache
 from one_dragon.utils.file_lock import file_lock
 from zzz_od.ai.provider import INTENSITIES, MODELS
+from zzz_od.ai.web_tools import validate_sources
 
 
 def atomic_write(path: Path, content: bytes) -> None:
@@ -42,14 +43,20 @@ class ChatSettings(YamlConfig):
         self.path: Path = path
         self.model: str = 'v4'
         self.intensity: str = 'high'
+        self.web_search: bool = True
         self.load_error: str = ''
         try:
             if path.exists():
                 data = yaml.safe_load(path.read_text(encoding='utf-8'))
-                if not isinstance(data, dict) or set(data) != {'version', 'model', 'intensity'} or data['version'] != 1:
+                if (not isinstance(data, dict) or type(data.get('version')) is not int
+                        or data['version'] not in {1, 2}
+                        or set(data) != ({'version', 'model', 'intensity'} if data['version'] == 1
+                                         else {'version', 'model', 'intensity', 'web_search'})
+                        or type(data.get('web_search', True)) is not bool):
                     raise ValueError('对话配置格式无效')
                 self.validate(data['model'], data['intensity'])
                 self.model, self.intensity = data['model'], data['intensity']
+                self.web_search = data.get('web_search', True)
         except (OSError, UnicodeError, ValueError, TypeError, yaml.YAMLError) as error:
             self.load_error = f'对话设置无法读取，原文件已保留：{error}'
 
@@ -59,14 +66,19 @@ class ChatSettings(YamlConfig):
         if not isinstance(model, str) or model not in MODELS or not isinstance(intensity, str) or intensity not in INTENSITIES:
             raise ValueError('请选择有效的模型与结使化程度')
 
-    def save(self, model: str, intensity: str) -> None:
+    def save(self, model: str, intensity: str, web_search: bool | None = None) -> None:
         """整体保存选项，不把密钥混入 YAML。"""
         self.validate(model, intensity)
+        search = self.web_search if web_search is None else web_search
+        if type(search) is not bool:
+            raise ValueError('联网搜索必须为开关值')
         if self.load_error:
             raise ValueError(self.load_error)
         with file_lock(self.path.with_suffix('.lock')):
-            atomic_write(self.path, yaml.safe_dump({'version': 1, 'model': model, 'intensity': intensity}).encode('utf-8'))
+            atomic_write(self.path, yaml.safe_dump({'version': 2, 'model': model, 'intensity': intensity,
+                                                   'web_search': search}).encode('utf-8'))
         self.model, self.intensity = model, intensity
+        self.web_search = search
         invalidate_cache(str(self.path))
 
 
@@ -164,6 +176,8 @@ class ConversationStore:
                         or message.get('state') not in {'complete', 'error', 'cancelled'}
                         or not isinstance(message.get('content'), str) or len(message['content']) > 120_000):
                     raise ValueError('会话消息格式无效')
+                if 'sources' in message:
+                    validate_sources(message['sources'])
             turns = data.get('protocol_turns', [])
             if not isinstance(turns, list):
                 raise ValueError('会话续接格式无效')
@@ -258,9 +272,10 @@ class ConversationStore:
             raise ValueError('对话续接没有完整答案')
 
     def complete(self, account: int, conversation_id: str, user_index: int, content: str,
-                 exchange: list[dict[str, Any]]) -> None:
+                 exchange: list[dict[str, Any]], sources: list[dict[str, Any]] | None = None) -> None:
         """加密完整协议；推理不进入可见历史、YAML 或日志。"""
         self._validate_exchange(exchange)
+        validate_sources([] if sources is None else sources)
         if exchange[-1]['content'] != content or len(content) > 120_000:
             raise ValueError('对话答案与续接协议不一致')
         try:
@@ -278,7 +293,10 @@ class ConversationStore:
                     or any(item['role'] != 'system' for item in messages[user_index + 1:])
                     or len(messages) >= 2000):
                 raise ValueError('会话已变化或记录已满，原记录已保留')
-            messages.append({'role': 'assistant', 'content': content, 'state': 'complete'})
+            answer = {'role': 'assistant', 'content': content, 'state': 'complete'}
+            if sources:
+                answer['sources'] = [dict(source) for source in sources]
+            messages.append(answer)
             data.setdefault('protocol_turns', []).append(
                 {'start': user_index, 'through': len(messages) - 1, 'data': sealed})
             self._write(path, data)

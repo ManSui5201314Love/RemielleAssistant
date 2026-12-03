@@ -132,3 +132,32 @@ def test_schedule_confirmation_describes_existing_skip_policy(tools):
         ScheduleTask(id='p1', name='日常', instance_idx=1, app_id='daily', busy_policy='skip')]
     request = tools.prepare('save_schedule', {'id': 'p1', 'name': '日常', 'app_id': 'daily', 'time': '15:00'}, 1)
     assert '忙碌时跳过' in request.details
+
+
+def test_task_search_and_summary_do_not_include_full_state(tools):
+    summary = tools.read('get_account_state', {'section': 'summary'}, 1)
+    assert 'runtime' in summary and 'applications' not in summary and 'schedules' not in summary
+    result = tools.read('list_tasks', {'query': '每日', 'limit': 1}, 1)
+    assert result['ok'] and result['total'] == 2 and result['next_offset'] == 1
+    second = tools.read('list_tasks', {'query': '每日', 'limit': 1, 'offset': 1}, 1)
+    assert second['items'][0]['id'] != result['items'][0]['id'] and second['next_offset'] is None
+    assert tools.read('list_tasks', {'app_id': 'daily'}, 1)['items'][0]['name'] == '每日'
+
+
+def test_schedules_and_history_filter_current_account_and_bound_fields(tools):
+    tools.schedules.service.tasks = [
+        ScheduleTask(id='p1', name='日常', instance_idx=1, app_id='daily'),
+        ScheduleTask(id='p2', name='私人计划', instance_idx=2, app_id='daily')]
+    result = tools.read('list_schedules', {'query': '日常'}, 1)
+    assert result['total'] == 1 and result['items'][0]['id'] == 'p1'
+    assert tools.read('list_schedules', {'id': 'p2'}, 1)['items'] == []
+    tools.ctx.execution_history.snapshot = lambda: [
+        {'id': 'h1', 'instance_idx': 1, 'app_id': 'daily', 'state': 'failed', 'private': 'cookie'},
+        {'id': 'h2', 'instance_idx': 2, 'app_id': 'daily', 'state': 'completed'}]
+    history = tools.read('get_execution_history', {'state': 'failed', 'limit': 1}, 1)
+    assert history['total'] == 1 and history['items'][0]['id'] == 'h1'
+    assert 'cookie' not in str(history) and 'private' not in str(history)
+    with pytest.raises(ValueError):
+        tools.read('list_tasks', {'limit': True}, 1)
+    with pytest.raises(ValueError):
+        tools.read('list_tasks', {'instance_idx': 2}, 1)

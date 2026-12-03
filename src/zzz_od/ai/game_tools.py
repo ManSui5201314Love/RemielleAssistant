@@ -41,7 +41,8 @@ def _definition(name: str, description: str, properties: dict[str, Any],
 
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
-    _definition('get_account_state', '读取当前账号、任务完成记录、估算电量、实际运行状态、计划与最近执行结果；均是本地记录，不是实时游戏接口。', {}, []),
+    _definition('get_account_state', '读取当前账号的本地记录。只需运行概况时选 summary/runtime，查电量选 energy；不传 section 保留完整快照。任务、计划、历史优先使用对应分页查询工具。', {
+        'section': {'type': 'string', 'enum': ['all', 'summary', 'runtime', 'energy']}}, []),
     _definition('get_run_result', '查询此前 start_task 返回的 request_id 的真实结果；accepted 不等于 completed。', {'request_id': {'type': 'string'}}, ['request_id']),
     _definition('start_task', '为当前账号启动 app_id 对应的任务；one_dragon 表示整套每日流程。需用户确认，程序互斥忙碌时不会插队。', {'app_id': {'type': 'string'}}, ['app_id']),
     _definition('control_task', '暂停、继续或停止指定 run_id 的当前账号任务。先读取最新运行身份。需用户确认，不能控制过期或其他账号的运行。', {
@@ -56,6 +57,20 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     }, ['name', 'app_id', 'time']),
     _definition('delete_schedule', '删除当前账号的指定计划，需用户确认。不会停止已经运行的任务。', {'id': {'type': 'string'}}, ['id']),
 ]
+
+_PAGING: dict[str, Any] = {'offset': {'type': 'integer', 'minimum': 0, 'maximum': 2000},
+                           'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}}
+TOOL_DEFINITIONS.extend([
+    _definition('list_tasks', '查询当前账号可运行任务及其真实 app_id、本地完成记录。可按名称或 id 搜索；用 app_id 精确查询。返回 next_offset 时可继续翻页。', {
+        'query': {'type': 'string'}, 'app_id': {'type': 'string'}, **_PAGING}, []),
+    _definition('list_schedules', '分页查看当前账号定时计划、启用状态、忙碌策略与下次时间。可按名称搜索或用 id 精确查计划；其他账号的计划不可见。', {
+        'query': {'type': 'string'}, 'id': {'type': 'string'}, **_PAGING}, []),
+    _definition('get_execution_history', '分页查询当前账号真实执行报告，按 app_id 或结果筛选；失败时核对 status，不把本地旧记录当作当前运行状态。', {
+        'app_id': {'type': 'string'},
+        'state': {'type': 'string', 'enum': ['running', 'completed', 'failed', 'stopped', 'not_started', 'interrupted']},
+        **_PAGING}, []),
+])
+READ_TOOL_NAMES: frozenset[str] = frozenset({'get_account_state', 'get_run_result', 'list_tasks', 'list_schedules', 'get_execution_history'})
 
 
 @dataclass(slots=True)
@@ -112,6 +127,8 @@ class GameTools:
                 raise ValueError(f'{key} 必须是长度不超过 200 的非空文本')
             if kind == 'boolean' and type(value) is not bool:
                 raise ValueError(f'{key} 必须是开关值')
+            if kind == 'integer' and (type(value) is not int or not field['minimum'] <= value <= field['maximum']):
+                raise ValueError(f'{key} 必须是 {field["minimum"]} 至 {field["maximum"]} 的整数')
             if kind == 'array' and (not isinstance(value, list) or len(value) > 7 or any(type(day) is not int or day < 1 or day > 7 for day in value)):
                 raise ValueError('星期必须是 1 到 7 的整数列表')
             if 'enum' in field and value not in field['enum']:
@@ -122,7 +139,9 @@ class GameTools:
         self.validate(name, arguments)
         self._account(account)
         if name == 'get_account_state':
-            return self.snapshot(account)
+            return self.snapshot(account, arguments.get('section', 'all'))
+        if name in {'list_tasks', 'list_schedules', 'get_execution_history'}:
+            return self._query(name, arguments, account)
         if name != 'get_run_result':
             raise ValueError('写操作必须先经过确认')
         entry = self._runs.get(arguments['request_id'])
@@ -145,30 +164,73 @@ class GameTools:
         return {'ok': True, 'state': state,
                 'success': success, 'run_id': result.run_id, 'report_id': result.report_id}
 
-    def snapshot(self, account: int) -> dict[str, Any]:
+    def _applications(self, account: int) -> list[dict[str, Any]]:
+        """只暴露可独立运行的任务及有限记录，不读取整份配置。"""
+        if not self.ctx.ready_for_application:
+            raise ValueError('应用尚未初始化完成，请稍后查询任务')
+        run = self.ctx.run_context
+        group = self.ctx.app_group_manager.get_one_dragon_group_config(account)
+        enabled = {item.app_id: item.enabled for item in group.app_list}
+        values = []
+        for app_id in dict.fromkeys([ONE_DRAGON_APP_ID, *run.standalone_apps]):
+            record = run.get_run_record(app_id, account)
+            values.append({'id': app_id, 'name': run.get_application_name(app_id),
+                           'enabled_in_daily': enabled.get(app_id, False),
+                           'record_status': record.run_status_under_now if record else None,
+                           'last_run_at': record.run_time_float if record else None})
+        return values
+
+    def _schedules(self, account: int) -> list[dict[str, Any]]:
+        """计划以当前账号为边界，编辑前可精确读取策略与时间。"""
+        return [{**{key: asdict(task)[key] for key in ('id', 'name', 'app_id', 'enabled', 'repeat', 'time',
+                                                       'weekdays', 'date', 'last_status', 'busy_policy')},
+                 'next_run': self._next_run(task)}
+                for task in self.schedules.service.tasks if task.instance_idx == account]
+
+    def _query(self, name: str, arguments: dict[str, Any], account: int) -> dict[str, Any]:
+        """先按账号及条件筛选，再分页；空列表是有效结果，读取失败由调用层明确报告。"""
+        value: dict[str, Any] = {'ok': True, 'account': {'index': account, 'name': self._account(account)},
+                                 'observed_at': datetime.now().astimezone().isoformat(), 'source': '本地记录，非实时游戏接口'}
+        if name == 'list_tasks':
+            items = self._applications(account)
+            value['record_status_meaning'] = {'0': '待运行', '1': '已完成', '2': '失败', '3': '运行中'}
+            if 'app_id' in arguments:
+                items = [item for item in items if item['id'] == arguments['app_id']]
+        elif name == 'list_schedules':
+            items = self._schedules(account)
+            value['note'] = '电脑本地时间；电脑和应用需要保持运行'
+            if 'id' in arguments:
+                items = [item for item in items if item['id'] == arguments['id']]
+        else:
+            items = [{key: item.get(key) for key in ('id', 'app_id', 'state', 'status', 'started_at', 'finished_at')}
+                     for item in self.ctx.execution_history.snapshot() if item.get('instance_idx') == account
+                     and all(item.get(key) == arguments[key] for key in ('app_id', 'state') if key in arguments)]
+            if self.ctx.execution_history.error:
+                value['warning'] = '报告暂时无法刷新，返回的是最后已知记录'
+        if 'query' in arguments:
+            query = arguments['query'].casefold()
+            items = [item for item in items if query in f'{item["id"]} {item["name"]}'.casefold()]
+        start, limit = arguments.get('offset', 0), arguments.get('limit', 10)
+        value.update(items=items[start:start + limit], total=len(items),
+                     next_offset=start + limit if start + limit < len(items) else None)
+        return value
+
+    def snapshot(self, account: int, section: str = 'all') -> dict[str, Any]:
         """任务、电量与计划独立读取，部分不可用时不编造默认成功状态。"""
         name = self._account(account)
         value: dict[str, Any] = {'ok': True, 'account': {'index': account, 'name': name},
                                  'observed_at': datetime.now().astimezone().isoformat(),
                                  'runtime': self.ctx.run_context.execution_snapshot(),
                                  'ready': self.ctx.ready_for_application}
-        if not self.ctx.ready_for_application:
+        if not self.ctx.ready_for_application or section in {'summary', 'runtime'}:
             return value
         run = self.ctx.run_context
-        try:
-            group = self.ctx.app_group_manager.get_one_dragon_group_config(account)
-            enabled = {item.app_id: item.enabled for item in group.app_list}
-            applications = []
-            for app_id in dict.fromkeys([ONE_DRAGON_APP_ID, *run.standalone_apps]):
-                record = run.get_run_record(app_id, account)
-                applications.append({'id': app_id, 'name': run.get_application_name(app_id),
-                                     'enabled_in_daily': enabled.get(app_id, False),
-                                     'record_status': record.run_status_under_now if record else None,
-                                     'last_run_at': record.run_time_float if record else None})
-            value['applications'] = applications
-            value['record_status_meaning'] = {'0': '待运行', '1': '已完成', '2': '失败', '3': '运行中'}
-        except Exception:
-            value['applications_error'] = '任务记录暂不可用，请在任务页面检查配置'
+        if section == 'all':
+            try:
+                value['applications'] = self._applications(account)
+                value['record_status_meaning'] = {'0': '待运行', '1': '已完成', '2': '失败', '3': '运行中'}
+            except Exception:
+                value['applications_error'] = '任务记录暂不可用，请在任务页面检查配置'
         try:
             charge = run.get_run_record('charge_plan', account)
             estimated = charge.get_estimated_charge_power() if charge is not None else -1
@@ -177,12 +239,10 @@ class GameTools:
                                'recorded_at': charge.charge_power_snapshot[1] if charge is not None else None}
         except Exception:
             value['energy'] = {'estimated': None, 'source': '电量记录暂不可用'}
+        if section == 'energy':
+            return value
         try:
-            value['schedules'] = [
-                {**{key: asdict(task)[key] for key in ('id', 'name', 'app_id', 'enabled', 'repeat', 'time', 'weekdays', 'date', 'last_status')},
-                 'next_run': self._next_run(task)}
-                for task in self.schedules.service.tasks if task.instance_idx == account
-            ]
+            value['schedules'] = self._schedules(account)
             value['schedule_note'] = '电脑本地时间；电脑和应用需要保持运行'
         except Exception:
             value['schedules_error'] = '定时计划暂不可用，请在定时计划页面检查'

@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from concurrent.futures import Future, TimeoutError
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from threading import Event, Thread
 from typing import TYPE_CHECKING, Any
@@ -14,10 +15,22 @@ from PySide6.QtCore import QCoreApplication, QObject, Qt, QThread, QTimer, Signa
 from one_dragon.utils.log_utils import log
 from one_dragon.utils.os_utils import get_work_dir
 from zzz_od.ai.agent import Agent
-from zzz_od.ai.game_tools import TOOL_DEFINITIONS, GameTools, ToolRequest
+from zzz_od.ai.game_tools import (
+    READ_TOOL_NAMES,
+    TOOL_DEFINITIONS,
+    GameTools,
+    ToolRequest,
+)
+from zzz_od.ai.interaction_tools import QUESTION_TOOL_DEFINITION, Question
 from zzz_od.ai.persona import system_prompt
 from zzz_od.ai.provider import Cancelled, DeepSeekProvider, ProviderError
 from zzz_od.ai.storage import ChatSettings, ConversationStore, SecretStore
+from zzz_od.ai.web_tools import (
+    WEB_TOOL_DEFINITIONS,
+    WEB_TOOL_NAMES,
+    WebTools,
+    validate_sources,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -36,6 +49,8 @@ class Turn:
     user_index: int
     cancel: Event = field(default_factory=Event)
     partial: str = ''
+    sources: list[dict[str, Any]] = field(default_factory=list)
+    save_warning: str = ''
 
 
 @dataclass(slots=True)
@@ -53,18 +68,24 @@ class ChatController(QObject):
 
     changed = Signal()
     delta = Signal(str)
+    stream_reset = Signal()
     activity = Signal(str)
     approval_requested = Signal(object)
+    question_requested = Signal(object)
+    sources_changed = Signal()
     busy_changed = Signal(bool)
     error = Signal(str)
     _stream = Signal(object, str)
+    _round_started = Signal(object)
     _progress = Signal(object, str)
     _finished = Signal(object, str, str, str, object)
     _tool = Signal(object)
+    _web_sources = Signal(object, object)
 
     def __init__(self, ctx: ZContext, schedules: ScheduleController,
                  parent: QObject | None = None, root: Path | None = None,
-                 provider_factory: Callable[..., Any] | None = None) -> None:
+                 provider_factory: Callable[..., Any] | None = None,
+                 web_factory: Callable[..., WebTools] | None = None) -> None:
         app = QCoreApplication.instance()
         if app is None or QThread.currentThread() != app.thread():
             raise RuntimeError('对话控制器必须在 Qt 主线程创建')
@@ -76,19 +97,22 @@ class ChatController(QObject):
         self.store: ConversationStore = ConversationStore(self.root / 'ai' / 'conversations')
         self.tools: GameTools = GameTools(ctx, schedules)
         self._provider_factory: Callable[..., Any] = provider_factory or DeepSeekProvider
+        self._web_factory: Callable[..., WebTools] = web_factory or WebTools
         self._account: int = ctx.current_instance_idx
         self._turn: Turn | None = None
         self._thread: Thread | None = None
         self._closed: Event = Event()
-        self._pending: tuple[str, Invocation, ToolRequest, float] | None = None
+        self._pending: tuple[str, Invocation, ToolRequest | Question, float] | None = None
         self.current_conversation_id: str = ''
         self.messages: list[dict[str, Any]] = []
         self.conversations: list[dict[str, Any]] = []
         self.status_text: str = self.config.load_error or '来，今天想聊些什么？'
         self._stream.connect(self._on_stream, Qt.ConnectionType.QueuedConnection)
+        self._round_started.connect(self._on_round_started, Qt.ConnectionType.QueuedConnection)
         self._progress.connect(self._on_progress, Qt.ConnectionType.QueuedConnection)
         self._finished.connect(self._on_finished, Qt.ConnectionType.QueuedConnection)
         self._tool.connect(self._on_tool, Qt.ConnectionType.QueuedConnection)
+        self._web_sources.connect(self._on_sources, Qt.ConnectionType.QueuedConnection)
         self._timer: QTimer = QTimer(self)
         self._timer.setInterval(500)
         self._timer.timeout.connect(self._expire_approval)
@@ -111,11 +135,28 @@ class ChatController(QObject):
     def settings(self) -> dict[str, Any]:
         """只提供是否存在密钥，界面永远拿不到原值。"""
         return {'model': self.config.model, 'intensity': self.config.intensity,
-                'has_key': self.secrets.path.is_file()}
+                'web_search': self.config.web_search, 'has_key': self.secrets.path.is_file()}
+
+    @property
+    def sources(self) -> list[dict[str, Any]]:
+        """只显示当前轮或最新一条回复的真实联网来源。"""
+        turn = self._turn
+        if turn is not None and turn.account == self._account and turn.conversation_id == self.current_conversation_id:
+            return [dict(source) for source in turn.sources]
+        message = next((item for item in reversed(self.messages) if item['role'] == 'assistant'), {})
+        return [dict(source) for source in message.get('sources', [])]
+
+    @property
+    def pending_question(self) -> dict[str, Any] | None:
+        """主窗口和桌宠恢复同一张提问卡，不创建第二个等待任务。"""
+        pending = self._pending
+        if pending is None or not isinstance(pending[2], Question):
+            return None
+        return {'id': pending[0], **pending[2].snapshot()}
 
     @property
     def pending_approval(self) -> dict[str, str] | None:
-        if self._pending is None:
+        if self._pending is None or not isinstance(self._pending[2], ToolRequest):
             return None
         request_id, _, request, _ = self._pending
         return {'id': request_id, 'title': request.title, 'details': request.details}
@@ -202,16 +243,19 @@ class ChatController(QObject):
         self.messages = []
         self.reload()
 
-    def save_settings(self, model: str, intensity: str, key: str | None = None) -> bool:
+    def save_settings(self, model: str, intensity: str, key: str | None = None,
+                      web_search: bool | None = None) -> bool:
         if not self._idle():
             return False
         try:
             self.config.validate(model, intensity)
+            if web_search is not None and type(web_search) is not bool:
+                raise ValueError('联网搜索必须为开关值')
             if self.config.load_error:
                 raise ValueError(self.config.load_error)
             if key is not None:
                 self.secrets.save(key)
-            self.config.save(model, intensity)
+            self.config.save(model, intensity, web_search=web_search)
         except (ValueError, OSError) as error:
             self._fail(str(error))
             return False
@@ -243,8 +287,11 @@ class ChatController(QObject):
         try:
             if self.config.load_error:
                 raise ValueError(self.config.load_error)
-            provider = self._provider_factory(self.secrets.read(), self.config.model, self.config.intensity)
-            prompt = system_prompt()
+            key = self.secrets.read()
+            provider = self._provider_factory(key, self.config.model, self.config.intensity)
+            web = self._web_factory(key) if self.config.web_search else None
+            prompt = system_prompt() + (f'\n当前电脑时间：{datetime.now().astimezone().isoformat()}。'
+                                        f'联网搜索：{"已开启" if web is not None else "已关闭，不能声称已联网核实"}。')
             if not self.current_conversation_id:
                 self.current_conversation_id = self.store.create(self._account)['id']
             user_index, history = self.store.begin(self._account, self.current_conversation_id, text.strip())
@@ -257,19 +304,32 @@ class ChatController(QObject):
         self.status_text = '蕾米埃尔正在想一想…'
         self.reload()
         self.busy_changed.emit(True)
-        self._thread = Thread(target=self._run, args=(turn, provider, context), name='remielle-chat', daemon=True)
+        self._thread = Thread(target=self._run, args=(turn, provider, context, web), name='remielle-chat', daemon=True)
         self._thread.start()
         return True
 
-    def _run(self, turn: Turn, provider: Any, context: list[dict[str, Any]]) -> None:
+    def _run(self, turn: Turn, provider: Any, context: list[dict[str, Any]], web: WebTools | None) -> None:
         """后台只访问本轮上下文，存储与 UI 状态统一回到主线程落地。"""
         content, state, message = '', 'complete', ''
         exchange: list[dict[str, Any]] = []
         try:
-            agent = Agent(provider, lambda name, args, cancel: self._invoke(turn, name, args), TOOL_DEFINITIONS)
+            definitions = [*TOOL_DEFINITIONS, QUESTION_TOOL_DEFINITION, *(WEB_TOOL_DEFINITIONS if web is not None else [])]
+
+            def execute(name: str, arguments: dict[str, Any], cancel: Event) -> dict[str, Any]:
+                if name in WEB_TOOL_NAMES:
+                    if web is None:
+                        return {'ok': False, 'error': '联网搜索已关闭，请由用户在对话设置中开启'}
+                    self._emit(self._progress, turn, '正在搜索公开资料…' if name == 'web_search' else '正在读取网页正文…')
+                    result = web.execute(name, arguments, cancel)
+                    self._emit(self._web_sources, turn, web.sources)
+                    return result
+                return self._invoke(turn, name, arguments)
+
+            agent = Agent(provider, execute, definitions)
             content = agent.run(context, turn.cancel,
                                 lambda text: self._emit(self._stream, turn, text),
-                                lambda text: self._emit(self._progress, turn, text))
+                                lambda text: self._emit(self._progress, turn, text),
+                                lambda: self._emit(self._round_started, turn))
             if turn.cancel.is_set():
                 raise Cancelled()
             exchange = [context[-1], *agent.generated]
@@ -307,26 +367,59 @@ class ChatController(QObject):
         if turn.account == self._account and turn.conversation_id == self.current_conversation_id:
             self.delta.emit(text)
 
+    @Slot(object)
+    def _on_round_started(self, turn: Turn) -> None:
+        """清除前一工具轮的临时正文，避免多轮回复被错误拼接。"""
+        if self._active(turn):
+            turn.partial = ''
+            self.stream_reset.emit()
+
     @Slot(object, str)
     def _on_progress(self, turn: Turn, text: str) -> None:
         if self._turn is turn and not turn.cancel.is_set() and turn.account == self._account:
             self.status_text = text
             self.activity.emit(text)
 
+    @Slot(object, object)
+    def _on_sources(self, turn: Turn, sources: list[dict[str, Any]]) -> None:
+        """来源经执行边界返回后才进入 UI，不接受回复正文里的任意链接。"""
+        if not self._active(turn):
+            return
+        try:
+            validate_sources(sources)
+        except ValueError:
+            self._fail('检索来源格式无效，未加入来源列表')
+            return
+        turn.sources = [dict(source) for source in sources]
+        self.sources_changed.emit()
+
+    def _active(self, turn: Turn) -> bool:
+        """提交答案、确认和异步结果共用账号与轮次检查。"""
+        return (not self._closed.is_set() and self._turn is turn and not turn.cancel.is_set()
+                and turn.account == self._account == self.ctx.current_instance_idx
+                and turn.conversation_id == self.current_conversation_id)
+
     @Slot(object)
     def _on_tool(self, invocation: Invocation) -> None:
         turn = invocation.turn
-        if self._closed.is_set() or self._turn is not turn or turn.cancel.is_set() or turn.account != self._account:
+        if not self._active(turn):
             invocation.result.set_result({'ok': False, 'state': 'cancelled'})
             return
         try:
-            if invocation.name in {'get_account_state', 'get_run_result'}:
+            if invocation.name in READ_TOOL_NAMES:
                 self.status_text = '正在查看当前账号的本地记录…'
                 self.activity.emit(self.status_text)
                 invocation.result.set_result(self.tools.read(invocation.name, invocation.arguments, turn.account))
                 return
             if self._pending is not None:
                 raise ValueError('已有一个待确认请求，不能同时执行新的操作')
+            if invocation.name == 'ask_user_question':
+                question = Question.parse(invocation.arguments)
+                self._pending = (uuid4().hex, invocation, question, time.monotonic() + 600)
+                self.status_text = '有件事想听听你的决定。选好后点「提交回答」，也可以跳过。'
+                self.activity.emit(self.status_text)
+                self.question_requested.emit(self.pending_question)
+                return
             request = self.tools.prepare(invocation.name, invocation.arguments, turn.account)
             self._pending = (uuid4().hex, invocation, request, time.monotonic() + 300)
             self.status_text = '操作已准备好，等你确认。'
@@ -340,15 +433,14 @@ class ChatController(QObject):
 
     def approve(self, request_id: str, accepted: bool) -> None:
         """明确确认具体操作；旧卡、双击和取消后的确认均不产生副作用。"""
-        if self._pending is None or self._pending[0] != request_id:
+        if self._pending is None or self._pending[0] != request_id or not isinstance(self._pending[2], ToolRequest):
             return
         _, invocation, request, deadline = self._pending
         self._pending = None
         self.approval_requested.emit(None)
         if invocation.result.done():
             return
-        if (not accepted or self._closed.is_set() or invocation.turn.cancel.is_set()
-                or self._turn is not invocation.turn or time.monotonic() > deadline):
+        if not accepted or not self._active(invocation.turn) or time.monotonic() >= deadline:
             result = {'ok': False, 'state': 'declined', 'message': '用户未确认，此操作没有执行。不要自行重复请求此操作。'}
         else:
             try:
@@ -363,20 +455,74 @@ class ChatController(QObject):
                               f'{request.title}\n{request.details}\n结果：{self.tools.describe_result(result)}')
         except (ValueError, OSError):
             # 操作已经产生真实结果，不能因为审计写失败而让模型再次执行。
-            self._fail('操作结果已返回，但本地对话记录写入失败，请检查磁盘；不要重复执行此操作')
+            invocation.turn.save_warning = '操作结果已返回，但本地对话记录写入失败，请检查磁盘；不要重复执行此操作'
+            self._fail(invocation.turn.save_warning)
         invocation.result.set_result(result)
+
+    def answer_question(self, request_id: str, choice_id: str | None, text: str = '') -> bool:
+        """只在明确提交后续接 Agent；无效输入保留卡片，旧卡和重复提交无效。"""
+        pending = self._pending
+        if pending is None or pending[0] != request_id or not isinstance(pending[2], Question):
+            return False
+        if not self._active(pending[1].turn) or time.monotonic() >= pending[3]:
+            self._resolve_question(request_id, {'ok': False, 'state': 'expired', 'message': '提问已失效，不要自动重新提问'})
+            return False
+        try:
+            result = pending[2].answer(choice_id, text)
+        except ValueError as error:
+            self._fail(str(error))
+            return False
+        self._resolve_question(request_id, result)
+        return True
+
+    def skip_question(self, request_id: str) -> None:
+        """跳过不是默认答案，也不授权后续操作。"""
+        self._resolve_question(request_id, {'ok': False, 'state': 'skipped',
+                                           'message': '用户跳过本次提问，不要猜测答案或重复提出同一个问题'})
+
+    def _resolve_question(self, request_id: str, result: dict[str, Any]) -> None:
+        """先解除唯一等待，再保存可见记录并唤醒工作线程。"""
+        pending = self._pending
+        if pending is None or pending[0] != request_id or not isinstance(pending[2], Question):
+            return
+        _, invocation, question, _ = pending
+        self._pending = None
+        self.question_requested.emit(None)
+        if invocation.result.done():
+            return
+        try:
+            answer = result.get('answer', result.get('message', '未回答'))
+            self.store.append(invocation.turn.account, invocation.turn.conversation_id, 'system',
+                              f'蕾米埃尔提问：{question.question}\n你的回答：{answer}')
+        except (ValueError, OSError):
+            invocation.turn.save_warning = '回答已提交，但本地记录保存失败，请检查磁盘；无需重复提交'
+            self._fail(invocation.turn.save_warning)
+        invocation.result.set_result(result)
+        self.status_text = '收到，接着想一想…' if result.get('ok') else '这次先不作选择，我会保留未知的部分。'
+        self.activity.emit(self.status_text)
+        if self._active(invocation.turn):
+            self.reload()
+
+    def _dismiss_pending(self, state: str) -> None:
+        """取消、超时与退出使用同一收尾路径。"""
+        if self._pending is None:
+            return
+        if isinstance(self._pending[2], Question):
+            self._resolve_question(self._pending[0], {'ok': False, 'state': state,
+                                                     'message': '提问已超时或取消，没有选择任何答案；不要自动重复提问'})
+        else:
+            self.approve(self._pending[0], False)
 
     def _expire_approval(self) -> None:
         if self._pending is not None and time.monotonic() >= self._pending[3]:
-            self.approve(self._pending[0], False)
+            self._dismiss_pending('expired')
 
     def cancel(self) -> None:
         """停止生成和待确认请求，不隐式停止另一个系统中的游戏运行。"""
         if self._turn is None:
             return
         self._turn.cancel.set()
-        if self._pending is not None:
-            self.approve(self._pending[0], False)
+        self._dismiss_pending('cancelled')
         self.status_text = '正在停止生成…已启动的游戏任务不会因此停止。'
         self.activity.emit(self.status_text)
 
@@ -387,13 +533,12 @@ class ChatController(QObject):
             return
         if turn.cancel.is_set():
             state, message = 'cancelled', '本轮生成已停止；已确认启动的游戏任务继续运行。'
-        if self._pending is not None:
-            self.approve(self._pending[0], False)
+        self._dismiss_pending('cancelled')
         self._turn = None
         self._thread = None
         try:
             if state == 'complete':
-                self.store.complete(turn.account, turn.conversation_id, turn.user_index, content, exchange)
+                self.store.complete(turn.account, turn.conversation_id, turn.user_index, content, exchange, sources=turn.sources)
             else:
                 self.store.append(turn.account, turn.conversation_id, 'assistant', turn.partial or message, state)
             if message and turn.partial:
@@ -406,7 +551,7 @@ class ChatController(QObject):
                 self.changed.emit()
         else:
             self.reload()
-        self.status_text = message or '我在，接着说吧。'
+        self.status_text = message or turn.save_warning or '我在，接着说吧。'
         self.busy_changed.emit(False)
         self.activity.emit(self.status_text)
         if state == 'error':
