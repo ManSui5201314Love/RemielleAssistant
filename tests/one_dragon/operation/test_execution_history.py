@@ -6,12 +6,16 @@ import pytest
 from one_dragon.base.operation.application.execution_history import ExecutionHistory
 
 
-def test_persistent_outcomes_and_restart_interruption(tmp_path):
+def test_legacy_report_without_process_identity_recovers_as_interrupted(tmp_path):
     path = tmp_path / 'runs.json'
     history = ExecutionHistory(path)
     run_id = history.begin('one_dragon', 1, 'daily')
     history.task(run_id, 'charge_plan', 1, 'daily', 'blocked', '尚未添加计划')
     history.task(run_id, 'email', 1, 'daily', 'running', '')
+    # 旧版记录没有进程身份；真正退出进程的恢复另由子进程测试验证。
+    data = json.loads(path.read_text(encoding='utf-8'))
+    data['runs'][0].pop('owner')
+    path.write_text(json.dumps(data), encoding='utf-8')
     restarted = ExecutionHistory(path)
     report = restarted.snapshot()[0]
     assert report['state'] == 'interrupted'

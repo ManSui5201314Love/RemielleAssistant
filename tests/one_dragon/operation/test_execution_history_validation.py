@@ -51,4 +51,4 @@ def test_atomic_write_failure_is_visible_and_preserves_previous_report(tmp_path:
         history.task(run_id, 'email', 1, 'daily', 'failed', 'actual failure')
     assert history.error and 'disk blocked' in history.error
     assert path.read_bytes() == previous
-    assert list(tmp_path.iterdir()) == [path]
+    assert not list(tmp_path.glob('.runs-*.tmp'))

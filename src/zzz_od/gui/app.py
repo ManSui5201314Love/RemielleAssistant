@@ -1,7 +1,7 @@
 try:
     import sys
 
-    from PySide6.QtCore import Qt, QThread, QTimer, Signal
+    from PySide6.QtCore import QPoint, Qt, QThread, QTimer, Signal
     from PySide6.QtGui import QCloseEvent, QResizeEvent
     from PySide6.QtWidgets import QApplication
     from qfluentwidgets import (
@@ -23,6 +23,8 @@ try:
     from one_dragon_qt.windows.window import PhosTitleBar
     from zzz_od.branding import APP_ICON, APP_TITLE, APP_VERSION
     from zzz_od.context.zzz_context import ZContext
+    from zzz_od.gui.desktop_pet import DesktopPetManager
+    from zzz_od.gui.services.update_controller import UpdateController
     from zzz_od.gui.widgets.remielle_background import install_remielle_background
     from zzz_od.gui.widgets.remielle_navigation import RemielleNavigationInterface
 
@@ -95,6 +97,21 @@ try:
 
             self._check_version_runner = CheckVersionRunner(self.ctx)
             self._check_version_runner.get.connect(self._update_version)
+
+            self.update_controller = UpdateController(self.ctx, self)
+            self.update_controller.notice.connect(
+                lambda title, message: self.overview_interface.show_info_bar(title, message, duration=6500)
+            )
+            self.update_controller.state_changed.connect(self.tools_interface.set_update_status)
+            self.desktop_pet_manager = DesktopPetManager(self)
+            self.desktop_pet_manager.return_to_assistant.connect(self._show_assistant)
+            self.desktop_pet_manager.errorOccurred.connect(
+                lambda message: self.overview_interface.show_info_bar('桌宠设置未保存', message, duration=8000)
+            )
+            self.overview_interface.mascot.desktopPetRequested.connect(
+                lambda x, y, pose: self.desktop_pet_manager.show_pet(QPoint(x, y), pose)
+            )
+            self.desktop_pet_manager.restore()
 
             # 延迟发送应用启动事件，等待窗口完全显示
             self._launch_timer = QTimer()
@@ -368,8 +385,15 @@ try:
             """异步处理应用启动后需要处理的事情"""
             self._check_version_runner.start()
             self._check_first_run()
+            self.update_controller.check_startup()
             self.check_resource_updates(force=True)
             self.on_welcome_dialog_closed()
+
+        def _show_assistant(self) -> None:
+            """从桌宠返回主窗口，恢复最小化状态并激活。"""
+            self.showNormal()
+            self.raise_()
+            self.activateWindow()
 
         def closeEvent(self, event: QCloseEvent) -> None:
             """窗口关闭事件"""
@@ -377,6 +401,8 @@ try:
             if not event.isAccepted():
                 return
             self._launch_timer.stop()
+            self.update_controller.shutdown()
+            self.desktop_pet_manager.shutdown()
             self.schedule_controller.shutdown()
             self.overview_interface.on_interface_hidden()
             self.tasks_interface.on_interface_hidden()

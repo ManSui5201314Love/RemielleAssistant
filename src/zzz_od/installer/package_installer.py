@@ -7,13 +7,18 @@ import json
 import shutil
 import stat
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 from zipfile import ZipFile
 
+from one_dragon.utils.file_lock import file_lock
+
 APP_ID = 'RemielleAssistant'
 MARKER = '.remielle-install.json'
 USER_DIRECTORIES = ('config', 'models', 'plugins', 'plugin_data', 'custom', '.log')
+# 产品元数据与辅助代码随版本更新，不属于个人运行配置。
+PRODUCT_FILES = {'config/project.yml', 'config/repository.yml', 'config/notice.json', 'config/format.py'}
 RESERVED_NAMES = {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}
 
 
@@ -67,10 +72,74 @@ def _remove_temporary(path: Path, target: Path, prefix: str) -> None:
         shutil.rmtree(path)
 
 
+def _retained_files(target: Path, files: dict, check_cancelled: Callable[[], None]) -> list[tuple[Path, Path]]:
+    """升级前确定个人文件的复制清单，先拒绝冲突再写入临时目录。"""
+    if not target.exists():
+        return []
+    previous = {}
+    if (target / MARKER).exists():
+        previous = json.loads((target / MARKER).read_text(encoding='utf-8'))
+    old_files = previous.get('files', [])
+    hashes = previous.get('hashes', {})
+    if (not isinstance(old_files, list) or any(not isinstance(name, str) for name in old_files)
+            or not isinstance(hashes, dict)
+            or any(not isinstance(name, str) or not isinstance(value, str) for name, value in hashes.items())):
+        raise ValueError('已有安装的文件清单无效，原目录保持完整')
+    old_names = {name.casefold() for name in old_files}
+    old_hashes = {name.casefold(): value for name, value in hashes.items()}
+    new_names = {name.casefold(): name for name in files}
+    new_directories = {str(parent).casefold() for name in files for parent in PurePosixPath(name).parents if str(parent) != '.'}
+    retained: list[tuple[Path, Path]] = []
+    for source in target.rglob('*'):
+        check_cancelled()
+        if _is_link(source):
+            raise ValueError('用户数据路径不能是符号链接或目录联接')
+        if not source.is_file():
+            continue
+        relative = source.relative_to(target)
+        name = relative.as_posix().casefold()
+        if name == MARKER:
+            continue
+        user_file = relative.parts[0].casefold() in USER_DIRECTORIES and name not in PRODUCT_FILES
+        if name in new_names:
+            if user_file:
+                # 老安装标记没有摘要时无法证明默认配置未经修改，保守保留。
+                if name in old_names and name in old_hashes:
+                    with source.open('rb') as stream:
+                        if hashlib.file_digest(stream, 'sha256').hexdigest() == old_hashes[name]:
+                            continue
+            elif name in old_names or name in PRODUCT_FILES:
+                continue
+            else:
+                raise ValueError(f'新增程序文件与个人文件冲突，请先备份并移走：{relative}')
+        elif name in old_names and not user_file:
+            continue
+        if name in new_directories or any(str(parent).casefold() in new_names for parent in PurePosixPath(name).parents):
+            raise ValueError(f'新增程序路径与个人文件冲突，请先备份并移走：{relative}')
+        retained.append((source, Path(new_names.get(name, relative.as_posix()))))
+    return retained
+
+
 def install_package(archive: Path, manifest: dict, destination: Path,
                     progress: Callable[[int, str], None] | None = None,
                     cancelled: Callable[[], bool] | None = None) -> Path:
-    """先校验并准备新目录，全部成功后切换；切换失败恢复旧目录。"""
+    """在目标之外锁住完整安装事务，避免重叠升级丢失个人数据。"""
+    target = validate_destination(destination)
+    lock_path = target.parent / f'.{target.name.casefold()}-install.lock'
+    if _is_link(lock_path):
+        raise ValueError('安装锁文件不能是符号链接或目录联接')
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(file_lock(lock_path))
+        except TimeoutError as error:
+            raise TimeoutError('已有安装器正在处理此目录，请稍后重试') from error
+        return _install_package(archive, manifest, target, progress, cancelled)
+
+
+def _install_package(archive: Path, manifest: dict, destination: Path,
+                     progress: Callable[[int, str], None] | None,
+                     cancelled: Callable[[], bool] | None) -> Path:
+    """持锁后重新校验并准备新目录，切换失败恢复旧目录。"""
     target = validate_destination(destination)
     if (not isinstance(manifest, dict) or manifest.get('app') != APP_ID
             or not isinstance(manifest.get('version'), str) or not manifest['version']
@@ -80,6 +149,8 @@ def install_package(archive: Path, manifest: dict, destination: Path,
     names = [_safe_member(name) for name in files]
     if len({str(name).casefold() for name in names}) != len(names):
         raise ValueError('程序包路径重复')
+    if any(name.parts[0].casefold() == MARKER for name in names):
+        raise ValueError('程序包不能覆盖安装标记路径')
     for value in files.values():
         if (not isinstance(value, dict) or type(value.get('size')) is not int or value['size'] < 0
                 or not isinstance(value.get('sha256'), str) or len(value['sha256']) != 64
@@ -88,20 +159,24 @@ def install_package(archive: Path, manifest: dict, destination: Path,
     total = sum(value['size'] for value in files.values())
     if total <= 0:
         raise ValueError('程序包文件大小无效')
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if shutil.disk_usage(target.parent).free < total * 2:
-        raise OSError('安装磁盘空间不足，请预留程序包解压大小的两倍空间')
-    stage = target.parent / f'.{target.name}-install-{uuid4().hex}'
-    backup = target.parent / f'.{target.name}-backup-{uuid4().hex}'
-
     def check_cancelled() -> None:
+        """所有准备工作和文件复制前均响应取消。"""
         if cancelled is not None and cancelled():
             raise InstallCancelled('安装已取消，原目录保持完整')
 
     def report(value: int, message: str) -> None:
+        """向宿主报告安装进度。"""
         if progress is not None:
             progress(value, message)
 
+    check_cancelled()
+    retained = _retained_files(target, files, check_cancelled)
+    retained_size = sum(source.stat().st_size for source, _relative in retained)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if shutil.disk_usage(target.parent).free < total * 2 + retained_size:
+        raise OSError('安装磁盘空间不足，请预留程序包解压大小的两倍空间及个人配置、模型的复制空间')
+    stage = target.parent / f'.{target.name}-install-{uuid4().hex}'
+    backup = target.parent / f'.{target.name}-backup-{uuid4().hex}'
     moved_old = False
     committed = False
     try:
@@ -133,28 +208,14 @@ def install_package(archive: Path, manifest: dict, destination: Path,
                 if digest.hexdigest() != expected['sha256']:
                     raise ValueError(f'文件校验失败：{relative}')
         report(92, '正在保留用户配置和模型')
-        old_files = set()
-        if (target / MARKER).exists():
-            previous = json.loads((target / MARKER).read_text(encoding='utf-8'))
-            old_files = set(previous.get('files', []))
-        if target.exists():
-            for source in target.rglob('*'):
-                check_cancelled()
-                if _is_link(source):
-                    raise ValueError('用户数据路径不能是符号链接或目录联接')
-                if source.is_file():
-                    relative = source.relative_to(target)
-                    name = relative.as_posix()
-                    # 替换程序文件，保留用户数据及安装后自行添加的文件。
-                    if name == MARKER or name in files:
-                        continue
-                    if name in old_files and relative.parts[0] not in USER_DIRECTORIES:
-                        continue
-                    output = stage / relative
-                    output.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(source, output)
+        for source, relative in retained:
+            check_cancelled()
+            output = stage / relative
+            output.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, output)
         (stage / MARKER).write_text(json.dumps({
             'app': APP_ID, 'version': manifest['version'], 'files': list(files),
+            'hashes': {name: value['sha256'] for name, value in files.items()},
         }, ensure_ascii=False, indent=2), encoding='utf-8')
         check_cancelled()
         report(97, '正在完成安装，请稍候')

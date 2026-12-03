@@ -5,7 +5,15 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import (
+    QEasingCurve,
+    QPointF,
+    QRectF,
+    QSize,
+    Qt,
+    QVariantAnimation,
+    Signal,
+)
 from PySide6.QtGui import (
     QCloseEvent,
     QColor,
@@ -17,7 +25,7 @@ from PySide6.QtGui import (
     QRadialGradient,
     QShowEvent,
 )
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 from qfluentwidgets import isDarkTheme
 
 from one_dragon.utils.os_utils import get_work_dir
@@ -59,6 +67,10 @@ def squash_amount(elapsed: float, start: float = 0.0) -> float:
 class RemielleMascot(QWidget):
     """连点三下换一张官方表情包，六张循环；每次点击都会压扁再弹回。"""
 
+    dragStarted = Signal(int, int)
+    dragMoved = Signal(int, int)
+    dragFinished = Signal(int, int, int)
+    desktopPetRequested = Signal(int, int, int)
     clicked = Signal()
     poseChanged = Signal(int)
 
@@ -74,6 +86,8 @@ class RemielleMascot(QWidget):
         self._poses: list[Path] = sorted(root.glob('*.gif')) if root.is_dir() else []
         self._size = max(64, size)
         self._index = 0
+        self._press_position = None
+        self._dragging = False
         self._clicks = 0
         self._movies: dict[int, QMovie] = {}
         self._movie: QMovie | None = None
@@ -202,6 +216,9 @@ class RemielleMascot(QWidget):
             self._movie.start()
 
     def hideEvent(self, event: QHideEvent) -> None:
+        self.releaseMouse()
+        self._press_position = None
+        self._dragging = False
         if self._movie is not None:
             self._movie.setPaused(True)
         super().hideEvent(event)
@@ -211,7 +228,39 @@ class RemielleMascot(QWidget):
             movie.stop()
         super().closeEvent(event)
 
+    def set_paused(self, paused: bool) -> None:
+        if self._movie is not None:
+            self._movie.setPaused(paused)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_position = event.globalPosition().toPoint()
+            self._dragging = False
+            self.grabMouse()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        position = event.globalPosition().toPoint()
+        if self._press_position is not None:
+            if not self._dragging and (position - self._press_position).manhattanLength() >= QApplication.startDragDistance():
+                self._dragging = True
+                self.dragStarted.emit(self._press_position.x(), self._press_position.y())
+            if self._dragging:
+                self.dragMoved.emit(position.x(), position.y())
+        super().mouseMoveEvent(event)
+
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.releaseMouse()
+            self._press_position = None
+            if self._dragging:
+                self._dragging = False
+                position = event.globalPosition().toPoint()
+                self.dragFinished.emit(position.x(), position.y(), self._index)
+                if not self.window().frameGeometry().contains(position):
+                    self.desktopPetRequested.emit(position.x(), position.y(), self._index)
+                event.accept()
+                return
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
             self._clicks += 1
             if self._poses and self._clicks >= CLICKS_PER_SWITCH:

@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QCoreApplication, QEvent, QPropertyAnimation
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPropertyAnimation
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication
 from qfluentwidgets import Theme, setTheme
@@ -19,6 +19,9 @@ def check_release_ui(output: Path) -> dict:
     from zzz_od.branding import APP_VERSION
     from zzz_od.context.zzz_context import ZContext
     from zzz_od.gui.app import AppWindow
+    from zzz_od.gui.desktop_pet import DesktopPetManager
+    from zzz_od.update_service import REPOSITORY, ReleaseAsset, ReleaseInfo
+    from zzz_od.update_service import UpdateService as ProductUpdateService
 
     output.mkdir(parents=True, exist_ok=True)
     app = QApplication.instance() or QApplication([])
@@ -33,6 +36,9 @@ def check_release_ui(output: Path) -> dict:
           patch.object(GitService, 'fetch_total_commit', return_value=0),
           patch.object(OverlayManager, 'create', return_value=None),
           patch.object(CodeInstallCard, 'check_and_update_display'),
+          patch('zzz_od.gui.app.DesktopPetManager',
+                side_effect=lambda parent: DesktopPetManager(parent, config_path=output / 'isolated-pet.json')),
+          patch.object(ProductUpdateService, 'fetch_latest') as product_query,
           patch.object(UpdateService, 'get_launcher_version_info') as launcher_query):
         ctx = ZContext()
         from one_dragon.base.operation.application.execution_history import (
@@ -126,7 +132,44 @@ def check_release_ui(output: Path) -> dict:
                 filename = f'packaged-resources-{theme.value.lower()}.png'
                 window.grab().save(str(output / filename))
                 screenshots.append(filename)
+                window.switchTo(window.tools_interface)
+                app.processEvents()
+                filename = f'packaged-tools-{theme.value.lower()}.png'
+                window.grab().save(str(output / filename))
+                screenshots.append(filename)
+                with patch.object(ctx.env_config, 'update'):
+                    window.update_controller.show_current_notes()
+                notes_dialog = window.update_controller.dialog
+                assert APP_VERSION in notes_dialog.version_label.text()
+                assert notes_dialog.notes.isReadOnly() and '蕾米埃尔' in notes_dialog.notes.toPlainText()
+                app.processEvents()
+                filename = f'packaged-update-letter-{theme.value.lower()}.png'
+                notes_dialog.grab().save(str(output / filename))
+                screenshots.append(filename)
+                example_asset = ReleaseAsset('RemielleAssistant-Setup-0.99.0.exe',
+                    f'{REPOSITORY}/releases/download/v0.99.0/RemielleAssistant-Setup-0.99.0.exe',
+                    100 * 1024 * 1024, '0' * 64)
+                example_release = ReleaseInfo('0.99.0', '离线验收示例',
+                    '这是离线界面验收示例，不代表已经发布新版本。\n亲爱的，这次的更新信也可以在助手里读到。',
+                    f'{REPOSITORY}/releases/tag/v0.99.0', '', example_asset)
+                window.update_controller._show_dialog(example_release)
+                update_dialog = window.update_controller.dialog
+                assert '0.99.0' in update_dialog.version_label.text()
+                app.processEvents()
+                filename = f'packaged-update-prompt-{theme.value.lower()}.png'
+                update_dialog.grab().save(str(output / filename))
+                screenshots.append(filename)
+                update_dialog.close()
+                window.desktop_pet_manager.show_pet(QPoint(80, 80), 0)
+                pet = window.desktop_pet_manager.pet
+                assert pet.isVisible() and pet.mascot.pose_count == 6
+                app.processEvents()
+                filename = f'packaged-pet-{theme.value.lower()}.png'
+                pet.grab().save(str(output / filename))
+                screenshots.append(filename)
+                pet.close()
             launcher_query.assert_not_called()
+            product_query.assert_not_called()
             result = {'success': True, 'version': APP_VERSION,
                       'factory_count': len(ctx.factory_manager.plugin_infos),
                       'default_task_count': len(ctx.run_context.default_group_apps),
@@ -137,6 +180,8 @@ def check_release_ui(output: Path) -> dict:
                       'legacy_launcher_card_absent': resource_page.launcher_opt is None,
                       'model_resource_card_count': len(resource_page.model_resource_cards),
                       'launcher_update_enabled': ctx.project_config.launcher_update_enabled}
+            result.update(update_views_checked=True, desktop_pet_checked=True,
+                          pet_configuration_isolated=True, startup_network_skipped=True)
             assert result['factory_count'] >= 20
             assert result['default_task_count'] == 20 and result['factory_scan_failures'] == 0
             assert not result['controller_initialized'] and not result['keyboard_listener_started']

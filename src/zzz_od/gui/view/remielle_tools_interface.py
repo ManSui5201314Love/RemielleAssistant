@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QResizeEvent
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QBoxLayout, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
@@ -20,6 +20,7 @@ from qfluentwidgets import (
 )
 
 from one_dragon_qt.widgets.base_interface import BaseInterface
+from zzz_od.branding import APP_VERSION
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_theme import (
     DARK_PALETTE,
@@ -81,6 +82,30 @@ class RemielleToolsInterface(BaseInterface):
         layout.setSpacing(16)
         layout.addWidget(TitleLabel('工具箱', content))
         layout.addWidget(BodyLabel('游戏辅助、运行配置与资源管理。', content))
+        assistant = RemielleCard(content)
+        assistant_column = QVBoxLayout(assistant)
+        assistant_column.setContentsMargins(18, 16, 18, 16)
+        assistant_column.setSpacing(12)
+        assistant_column.addWidget(SubtitleLabel('更新与陪伴', assistant))
+        self.update_status: CaptionLabel = CaptionLabel(f'当前 {APP_VERSION} · 每次启动自动检查 GitHub 正式版', assistant)
+        self.update_status.setWordWrap(True)
+        assistant_column.addWidget(self.update_status)
+        actions = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self._assistant_actions: QBoxLayout = actions
+        self.check_update_button: PushButton = PushButton(FluentIcon.SYNC, '检查更新', assistant)
+        self.check_update_button.clicked.connect(self._check_update)
+        self.release_notes_button: PushButton = PushButton(FluentIcon.DOCUMENT, '蕾米埃尔的更新信', assistant)
+        self.release_notes_button.clicked.connect(self._show_release_notes)
+        self.desktop_pet_button: PushButton = PushButton(FluentIcon.PEOPLE, '请蕾米埃尔到桌面', assistant)
+        self.desktop_pet_button.clicked.connect(self._show_desktop_pet)
+        for action in (self.check_update_button, self.release_notes_button, self.desktop_pet_button):
+            actions.addWidget(action)
+        actions.addStretch(1)
+        assistant_column.addLayout(actions)
+        pet_hint = CaptionLabel('也可以把首页的人物拖到窗口外；右键桌宠调整动作、大小与陪伴方式。', assistant)
+        pet_hint.setWordWrap(True)
+        assistant_column.addWidget(pet_hint)
+        layout.addWidget(assistant)
         self.buttons: dict[str, ToolEntryButton] = {}
         self._grids: list[QGridLayout] = []
         self._columns: int = 0
@@ -147,6 +172,36 @@ class RemielleToolsInterface(BaseInterface):
         if button is not None and button.active != checked:
             button.on_click()
 
+    def set_update_status(self, status: str, busy: bool) -> None:
+        """检查与下载期间禁止重复请求，实际错误直接显示。"""
+        self.update_status.setText(status)
+        self.check_update_button.setEnabled(not busy)
+        self.release_notes_button.setEnabled(not busy)
+
+    def _check_update(self) -> None:
+        """复用本窗口控制器，工具页面不重复实现网络请求。"""
+        controller = getattr(self.window(), 'update_controller', None)
+        if controller is not None:
+            controller.check(manual=True)
+        else:
+            self.show_info_bar('更新入口尚未准备好', '请等待主窗口初始化后重试。')
+
+    def _show_release_notes(self) -> None:
+        """即使离线，也可以重新阅读本次安装附带的更新信。"""
+        controller = getattr(self.window(), 'update_controller', None)
+        if controller is not None:
+            controller.show_current_notes()
+        else:
+            self.show_info_bar('更新信尚未准备好', '请等待主窗口初始化后重试。')
+
+    def _show_desktop_pet(self) -> None:
+        """与首页拖出使用同一个管理器，避免重复创建桌宠。"""
+        manager = getattr(self.window(), 'desktop_pet_manager', None)
+        if manager is not None:
+            manager.show_pet()
+        else:
+            self.show_info_bar('桌宠尚未准备好', '请等待主窗口初始化后重试。')
+
     def on_interface_shown(self) -> None:
         self.buttons['app_devtools_interface'].setVisible(self.ctx.env_config.developer_mode)
         button = getattr(self.window(), 'pip_btn', None)
@@ -156,6 +211,8 @@ class RemielleToolsInterface(BaseInterface):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
+        self._assistant_actions.setDirection(
+            QBoxLayout.Direction.LeftToRight if self.width() >= 720 else QBoxLayout.Direction.TopToBottom)
         columns = 2 if self.width() >= 720 else 1
         if columns == self._columns:
             return

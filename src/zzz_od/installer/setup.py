@@ -6,14 +6,16 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from threading import Event
 from zipfile import BadZipFile
 
 from PySide6.QtCore import QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QCloseEvent, QDesktopServices, QIcon
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QFont, QFontDatabase, QIcon
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QDialog,
     QFileDialog,
     QFrame,
@@ -30,6 +32,11 @@ from zzz_od.installer.package_installer import (
     InstallCancelled,
     install_package,
     validate_destination,
+)
+from zzz_od.installer.windows_integration import (
+    ProcessExitWaiter,
+    apply_install_options,
+    read_install_options,
 )
 
 REPOSITORY = 'https://github.com/ManSui5201314Love/RemielleAssistant'
@@ -70,12 +77,34 @@ class InstallWorker(QThread):
             self.result.emit(True, str(result))
 
 
+class OptionsWorker(QThread):
+    """在线程中应用系统选项，避免阻塞窗口。"""
+    result = Signal(bool, str)
+
+    def __init__(self, target: Path, autostart: bool, desktop: bool, parent: QDialog) -> None:
+        """保存不可变选项快照。"""
+        super().__init__(parent)
+        self.target = target
+        self.autostart = autostart
+        self.desktop = desktop
+        self.cancel_event = Event()
+
+    def run(self) -> None:
+        """报告系统集成结果，不修改界面。"""
+        try:
+            apply_install_options(self.target, self.autostart, self.desktop)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            self.result.emit(False, str(error))
+        else:
+            self.result.emit(True, '')
+
+
 class RemielleSetupWindow(QDialog):
     """目录选择、校验安装和完成反馈都由本向导维护。"""
 
     def __init__(self) -> None:
         super().__init__()
-        self.worker: InstallWorker | None = None
+        self.worker: InstallWorker | OptionsWorker | None = None
         self.installed: Path | None = None
         self._closing: bool = False
         self.dark: bool = QApplication.palette().window().color().lightness() < 128
@@ -156,13 +185,85 @@ class RemielleSetupWindow(QDialog):
         self.install_button.clicked.connect(self.start_or_launch)
         bottom.addWidget(self.install_button)
         layout.addLayout(bottom)
+        self.autostart = QCheckBox('开机自启动（需要管理员权限创建登录任务）', self.panel)
+        self.desktop_shortcut = QCheckBox('创建桌面快捷方式', self.panel)
+        panel_layout.insertWidget(5, self.autostart)
+        panel_layout.insertWidget(6, self.desktop_shortcut)
+        self.directory.textChanged.connect(self.load_options)
+        self.options_failed = False
+        self.load_options()
         self.apply_theme()
+
+    def load_options(self) -> None:
+        """切换目录时恢复该安装的选项。"""
+        autostart, desktop = read_install_options(Path(self.directory.text()))
+        self.autostart.setChecked(autostart)
+        self.desktop_shortcut.setChecked(desktop)
+
+    def apply_options(self) -> None:
+        """应用安装后的系统选项，并允许失败后单独重试。"""
+        self.autostart.setEnabled(False)
+        self.desktop_shortcut.setEnabled(False)
+        self.worker = OptionsWorker(self.installed, self.autostart.isChecked(), self.desktop_shortcut.isChecked(), self)
+        self.worker.result.connect(self.options_finished)
+        self.worker.finished.connect(self.worker_stopped)
+        self.install_button.setEnabled(False)
+        self.status.setText('程序安装成功，正在应用安装选项…')
+        self.worker.start()
+
+    def options_finished(self, success: bool, message: str) -> None:
+        """区分程序安装成功与系统选项失败。"""
+        self.autostart.setEnabled(not success)
+        self.desktop_shortcut.setEnabled(not success)
+        self.options_failed = not success
+        self.status.setText('程序和安装选项已完成。' if success else f'程序安装成功，但安装选项应用失败：{message}\n自启动需要管理员权限，请右键安装器选择“以管理员身份运行”，或取消勾选自启动后重试。')
+        self.install_button.setText('启动小助手' if success else '重试安装选项')
+
+    def wait_for_process(self, pid: int) -> None:
+        """观察旧进程退出，用户始终可以取消等待。"""
+        self.wait_timer = QTimer(self)
+        self.wait_pid: int = pid
+        self.wait_started: float = time.monotonic()
+        self.waiter: ProcessExitWaiter | None = None
+        try:
+            self.waiter = ProcessExitWaiter(pid)
+        except OSError as error:
+            self.wait_error = str(error)
+        self.install_button.setEnabled(False)
+        self.status.setText('等待旧版本退出后才能安装…')
+        self.wait_timer.timeout.connect(self.poll_process)
+        self.wait_timer.start(200)
+
+    def poll_process(self) -> None:
+        """检测退出或超时，超时后保留句柄并允许重试。"""
+        try:
+            if self.waiter is None:
+                raise OSError(getattr(self, 'wait_error', '无法打开旧进程'))
+            if self.waiter.exited():
+                self.wait_timer.stop()
+                self.waiter.close()
+                self.waiter = None
+                self.install_button.setEnabled(True)
+                self.install_button.setText('开始安装')
+                self.status.setText('旧版本已退出，可以开始安装。')
+                return
+            if time.monotonic() - self.wait_started < 60:
+                return
+            message = '等待旧版本退出超时，请关闭旧版本后重试。'
+        except OSError as error:
+            message = f'无法确认旧版本已退出：{error}'
+        self.wait_timer.stop()
+        self.wait_pending = True
+        self.install_button.setText('重试等待旧版本')
+        self.install_button.setEnabled(True)
+        self.status.setText(message)
 
     def toggle_theme(self) -> None:
         self.dark = not self.dark
         self.apply_theme()
 
     def apply_theme(self) -> None:
+        check_icon = (resources() / f'assets/ui/remielle/check-{"dark" if self.dark else "light"}.svg').as_posix()
         background, panel_top, panel_bottom, text, muted, edge, accent, button_text = (
             ('#211c31', '#49364f', '#292d48', '#f5edff', '#c7b8d4', '#78618d', '#c6b1f3', '#241b32')
             if self.dark else ('#f2edf8', '#fff5fc', '#e7eafb', '#352c48', '#756780', '#d6c4df', '#8060ac', '#ffffff'))
@@ -171,6 +272,11 @@ class RemielleSetupWindow(QDialog):
             QLabel {{ color: {text}; background: transparent; font-size: 13px; }}
             QLabel#brand {{ color: {accent}; font-size: 12px; letter-spacing: 2px; }}
             QLabel#title {{ font-size: 28px; font-weight: 600; }}
+            QCheckBox {{ color: {text}; background: transparent; font-size: 13px; spacing: 8px; }}
+            QCheckBox:disabled {{ color: {muted}; }}
+            QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {edge}; border-radius: 3px; background: {background}; }}
+            QCheckBox::indicator:checked {{ background: {accent}; border-color: {accent}; image: url("{check_icon}"); }}
+            QCheckBox::indicator:hover {{ border-color: {accent}; }}
             QFrame#panel {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {panel_top},stop:1 {panel_bottom}); border: 1px solid {edge}; border-radius: 18px; }}
             QPushButton {{ background: {panel_bottom}; color: {text}; border: 1px solid {edge}; border-radius: 7px; padding: 9px 14px; }}
             QPushButton:hover {{ border-color: {accent}; }}
@@ -187,7 +293,19 @@ class RemielleSetupWindow(QDialog):
             self.directory.setText(directory)
 
     def start_or_launch(self) -> None:
+        if getattr(self, 'wait_pending', False):
+            self.wait_pending = False
+            if self.waiter is None:
+                self.wait_for_process(self.wait_pid)
+                return
+            self.wait_started = time.monotonic()
+            self.install_button.setEnabled(False)
+            self.wait_timer.start(200)
+            return
         if self.installed is not None:
+            if self.options_failed:
+                self.apply_options()
+                return
             try:
                 executable = self.installed / 'RemielleAssistant.exe'
                 if sys.platform == 'win32':
@@ -214,6 +332,8 @@ class RemielleSetupWindow(QDialog):
         self.worker.progress.connect(self.update_progress)
         self.worker.result.connect(self.install_finished)
         self.worker.finished.connect(self.worker_stopped)
+        self.autostart.setEnabled(False)
+        self.desktop_shortcut.setEnabled(False)
         self.directory.setEnabled(False)
         self.browse_button.setEnabled(False)
         self.install_button.setEnabled(False)
@@ -233,20 +353,29 @@ class RemielleSetupWindow(QDialog):
             self.status.setText('已安装完整程序。点击“启动小助手”，或稍后打开安装目录中的 RemielleAssistant.exe。')
             self.install_button.setText('启动小助手')
             self.cancel_button.setText('完成')
+            self.apply_options()
         else:
             self.status.setText(message)
+            self.autostart.setEnabled(True)
+            self.desktop_shortcut.setEnabled(True)
             self.directory.setEnabled(True)
             self.browse_button.setEnabled(True)
             self.install_button.setText('重试安装')
 
     def worker_stopped(self) -> None:
+        if self.worker is not None and self.worker.isRunning():
+            return
         self.install_button.setEnabled(True)
         self.cancel_button.setEnabled(True)
         if self._closing:
             self.close()
 
     def cancel(self) -> None:
-        if self.worker is not None and self.worker.isRunning():
+        if isinstance(self.worker, OptionsWorker) and self.worker.isRunning():
+            self._closing = True
+            self.cancel_button.setEnabled(False)
+            self.status.setText('正在应用系统选项，完成后关闭。')
+        elif self.worker is not None and self.worker.isRunning():
             self.worker.cancel_event.set()
             self.cancel_button.setEnabled(False)
             self.status.setText('正在取消，等待当前文件安全关闭…')
@@ -259,12 +388,20 @@ class RemielleSetupWindow(QDialog):
             self.cancel()
             event.ignore()
         else:
+            if hasattr(self, 'wait_timer'):
+                self.wait_timer.stop()
+            if getattr(self, 'waiter', None) is not None:
+                self.waiter.close()
             event.accept()
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=f'{APP_NAME}安装程序 {APP_VERSION}')
     parser.add_argument('--install-to', type=Path)
+    parser.add_argument('--upgrade-target', type=Path)
+    parser.add_argument('--wait-for-pid', type=int)
+    parser.add_argument('--autostart', action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument('--desktop-shortcut', action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument('--report', type=Path)
     parser.add_argument('--preview', type=Path)
     args = parser.parse_args()
@@ -272,15 +409,29 @@ def main() -> int:
         try:
             archive, manifest = payload_files()
             target = install_package(archive, manifest, args.install_to)
-            result = {'success': True, 'target': str(target), 'version': APP_VERSION, 'files': len(manifest['files'])}
-        except (OSError, ValueError, BadZipFile, KeyError) as error:
-            result = {'success': False, 'error': str(error)}
+            result = {'success': True, 'installed': True, 'options_success': True, 'target': str(target), 'version': APP_VERSION, 'files': len(manifest['files'])}
+            if args.autostart is not None or args.desktop_shortcut is not None:
+                previous = read_install_options(target)
+                apply_install_options(target, args.autostart if args.autostart is not None else previous[0], args.desktop_shortcut if args.desktop_shortcut is not None else previous[1])
+        except (OSError, ValueError, BadZipFile, KeyError, subprocess.SubprocessError) as error:
+            if 'result' in locals() and result.get('installed'):
+                result.update(success=False, options_success=False, error=str(error))
+            else:
+                result = {'success': False, 'installed': False, 'error': str(error)}
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)
             args.report.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
         return 0 if result['success'] else 1
     app = QApplication.instance() or QApplication(sys.argv)
+    font_path = Path('C:/Windows/Fonts/msyh.ttc')
+    if font_path.is_file():
+        QFontDatabase.addApplicationFont(str(font_path))
+        app.setFont(QFont('Microsoft YaHei', 10))
     window = RemielleSetupWindow()
+    if args.upgrade_target:
+        window.directory.setText(str(args.upgrade_target))
+    if args.wait_for_pid and not args.preview:
+        window.wait_for_process(args.wait_for_pid)
     window.show()
     if args.preview:
         args.preview.mkdir(parents=True, exist_ok=True)

@@ -12,9 +12,11 @@ a = Analysis(
         (str(root / 'deploy/dist/payload.zip'), 'resources/install'),
         (str(root / 'deploy/dist/payload-manifest.json'), 'resources/install'),
         (str(root / 'assets/ui/logo.ico'), 'resources/assets/ui'),
+        (str(root / 'assets/ui/remielle/check-light.svg'), 'resources/assets/ui/remielle'),
+        (str(root / 'assets/ui/remielle/check-dark.svg'), 'resources/assets/ui/remielle'),
     ],
     hiddenimports=[], hookspath=[], hooksconfig={}, runtime_hooks=[],
-    excludes=['numpy', 'scipy', 'onnxruntime', 'cv2', 'qfluentwidgets', 'one_dragon', 'one_dragon_qt'],
+    excludes=['numpy', 'scipy', 'onnxruntime', 'cv2', 'qfluentwidgets', 'one_dragon_qt'],
     noarchive=False, optimize=0,
 )
 pyz = PYZ(a.pure)

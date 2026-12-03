@@ -9,7 +9,7 @@
 面向 Windows 的绝区零自动化助手 · 清晰的任务设置 · 可持久保存的定时计划
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows)
-![Version](https://img.shields.io/badge/Version-0.30.0-8B75BC)
+![Version](https://img.shields.io/badge/Version-0.30.1-8B75BC)
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![PySide6](https://img.shields.io/badge/UI-PySide6%20%2B%20Fluent-8B75BC)
 [![License](https://img.shields.io/badge/License-GPL--3.0-8B75BC)](LICENSE)
@@ -75,16 +75,24 @@
 
 需要 **Windows 10 / 11 64 位**。识别采用 **1920 × 1080** 标准坐标，支持常规 16:9 游戏窗口的缩放；尚未适配浏览器云游戏。
 
+### 桌面陪伴与更新
+
+把首页蕾米埃尔拖到窗口外，或在工具箱点击「请蕾米埃尔到桌面」，即可打开桌宠。右键切换动作、大小、置顶、漫步、暂停及下次恢复；关闭桌宠后不会自动再出现。原有六张 GIF 和 CG 保留。
+
+每次启动异步检查本仓 GitHub 正式版；工具箱也可手动检查或离线阅读更新信。安装版下载更新后校验大小与 SHA-256，安装前再次校验，任务与资源下载空闲后由独立安装器接手。源码运行请到发行页另行安装。
+
 ### 下载安装版
 
-前往 [0.30.0 正式版下载页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest)，选择：
+前往 [0.30.1 正式版下载页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest)，选择：
 
 | 文件 | 用途 |
 | --- | --- |
-| **RemielleAssistant-Setup-0.30.0.exe** | 自有安装向导，选择目录后校验并安装；包含 Python 运行环境 |
-| **RemielleAssistant-0.30.0-Windows-x64.zip** | 便携版，完整解压后运行 `RemielleAssistant.exe` |
+| **RemielleAssistant-Setup-0.30.1.exe** | 自有安装向导，选择目录后校验并安装；包含 Python 运行环境 |
+| **RemielleAssistant-0.30.1-Windows-x64.zip** | 便携版，完整解压后运行 `RemielleAssistant.exe` |
 | **SHA256SUMS.txt** | 核对下载文件的 SHA-256 |
 | **verify_release.ps1** | 对照本仓 Release 资产验证文件大小、SHA-256 和可用的签名信息，不启动文件 |
+
+安装向导提供「开机自启动」与「桌面快捷方式」复选框；自启动默认关闭，升级保留此前选择。
 
 安装到独立空目录；使用本安装器的旧目录可以直接升级。个人配置、识别模型、已有本地应用和自定义文件会保留；失败时恢复原安装。
 程序不再在启动时隐式克隆源码。识别模型按功能需要下载，模型、OCR 和环境资源继续使用兼容的原下载源。
@@ -145,7 +153,7 @@ $env:PYTHONPATH = 'src'
 - **看板娘**：保留原来的六套官方透明 GIF；连点三次轮换表情，每次点击都有弹跳反馈。
 - **欢迎区**：一张连续 CG 配合原有 Q 版形象；主窗口使用随深浅主题切换的官方 CG 背景。
 - **应用图标**：参考官方蕾米埃尔形象生成粉发、羽饰与紫色缎带图标，用于窗口、启动器与安装器。
-- **产品版本**：统一为 `0.30.0`，名称旁直接显示；启动器与源码诊断信息可悬停查看、点击复制。
+- **产品版本**：统一为 `0.30.1`，名称旁直接显示；启动器与源码诊断信息可悬停查看、点击复制。
 
 发行安装器由本项目独立实现，提供路径选择、深浅主题、文件校验、取消、升级保留配置与失败回退；不调用旧安装器。
 

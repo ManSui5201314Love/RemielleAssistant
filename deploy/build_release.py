@@ -21,6 +21,14 @@ def run_spec(name: str) -> None:
     subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', str(DEPLOY / name)], cwd=DEPLOY, check=True)
 
 
+def write_portable_marker(portable: Path, manifest: dict) -> None:
+    """便携包登记同一份默认资源摘要，后续升级不覆盖个人修改。"""
+    files = manifest['files']
+    marker = {'app': manifest['app'], 'version': manifest['version'],
+              'files': list(files), 'hashes': {name: value['sha256'] for name, value in files.items()}}
+    (portable / '.remielle-install.json').write_text(json.dumps(marker, ensure_ascii=False, indent=2), encoding='utf-8')
+
+
 def main() -> None:
     run_spec('RemielleAssistant.spec')
     portable = DIST / 'RemielleAssistant'
@@ -39,7 +47,7 @@ def main() -> None:
         for path in sorted(portable.rglob('*')):
             if path.is_file() and '__pycache__' not in path.parts:
                 name = path.relative_to(portable).as_posix()
-                if name.endswith(('.pyc', '.pyo')):
+                if name.endswith(('.pyc', '.pyo')) or name == '.remielle-install.json':
                     continue
                 with path.open('rb') as stream:
                     digest = hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -47,6 +55,8 @@ def main() -> None:
                 archive.write(path, name)
     manifest = {'app': 'RemielleAssistant', 'version': APP_VERSION, 'files': files}
     (DIST / 'payload-manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
+    # 标记只放入便携分发包，不作为安装载荷覆盖目标目录的标记。
+    write_portable_marker(portable, manifest)
     with ZipFile(DIST / f'RemielleAssistant-{APP_VERSION}-Windows-x64.zip', 'w', ZIP_DEFLATED, compresslevel=6) as archive:
         for path in sorted(portable.rglob('*')):
             if path.is_file() and '__pycache__' not in path.parts and not path.name.endswith(('.pyc', '.pyo')):

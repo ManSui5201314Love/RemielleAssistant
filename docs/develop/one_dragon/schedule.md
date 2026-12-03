@@ -69,8 +69,9 @@ Qt 宿主可每秒调用 `tick`，服务必须挂在主窗口或全局上下文�
 
 ## 验证
 
-纯 Python 测试位于独立测试仓的
-`test/one_dragon/base/operation/application/test_schedule_service.py`，不运行游戏。
+默认离线回归位于主仓 `tests/one_dragon/base/operation/application/test_schedule_service.py`、
+`tests/zzz_od/gui/test_remielle_schedule.py`，以及 `tests/zzz_od/gui/services/test_schedule_controller.py`。
+在主仓执行 `uv run --no-sync pytest tests`，不需要外置截图仓、不运行游戏。
 覆盖配置损坏保护、原子写入失败、CRUD、时间校验、每日/每周/一次性时间、过期、
 重启去重、旧运行状态恢复及恢复失败保护、时间倒退、同分钟 FIFO、忙碌跳过、修改取消、
 用户取消、Future 结果与异常。

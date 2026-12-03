@@ -53,3 +53,42 @@ class ReportDialogTests(unittest.TestCase):
             self.assertIn('第一轮完成', dialog.content.toPlainText())
             self.assertNotIn('缺体力计划', dialog.content.toPlainText())
             parent.close()
+
+    def test_retry_saves_pending_result_without_restarting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'runs.json'
+            history = ExecutionHistory(path)
+            run_id = history.begin('email', 1, 'default')
+            parent = QWidget()
+            with patch('one_dragon.base.operation.application.execution_history.os.replace', side_effect=PermissionError('临时故障')):
+                with self.assertRaises(PermissionError):
+                    history.task(run_id, 'email', 1, 'default', 'failed', '真实失败原因')
+                dialog = ExecutionReportDialog(history, parent)
+                self.assertIn('原文件已保留', dialog.status_label.text())
+                self.assertIn('真实失败原因', dialog.content.toPlainText())
+
+            dialog.refresh_button.click()
+
+            self.assertFalse(history.error)
+            self.assertNotIn('原文件已保留', dialog.status_label.text())
+            persisted = ExecutionHistory(path).snapshot()[0]
+            self.assertEqual(persisted['tasks'][0]['status'], '真实失败原因')
+            parent.close()
+
+    def test_refresh_keeps_selected_report_and_loads_new_reports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            history = ExecutionHistory(Path(directory) / 'runs.json')
+            for index in range(2):
+                run_id = history.begin(f'task{index}', 1, 'default')
+                history.finish(run_id, 'completed', f'结果{index}')
+            parent = QWidget()
+            dialog = ExecutionReportDialog(history, parent)
+            dialog.selector.setCurrentIndex(1)
+            run_id = history.begin('new task', 1, 'default')
+            history.finish(run_id, 'completed', '最新结果')
+
+            dialog.refresh_button.click()
+
+            self.assertEqual(dialog.selector.count(), 3)
+            self.assertIn('结果0', dialog.content.toPlainText())
+            parent.close()

@@ -36,22 +36,21 @@
 
 ### 1.3.测试
 
-由于部分测试代码需要游戏截图，防止仓库过大，测试相关代码存放在另一个仓库中，见 [zzz-od-test](https://github.com/OneDragon-Anything/zzz-od-test)
-
-可以将测试仓库在本项目根目录下克隆使用。请自行在IDE中设置为`Test Sources Root`。
+默认回归位于主仓 `tests/`，与实现一起维护。覆盖调度、任务运行、报告、下载校验、安装器和界面交互，不启动游戏、不发送真实输入。
+需要真实截图的可选集成测试使用外置截图测试仓，相关基建见 [测试方法论](testing/)。
 
 #### 1.3.1.环境变量
 
-部分测试需要对应环境变量，请将测试仓库中的 `.env.sample` 复制到主仓库的根目录下，重命名为 `.env`。
-
-如果你不想弄这么多环境变量，本地上可以只保证自己修改部分的测试用例通过。
+主仓离线回归不需要 `.env`；Qt 测试使用 `QT_QPA_PLATFORM=offscreen`。
+仅外置截图集成测试按需配置其 `.env.sample` 中的变量。
 
 当前仓库已提供 Windows 离线回归 CI；提交前仍需验证直接影响部分，远端结果以本仓 Actions 实际运行记录为准。
 
 #### 1.3.2.运行测试
 
 ```shell
-uv run --env-file .env pytest zzz-od-test/
+uv sync --locked --group dev --python 3.11
+uv run --no-sync pytest tests
 ```
 
 > 测试方法论(测试基建 / FixtureController 流程测试 / 画面截图存档)见 [testing/](testing/)。
