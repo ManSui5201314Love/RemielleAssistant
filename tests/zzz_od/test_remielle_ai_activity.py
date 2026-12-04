@@ -60,3 +60,17 @@ def test_persona_precedes_permissions_without_creating_fictitious_history():
     assert '不是发生过的历史' in prompt
     assert '不默认用户已经是恋人' in prompt
     assert '原始推理' not in prompt.split('# 原创语气示例')[-1].split('# 程序事实与工具规则')[0]
+
+
+@pytest.mark.parametrize(('name', 'result', 'expected'), [
+    ('list_tasks', {'ok': True, 'items': [{}, {}], 'total': 5}, '2 / 5'),
+    ('web_search', {'ok': True, 'results': [{}, {}, {}]}, '3'),
+    ('get_miyoushe_notes', {'ok': True, 'energy': {'current': 180, 'maximum': 240}}, '180 / 240'),
+    ('get_miyoushe_account', {'ok': True, 'state': 'role_required', 'roles': [{}, {}]}, '选择'),
+    ('ask_user_question', {'ok': True, 'state': 'answered', 'answer': '20:30'}, '20:30'),
+])
+def test_tool_summaries_show_bounded_useful_results(name, result, expected):
+    state, text = result_summary(result, name)
+    assert state == 'complete'
+    assert expected in text
+    assert len(text) <= 500

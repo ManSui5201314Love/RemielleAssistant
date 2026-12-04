@@ -10,16 +10,17 @@ TOOL_TITLES: dict[str, str] = {
     'control_task': '调整运行状态', 'save_schedule': '保存定时计划',
     'delete_schedule': '删除定时计划', 'ask_user_question': '向你提问',
     'web_search': '搜索公开资料', 'read_web_page': '阅读网页',
+    'get_miyoushe_account': '查看米游社绑定', 'get_miyoushe_notes': '查询米游社便笺',
 }
 STEP_STATES: set[str] = {'running', 'waiting', 'complete', 'failed', 'declined', 'skipped', 'cancelled', 'accepted'}
 
 
-def result_summary(result: dict[str, Any]) -> tuple[str, str]:
+def result_summary(result: dict[str, Any], name: str = '') -> tuple[str, str]:
     """受理与完成分开；拒绝、跳过和错误保留真实状态。"""
     state = result.get('state')
     if state == 'accepted':
         return 'accepted', '请求已受理，游戏任务尚未报告完成'
-    if state in {'declined', 'skipped', 'cancelled', 'expired'}:
+    if state in {'declined', 'skipped', 'cancelled'} or (state == 'expired' and name not in {'get_miyoushe_account', 'get_miyoushe_notes'}):
         return ('cancelled' if state == 'expired' else state), {
             'declined': '你未确认，此操作没有执行', 'skipped': '你跳过了这个问题',
             'cancelled': '本次调用已取消', 'expired': '等待已超时，没有执行操作',
@@ -27,6 +28,28 @@ def result_summary(result: dict[str, Any]) -> tuple[str, str]:
     if result.get('ok') is False or state in {'failed', 'not_applied', 'error'}:
         detail = result.get('error') or result.get('message') or '调用失败，请检查对应功能页'
         return 'failed', str(detail)[:500]
+    if name in {'list_tasks', 'list_schedules', 'get_execution_history'} and isinstance(result.get('items'), list):
+        total = result.get('total', len(result['items']))
+        return 'complete', f'已读取 {len(result["items"])} / {total} 条本地记录'[:500]
+    if name == 'web_search' and isinstance(result.get('results'), list):
+        return 'complete', f'找到 {len(result["results"])} 条公开来源' if result['results'] else '未找到相关来源，不能据此判断事实不存在'
+    if name == 'read_web_page' and isinstance(result.get('content'), str):
+        return 'complete', f'已读取 {len(result["content"].splitlines())} 行网页正文（全页 {result.get("total_lines", "未知")} 行）'[:500]
+    if name == 'ask_user_question' and state == 'answered':
+        return 'complete', f'你的回答：{result.get("answer", "已提交")}；尚未授权执行操作'[:500]
+    if name == 'get_miyoushe_account':
+        if state == 'role_required':
+            return 'complete', '已扫码，请在米游社面板选择当前账号对应的角色'
+        if state == 'no_roles':
+            return 'complete', '已登录，未找到绝区零角色'
+        role = result.get('selected_role') or {}
+        return 'complete', f'本机绑定：{role.get("nickname", "未选角色")}；登录有效性尚未实时核验'[:500]
+    if name == 'get_miyoushe_notes' and isinstance(result.get('energy'), dict):
+        energy = result['energy']
+        return 'complete', f'米游社电量 {energy.get("current", "未知")} / {energy.get("maximum", "未知")} · {"60 秒内缓存" if result.get("cached") else "接口快照"}'[:500]
+    if name == 'get_run_result' and state:
+        return 'complete', {'running': '任务仍在运行，尚未完成', 'completed': '任务已完成',
+                            'stopped': '任务已停止', 'interrupted': '任务已中断'}.get(state, '已核对运行状态')
     detail = result.get('message')
     return 'complete', (str(detail)[:500] if detail else '已取得结果')
 

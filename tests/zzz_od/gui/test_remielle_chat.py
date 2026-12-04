@@ -80,6 +80,22 @@ def test_settings_and_send_cancel(page) -> None:
     controller.cancel.assert_called_once()
 
 
+@pytest.mark.parametrize('message', ['请输入 1 到 8000 字的消息', '账户余额不足', '回答不能为空'])
+def test_errors_are_visible_without_keyword_matching_and_survive_refresh(page, message):
+    widget, controller, _ = page
+    controller.status_is_error = True
+    controller.status_text = message
+    controller.error.emit(message)
+    assert widget.activity_label.isVisible()
+    controller.changed.emit()
+    assert widget.activity_label.isVisible()
+    assert widget.activity_label.text() == message
+    controller.status_is_error = False
+    controller.status_text = '我在，接着说吧。'
+    controller.changed.emit()
+    assert not widget.activity_label.isVisible()
+
+
 def test_stream_plain_text_and_snapshot(page) -> None:
     widget, controller, app = page
     payload = '<a href="file:///secret">hello</a><script>bad()</script>'

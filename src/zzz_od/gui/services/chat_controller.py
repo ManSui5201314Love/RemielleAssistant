@@ -32,6 +32,13 @@ from zzz_od.ai.web_tools import (
     WebTools,
     validate_sources,
 )
+from zzz_od.gui.services.miyoushe_controller import MiyousheController
+from zzz_od.miyoushe.service import (
+    MIYOUSHE_TOOL_DEFINITIONS,
+    MIYOUSHE_TOOL_NAMES,
+    MiyousheService,
+)
+from zzz_od.miyoushe.store import MiyousheStore
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -85,6 +92,7 @@ class ChatController(QObject):
     _tool = Signal(object)
     _web_sources = Signal(object, object)
     _tool_progress = Signal(object, object)
+    _miyoushe_changed = Signal(int)
 
     def __init__(self, ctx: ZContext, schedules: ScheduleController,
                  parent: QObject | None = None, root: Path | None = None,
@@ -103,6 +111,8 @@ class ChatController(QObject):
         self._provider_factory: Callable[..., Any] = provider_factory or DeepSeekProvider
         self._web_factory: Callable[..., WebTools] = web_factory or WebTools
         self._account: int = ctx.current_instance_idx
+        self._miyoushe_service: MiyousheService = MiyousheService(MiyousheStore(self.root / 'miyoushe'))
+        self.miyoushe: MiyousheController = MiyousheController(self._miyoushe_service, self._account, self)
         self._turn: Turn | None = None
         self._thread: Thread | None = None
         self._closed: Event = Event()
@@ -111,6 +121,7 @@ class ChatController(QObject):
         self.messages: list[dict[str, Any]] = []
         self.conversations: list[dict[str, Any]] = []
         self.status_text: str = self.config.load_error or '来，今天想聊些什么？'
+        self.status_is_error: bool = bool(self.config.load_error)
         self._stream.connect(self._on_stream, Qt.ConnectionType.QueuedConnection)
         self._round_started.connect(self._on_round_started, Qt.ConnectionType.QueuedConnection)
         self._progress.connect(self._on_progress, Qt.ConnectionType.QueuedConnection)
@@ -118,6 +129,7 @@ class ChatController(QObject):
         self._tool.connect(self._on_tool, Qt.ConnectionType.QueuedConnection)
         self._web_sources.connect(self._on_sources, Qt.ConnectionType.QueuedConnection)
         self._tool_progress.connect(self._on_tool_progress, Qt.ConnectionType.QueuedConnection)
+        self._miyoushe_changed.connect(self._on_miyoushe_changed, Qt.ConnectionType.QueuedConnection)
         self._timer: QTimer = QTimer(self)
         self._timer.setInterval(500)
         self._timer.timeout.connect(self._expire_approval)
@@ -182,6 +194,7 @@ class ChatController(QObject):
     def _fail(self, message: str) -> None:
         """仅记录预先清理过的界面消息，不输出 Provider 请求或原始异常。"""
         self.status_text = message
+        self.status_is_error = True
         log.warning('对话：%s', message)
         self.error.emit(message)
 
@@ -217,6 +230,8 @@ class ChatController(QObject):
             return
         self.cancel()
         self._account = self.ctx.current_instance_idx
+        self.miyoushe.account_changed(self._account)
+        self.status_text, self.status_is_error = '我在，接着说吧。', False
         self.current_conversation_id = ''
         self.messages = []
         self.conversations = []
@@ -230,6 +245,7 @@ class ChatController(QObject):
         except (ValueError, OSError) as error:
             self._fail(str(error))
             return
+        self.status_text, self.status_is_error = '我在，接着说吧。', False
         self.reload()
 
     def select_conversation(self, conversation_id: str) -> None:
@@ -247,6 +263,7 @@ class ChatController(QObject):
             return
         self.current_conversation_id = conversation_id
         self.messages = messages
+        self.status_text, self.status_is_error = '我在，接着说吧。', False
         self.changed.emit()
 
     def delete_conversation(self) -> None:
@@ -278,6 +295,7 @@ class ChatController(QObject):
             self._fail(str(error))
             return False
         self.status_text = '对话设置已保存。下一轮就按这个来。'
+        self.status_is_error = False
         self.changed.emit()
         return True
 
@@ -290,6 +308,7 @@ class ChatController(QObject):
             self._fail('删除本地密钥失败，请检查目录权限')
             return False
         self.status_text = '本机密钥已删除，对话记录仍然保留。'
+        self.status_is_error = False
         self.changed.emit()
         return True
 
@@ -320,6 +339,7 @@ class ChatController(QObject):
         turn = Turn(uuid4().hex, self._account, self.current_conversation_id, user_index)
         self._turn = turn
         self.status_text = '蕾米埃尔正在想一想…'
+        self.status_is_error = False
         self.reload()
         self.busy_changed.emit(True)
         self._thread = Thread(target=self._run, args=(turn, provider, context, web), name='remielle-chat', daemon=True)
@@ -331,11 +351,12 @@ class ChatController(QObject):
         content, state, message = '', 'complete', ''
         exchange: list[dict[str, Any]] = []
         try:
-            definitions = [*TOOL_DEFINITIONS, QUESTION_TOOL_DEFINITION, *(WEB_TOOL_DEFINITIONS if web is not None else [])]
+            definitions = [*TOOL_DEFINITIONS, *MIYOUSHE_TOOL_DEFINITIONS, QUESTION_TOOL_DEFINITION,
+                           *(WEB_TOOL_DEFINITIONS if web is not None else [])]
 
             def execute(name: str, arguments: dict[str, Any], cancel: Event) -> dict[str, Any]:
                 step = {'id': uuid4().hex, 'name': name, 'title': TOOL_TITLES[name],
-                        'state': 'running' if name in READ_TOOL_NAMES or name in WEB_TOOL_NAMES else 'waiting',
+                        'state': 'running' if name in READ_TOOL_NAMES or name in WEB_TOOL_NAMES or name in MIYOUSHE_TOOL_NAMES else 'waiting',
                         'detail': ''}
                 self._emit(self._tool_progress, turn, dict(step))
                 try:
@@ -348,11 +369,16 @@ class ChatController(QObject):
                     step.update(state='failed', detail='调用异常，本轮对话已停止')
                     self._emit(self._tool_progress, turn, dict(step))
                     raise
-                step['state'], step['detail'] = result_summary(result)
+                step['state'], step['detail'] = result_summary(result, name)
                 self._emit(self._tool_progress, turn, dict(step))
                 return result
 
             def execute_tool(name: str, arguments: dict[str, Any], cancel: Event) -> dict[str, Any]:
+                if name in MIYOUSHE_TOOL_NAMES:
+                    self._emit(self._progress, turn, '正在查询米游社便笺…' if name == 'get_miyoushe_notes' else '正在查看米游社绑定…')
+                    result = self._miyoushe_service.query(turn.account, name, arguments, cancel)
+                    self._emit(self._miyoushe_changed, turn.account)
+                    return result
                 if name in WEB_TOOL_NAMES:
                     if web is None:
                         return {'ok': False, 'error': '联网搜索已关闭，请由用户在对话设置中开启'}
@@ -385,6 +411,11 @@ class ChatController(QObject):
         if not self._closed.is_set():
             signal.emit(*args)
 
+    @Slot(int)
+    def _on_miyoushe_changed(self, account: int) -> None:
+        if not self._closed.is_set() and account == self._account == self.ctx.current_instance_idx:
+            self.miyoushe.reload()
+
     def _invoke(self, turn: Turn, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """等待真实主线程结果；取消和退出可随时中断等待，不使用 sleep 同步。"""
         invocation = Invocation(turn, name, arguments)
@@ -415,6 +446,7 @@ class ChatController(QObject):
     def _on_progress(self, turn: Turn, text: str) -> None:
         if self._turn is turn and not turn.cancel.is_set() and turn.account == self._account:
             self.status_text = text
+            self.status_is_error = False
             self.activity.emit(text)
 
     @Slot(object, object)
@@ -583,6 +615,7 @@ class ChatController(QObject):
         self._turn.cancel.set()
         self._dismiss_pending('cancelled')
         self.status_text = '正在停止生成…已启动的游戏任务不会因此停止。'
+        self.status_is_error = False
         self.activity.emit(self.status_text)
 
     @Slot(object, str, str, str, object)
@@ -598,28 +631,33 @@ class ChatController(QObject):
         for step in turn.tool_steps:
             if step['state'] in {'running', 'waiting'}:
                 step.update(state='cancelled' if state == 'cancelled' else 'failed', detail='本轮已结束，未取得结果')
+        save_failed = False
         try:
             if state == 'complete':
                 self.store.complete(turn.account, turn.conversation_id, turn.user_index, content, exchange,
                                     sources=turn.sources, tool_steps=turn.tool_steps)
             else:
                 self.store.append(turn.account, turn.conversation_id, 'assistant', turn.partial or message, state,
-                                  tool_steps=turn.tool_steps)
+                                  tool_steps=turn.tool_steps, sources=turn.sources)
             if message and turn.partial:
                 self.store.append(turn.account, turn.conversation_id, 'system', message, state)
         except (ValueError, OSError):
+            save_failed = True
             message = '回复已生成，但本地记录保存失败，请检查磁盘权限与空间。'
             # 会话不丢掉当前可见答案，即使落盘失败也提供明确反馈。
             if turn.account == self._account:
                 self.messages.append({'role': 'assistant', 'content': content or turn.partial or message,
-                                      'state': state, 'tool_steps': [dict(step) for step in turn.tool_steps]})
+                                      'state': state, 'tool_steps': [dict(step) for step in turn.tool_steps],
+                                      'sources': [dict(source) for source in turn.sources]})
                 self.changed.emit()
         else:
             self.reload()
-        self.status_text = message or turn.save_warning or '我在，接着说吧。'
+        current_account = turn.account == self._account
+        self.status_text = (message or turn.save_warning or '我在，接着说吧。') if current_account else '我在，接着说吧。'
+        self.status_is_error = current_account and (state == 'error' or save_failed or bool(turn.save_warning))
         self.busy_changed.emit(False)
         self.activity.emit(self.status_text)
-        if state == 'error':
+        if state == 'error' and current_account:
             self._fail(message)
 
     def shutdown(self) -> None:
@@ -627,6 +665,7 @@ class ChatController(QObject):
         if self._closed.is_set():
             return
         self.cancel()
+        self.miyoushe.shutdown()
         if self._turn is not None:
             turn = self._turn
             for step in turn.tool_steps:
@@ -634,7 +673,8 @@ class ChatController(QObject):
                     step.update(state='cancelled', detail='应用已退出，本次调用中断')
             try:
                 self.store.append(turn.account, turn.conversation_id, 'assistant',
-                                  turn.partial or '应用已退出，本轮生成中断。', 'cancelled', tool_steps=turn.tool_steps)
+                                  turn.partial or '应用已退出，本轮生成中断。', 'cancelled',
+                                  tool_steps=turn.tool_steps, sources=turn.sources)
             except (ValueError, OSError):
                 log.error('退出时无法保存被中断的对话')
         self._closed.set()

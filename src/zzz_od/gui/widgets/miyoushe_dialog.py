@@ -1,0 +1,198 @@
+"""米游社扫码与便笺视图；主窗口、账号页和桌宠复用同一状态。"""
+from __future__ import annotations
+
+import cv2
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QCloseEvent, QHideEvent, QImage, QPixmap
+from PySide6.QtWidgets import (
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+from qfluentwidgets import (
+    BodyLabel,
+    CaptionLabel,
+    ComboBox,
+    PrimaryPushButton,
+    PushButton,
+    TitleLabel,
+    qconfig,
+)
+
+from zzz_od.gui.services.miyoushe_controller import MiyousheController
+from zzz_od.gui.widgets.remielle_theme import apply_primary_skin, skin_palette
+
+
+class MiyoushePanel(QWidget):
+    """只呈现已清理的快照；不显示、复制或向模型传递登录凭据。"""
+
+    def __init__(self, controller: MiyousheController, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.controller: MiyousheController = controller
+        self._qr_url: str = ''
+        self.setObjectName('miyoushePanel')
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(26, 22, 26, 22)
+        layout.setSpacing(14)
+        layout.addWidget(TitleLabel('连接米游社', self))
+        self.account_label: CaptionLabel = CaptionLabel(self)
+        layout.addWidget(self.account_label)
+        instruction = BodyLabel('用米游社 App 扫码，在手机上确认登录。\n让蕾米埃尔帮你看看电量与今日便笺。', self)
+        instruction.setWordWrap(True)
+        layout.addWidget(instruction)
+        self.qr_box: QFrame = QFrame(self)
+        self.qr_box.setObjectName('miyousheQR')
+        qr_layout = QVBoxLayout(self.qr_box)
+        qr_layout.setContentsMargins(12, 12, 12, 12)
+        self.qr_label: QLabel = QLabel(self.qr_box)
+        self.qr_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.qr_label.setFixedSize(264, 264)
+        self.qr_label.setWordWrap(True)
+        self.qr_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.qr_label.setAccessibleName('米游社登录二维码')
+        qr_layout.addWidget(self.qr_label)
+        layout.addWidget(self.qr_box, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.status_label: BodyLabel = BodyLabel(self)
+        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+        self.role_combo: ComboBox = ComboBox(self)
+        self.role_combo.setAccessibleName('当前账号绑定的绝区零角色')
+        self.role_combo.currentIndexChanged.connect(self._select_role)
+        layout.addWidget(self.role_combo)
+        self.notes_label: BodyLabel = BodyLabel(self)
+        self.notes_label.setWordWrap(True)
+        self.notes_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.notes_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.notes_label)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        self.login_button: PrimaryPushButton = PrimaryPushButton('获取二维码', self)
+        apply_primary_skin(self.login_button)
+        self.cancel_button: PushButton = PushButton('取消', self)
+        self.refresh_button: PushButton = PushButton('刷新便笺', self)
+        self.logout_button: PushButton = PushButton('退出本机登录', self)
+        for button in (self.login_button, self.cancel_button, self.refresh_button):
+            buttons.addWidget(button)
+        buttons.addStretch()
+        layout.addLayout(buttons)
+        layout.addWidget(self.logout_button, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addStretch()
+        privacy = CaptionLabel('登录仅绑定当前小助手账号；切换账号需分别扫码。凭据由 Windows 加密保存在本机。AI 只读取角色与便笺摘要，便笺查询不代表自动任务已完成。', self)
+        privacy.setWordWrap(True)
+        layout.addWidget(privacy)
+        self.login_button.clicked.connect(controller.start_login)
+        self.cancel_button.clicked.connect(controller.cancel)
+        self.refresh_button.clicked.connect(controller.refresh_notes)
+        self.logout_button.clicked.connect(controller.logout)
+        controller.changed.connect(self.refresh)
+        qconfig.themeChangedFinished.connect(self._apply_theme)
+        self._apply_theme()
+        self.refresh()
+
+    def _apply_theme(self) -> None:
+        palette = skin_palette()
+        self.setStyleSheet(f'QWidget#miyoushePanel {{ background: {palette.panel_top}; border-radius: 14px; }}'
+                           f'QFrame#miyousheQR {{ background: white; border: 1px solid {palette.edge}; border-radius: 12px; }}')
+        self.qr_label.setStyleSheet('color: #625b70; background: white; border: none;')
+
+    def _set_qr(self, url: str) -> None:
+        if url == self._qr_url:
+            return
+        self._qr_url = url
+        self.qr_label.clear()
+        if not url:
+            return
+        matrix = cv2.QRCodeEncoder_create().encode(url)
+        matrix = cv2.copyMakeBorder(matrix, 4, 4, 4, 4, cv2.BORDER_CONSTANT, value=255)
+        image = QImage(matrix.data, matrix.shape[1], matrix.shape[0], matrix.strides[0], QImage.Format.Format_Grayscale8).copy()
+        pixmap = QPixmap.fromImage(image).scaled(264, 264, Qt.AspectRatioMode.KeepAspectRatio,
+                                               Qt.TransformationMode.FastTransformation)
+        self.qr_label.setPixmap(pixmap)
+
+    def refresh(self) -> None:
+        """切换账号、扫码进度和模型查询结果都从控制器重新取快照。"""
+        controller = self.controller
+        roles = controller.snapshot.get('roles', [])
+        selected = controller.snapshot.get('selected_role') or {}
+        self.account_label.setText(f'当前小助手账号 {controller.account:02d} · 仅扫码登录')
+        self.status_label.setText(controller.status_text)
+        self._set_qr(controller.qr_url)
+        if not controller.qr_url:
+            self.qr_label.setText('二维码已过期\n点击「重新扫码」继续' if controller.state == 'qr_expired'
+                                  else '正在获取二维码…' if controller.action == 'login' and controller.busy
+                                  else '在这里连接你的米游社\n点击下方按钮获取二维码')
+        self.qr_box.setVisible(not roles or bool(controller.qr_url) or controller.action == 'login'
+                               or controller.state == 'qr_expired')
+        self.role_combo.blockSignals(True)
+        self.role_combo.clear()
+        self.role_combo.addItem('选择与当前账号对应的绝区零角色…', userData='')
+        for role in roles:
+            self.role_combo.addItem(f'{role["nickname"]} · {role["uid"]} · {role["region_name"]}', userData=role['uid'])
+        self.role_combo.setCurrentIndex(max(0, self.role_combo.findData(selected.get('uid', ''))))
+        self.role_combo.blockSignals(False)
+        self.role_combo.setVisible(bool(roles))
+        self.role_combo.setEnabled(not controller.busy and controller.snapshot.get('state') != 'expired')
+        self.login_button.setText('重新扫码' if roles or controller.state == 'qr_expired' else '获取二维码')
+        self.login_button.setEnabled(not controller.busy)
+        self.cancel_button.setVisible(controller.busy)
+        self.cancel_button.setEnabled(controller.state != 'cancelling')
+        self.refresh_button.setVisible(bool(roles))
+        self.refresh_button.setEnabled(not controller.busy and bool(selected) and controller.snapshot.get('state') != 'expired')
+        self.logout_button.setVisible(controller.snapshot.get('state') not in {'not_logged_in'})
+        self.notes_label.setText(self._notes_text())
+        self.notes_label.setVisible(bool(roles))
+
+    def _notes_text(self) -> str:
+        notes = self.controller.notes
+        if not notes:
+            return '选择角色后刷新便笺，查看电量和今日进度。'
+        lines = []
+        for key, title in (('energy', '电量'), ('engagement', '活跃度'), ('bounty_commission', '悬赏委托'),
+                           ('survey_points', '调查点数'), ('weekly_task', '每周任务')):
+            value = notes.get(key)
+            if value:
+                lines.append(f'{title}  {value["current"]} / {value["maximum"]}')
+        if notes.get('scratch_card'):
+            lines.append('刮刮卡  ' + ('已刮' if notes['scratch_card'] == 'done' else '未刮'))
+        if notes.get('video_store'):
+            lines.append('录像店  ' + {'revenue_available': '可领取收益', 'open': '营业中', 'closed': '未营业',
+                                       'unknown': '状态未知'}.get(notes['video_store'], '状态未知'))
+        lines.append(f'米游社接口快照 · {notes.get("observed_at", "查询时间未知")}')
+        return '\n'.join(lines)
+
+    def _select_role(self) -> None:
+        uid = self.role_combo.currentData()
+        if uid:
+            self.controller.select_role(uid)
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        self.controller.cancel()
+        super().hideEvent(event)
+
+
+class MiyousheDialog(QDialog):
+    """聊天与桌宠里的同一个扫码入口，窄屏可滚动。"""
+
+    def __init__(self, controller: MiyousheController, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle('米游社 · 蕾米埃尔小助手')
+        self.setMinimumSize(420, 480)
+        self.resize(570, 760)
+        self.panel: MiyoushePanel = MiyoushePanel(controller, self)
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(self.panel)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(scroll)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self.panel.controller.cancel()
+        super().closeEvent(event)

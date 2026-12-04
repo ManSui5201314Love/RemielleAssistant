@@ -130,7 +130,7 @@
 | 羽翼展开（默认） | 梳理线索，认真推敲 |
 | 结使化 | 深入分析，解开难题 |
 
-这些名称是本助手的界面表达。聊天需要联网，API 用量按自己的 DeepSeek 账户计费；启动和切换页面不会调用模型。密钥与协议续接数据使用当前 Windows 用户加密，普通对话记录按账号保存在本机。启动任务、暂停或停止、修改或删除定时计划均需确认具体操作，使用现有调度入口。电量为本地估算，任务结果以程序返回为准。
+这些名称是本助手的界面表达。聊天需要联网，API 用量按自己的 DeepSeek 账户计费；启动和切换页面不会调用模型。密钥与协议续接数据使用当前 Windows 用户加密，普通对话记录按账号保存在本机。启动任务、暂停或停止、修改或删除定时计划均需确认具体操作，使用现有调度入口。本地电量标记为估算；开发源码还可读取米游社便笺，明确显示来源与查询时间。任务结果以程序返回为准。
 
 使用与数据说明见 [对话指南](docs/USER_GUIDE.md#与蕾米埃尔对话)；角色书来源与边界见 [AI 模块设计](docs/develop/zzz/remielle_ai.md)。
 
@@ -142,6 +142,29 @@
 </picture>
 
 *开发源码界面的离线演示：用户提交回答后继续当前轮，运行任务或保存计划仍需单独确认。*
+
+### 米游社扫码与便笺（开发源码）
+
+在对话页头点击「米游社」，或进入「账号管理 → 米游社」，用手机上的米游社 App 扫码并确认。只需扫码；单个角色自动选中，多个角色由你选择。主窗口与桌宠共用绑定和便笺，蕾米埃尔可通过只读工具查询电量、活跃度和今日进度。
+
+凭据由 Windows 当前用户加密保存在本机，重启后保留；不会提交到仓库。账号切换、取消和退出会使在途扫码失效；只有退出本机登录或删除对应本地账号时才清理绑定。便笺是米游社接口快照，不能作为自动任务已完成的证明。具体行为见 [扫码使用说明](docs/USER_GUIDE.md#米游社扫码与便笺开发源码)。这项能力尚未包含在 0.31.0 安装包。
+
+<details>
+<summary>查看深浅色扫码与便笺界面</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-miyoushe-dark.png">
+  <img src=".github/image/remielle-miyoushe-light.png" alt="米游社扫码界面，二维码为离线演示值，请勿扫码" width="570">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-miyoushe-notes-dark.png">
+  <img src=".github/image/remielle-miyoushe-notes-light.png" alt="已绑定角色与便笺界面，角色和数值均为离线演示数据" width="570">
+</picture>
+
+*截图来自原生 Qt 离线渲染，二维码不可用于登录；角色与数值均为布局演示，不包含测试账号信息。*
+
+</details>
 
 ### 从源码运行
 
@@ -201,7 +224,7 @@ $env:PYTHONPATH = 'src'
 
 ## 开发与致谢
 
-当前产品版本为 **0.31.0**，整合蕾米埃尔 AI 对话、角色书、账号状态感知与经确认的工具调用，可下载状态以 [正式发行页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest) 为准。真实模型与游戏实跑仍需用户环境验证；后续工作见 [后续计划](docs/ROADMAP.md)。版本递增、测试版渠道与未来四段版本的兼容要求见 [版本规范](docs/VERSIONING.md)。
+当前产品版本为 **0.31.0**，整合蕾米埃尔 AI 对话、角色书、账号状态感知与经确认的工具调用，可下载状态以 [正式发行页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest) 为准。当前开发源码已完成有限场景的真实 DeepSeek 调用与米游社扫码、便笺查询；游戏操作仍需用户环境实跑，范围见 [实测记录](docs/develop/zzz/remielle_ai_live_validation.md)。后续工作见 [后续计划](docs/ROADMAP.md)。版本递增、测试版渠道与未来四段版本的兼容要求见 [版本规范](docs/VERSIONING.md)。
 
 蕾米埃尔的界面与安装体验在本仓库继续开发，界面排布参考 [March7thAssistant](https://github.com/moesnow/March7thAssistant)。自动化框架与依赖的来源见 [开源致谢](docs/ACKNOWLEDGEMENTS.md)，感谢原作者与所有贡献者。
 

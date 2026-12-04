@@ -45,6 +45,7 @@ from zzz_od.gui.widgets.remielle_theme import apply_primary_skin, skin_palette
 
 if TYPE_CHECKING:
     from zzz_od.gui.services.chat_controller import ChatController
+    from zzz_od.gui.widgets.miyoushe_dialog import MiyousheDialog
 
 
 class RemielleChatInterface(BaseInterface):
@@ -64,6 +65,7 @@ class RemielleChatInterface(BaseInterface):
         self._conversation_key: str = ''
         self._account: int = getattr(controller, 'account_id', 0)
         self._sidebar_manual: bool = False
+        self.miyoushe_dialog: MiyousheDialog | None = None
         self._stream_timer: QTimer = QTimer(self)
         self._stream_timer.setSingleShot(True)
         self._stream_timer.setInterval(32)
@@ -104,6 +106,13 @@ class RemielleChatInterface(BaseInterface):
         self.settings_button.setAccessibleName('对话设置')
         self.settings_button.setFixedSize(36, 36)
         header.addWidget(self.new_button)
+        self.miyoushe_button: TransparentToolButton = TransparentToolButton(FluentIcon.PEOPLE, self)
+        self.miyoushe_button.setFixedSize(32, 32)
+        self.miyoushe_button.setToolTip('米游社扫码与游戏便笺')
+        self.miyoushe_button.setAccessibleName('米游社扫码与游戏便笺')
+        self.miyoushe_button.setEnabled(getattr(controller, 'miyoushe', None) is not None)
+        self.miyoushe_button.clicked.connect(self._show_miyoushe)
+        header.addWidget(self.miyoushe_button)
         header.addWidget(self.settings_button)
         self.delete_button: TransparentToolButton = TransparentToolButton(FluentIcon.DELETE, self)
         self.delete_button.setToolTip('删除当前对话')
@@ -202,7 +211,7 @@ class RemielleChatInterface(BaseInterface):
         controller.delta.connect(self._delta)
         controller.stream_reset.connect(self._reset_stream)
         controller.activity.connect(self._activity)
-        controller.error.connect(self._activity)
+        controller.error.connect(self._show_error)
         controller.busy_changed.connect(self._busy)
         controller.approval_requested.connect(lambda _: self._approval())
         controller.question_requested.connect(lambda _: self._question())
@@ -324,16 +333,28 @@ class RemielleChatInterface(BaseInterface):
     def on_interface_shown(self) -> None:
         self.controller.reload()
 
-    def _activity(self, text: str) -> None:
+    def _activity(self, text: str, *, is_error: bool | None = None) -> None:
         self.activity_label.setText(text)
         self.activity_label.setToolTip(text)
-        self.activity_label.setVisible(bool(text) and (self.controller.busy or any(
-            hint in text for hint in ('失败', '错误', '无法', '密钥', '超时', '无效', '未保存', '不可用', '请检查'))))
+        error = getattr(self.controller, 'status_is_error', False) if is_error is None else is_error
+        self.activity_label.setVisible(bool(text) and (self.controller.busy or error))
+
+    def _show_error(self, text: str) -> None:
+        self._activity(text, is_error=True)
 
     def _show_settings(self) -> None:
         self.settings_panel.show()
         self.settings_panel.raise_()
         self.settings_panel.activateWindow()
+
+    def _show_miyoushe(self) -> None:
+        from zzz_od.gui.widgets.miyoushe_dialog import MiyousheDialog
+        if self.miyoushe_dialog is None:
+            self.miyoushe_dialog = MiyousheDialog(self.controller.miyoushe, self)
+        self.controller.miyoushe.reload()
+        self.miyoushe_dialog.show()
+        self.miyoushe_dialog.raise_()
+        self.miyoushe_dialog.activateWindow()
 
     def _fill_prompt(self, text: str) -> None:
         self.input.setPlainText(text)
@@ -430,7 +451,7 @@ class RemielleChatInterface(BaseInterface):
 
     def _open_source(self, url: str) -> None:
         if public_url(url) and not QDesktopServices.openUrl(QUrl(url)):
-            self._activity('无法打开浏览器，可从来源按钮的提示中复制地址。')
+            self._show_error('无法打开浏览器，可从来源按钮的提示中复制地址。')
 
     def _render_messages(self) -> None:
         live = {'tool_steps': self.controller.tool_steps, 'sources': self.controller.sources} if self.controller.busy else None

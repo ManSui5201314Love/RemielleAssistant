@@ -34,7 +34,8 @@ def main() -> None:
     portable = DIST / 'RemielleAssistant'
     tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode('utf-8').split('\0')
     prefixes = ('src/', 'assets/', 'config/')
-    extra = {'pyproject.toml', 'uv.toml', 'LICENSE', 'README.md', 'docs/USER_GUIDE.md', 'docs/ACKNOWLEDGEMENTS.md', 'deploy/verify_release.ps1'}
+    extra = {'pyproject.toml', 'uv.toml', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md',
+             'docs/USER_GUIDE.md', 'docs/ACKNOWLEDGEMENTS.md', 'deploy/verify_release.ps1'}
     for name in sorted(set(tracked) | extra):
         if name and (name.startswith(prefixes) or name in extra):
             source = ROOT / name

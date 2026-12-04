@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import re
-import tempfile
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -17,23 +15,12 @@ import yaml
 from one_dragon.base.config.yaml_config import YamlConfig
 from one_dragon.base.config.yaml_operator import invalidate_cache
 from one_dragon.utils.file_lock import file_lock
+from one_dragon.utils.local_storage import atomic_write
+from one_dragon.utils.local_storage import protect as _protect
+from one_dragon.utils.local_storage import unprotect as _unprotect
 from zzz_od.ai.provider import INTENSITIES, MODELS
 from zzz_od.ai.tool_activity import validate_steps
 from zzz_od.ai.web_tools import validate_sources
-
-
-def atomic_write(path: Path, content: bytes) -> None:
-    """写入完整临时文件再替换，失败时保留原文件。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
-    try:
-        with os.fdopen(descriptor, 'wb') as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
 
 
 class ChatSettings(YamlConfig):
@@ -81,18 +68,6 @@ class ChatSettings(YamlConfig):
         self.model, self.intensity = model, intensity
         self.web_search = search
         invalidate_cache(str(self.path))
-
-
-def _protect(content: bytes) -> bytes:
-    """Windows 当前用户 DPAPI；不提供明文回退。"""
-    import win32crypt
-    return win32crypt.CryptProtectData(content, 'RemielleAssistant DeepSeek', None, None, None, 1)
-
-
-def _unprotect(content: bytes) -> bytes:
-    """凭据不能在其他 Windows 用户下静默解密。"""
-    import win32crypt
-    return win32crypt.CryptUnprotectData(content, None, None, None, 1)[1]
 
 
 class SecretStore:
@@ -213,12 +188,14 @@ class ConversationStore:
         return sorted(values, key=lambda item: item['updated_at'], reverse=True)
 
     def append(self, account: int, conversation_id: str, role: str, content: str,
-               state: str = 'complete', *, tool_steps: list[dict[str, str]] | None = None) -> int:
+               state: str = 'complete', *, tool_steps: list[dict[str, str]] | None = None,
+               sources: list[dict[str, Any]] | None = None) -> int:
         """消息先落盘再更新界面，防止两个写入者丢失历史。"""
         if role not in {'user', 'assistant', 'system'} or state not in {'complete', 'error', 'cancelled'} or not isinstance(content, str) or len(content) > 120_000:
             raise ValueError('消息内容或状态无效')
         path = self._path(account, conversation_id)
         validate_steps([] if tool_steps is None else tool_steps)
+        validate_sources([] if sources is None else sources)
         with file_lock(path.with_suffix('.lock')):
             data = self.load(account, conversation_id)
             if len(data['messages']) >= 2000:
@@ -226,6 +203,8 @@ class ConversationStore:
             data['messages'].append({'role': role, 'content': content, 'state': state})
             if tool_steps:
                 data['messages'][-1]['tool_steps'] = [dict(step) for step in tool_steps]
+            if sources:
+                data['messages'][-1]['sources'] = [dict(source) for source in sources]
             if role == 'user' and data['title'] == '新的对话':
                 data['title'] = content.replace('\n', ' ')[:28]
             self._write(path, data)

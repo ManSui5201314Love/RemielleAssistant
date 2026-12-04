@@ -39,6 +39,7 @@ config/schedule.yml
 config/remielle_ai.yml
 config/remielle_ai.lock
 config/ai/
+config/miyoushe/
 config/pip.yml
 config/agent_template_generator.yml
 config/push.yml

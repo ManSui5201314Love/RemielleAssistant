@@ -64,6 +64,78 @@ def test_no_network_on_construction_and_missing_key_is_actionable(controller):
     assert not controller.send('你好')
     assert '密钥' in controller.status_text
     assert controller.conversations == []
+    assert controller.status_is_error
+
+
+@pytest.mark.parametrize('finish', ['error', 'cancelled', 'shutdown'])
+def test_sources_survive_interrupted_reply_and_restart(controller, app, finish):
+    from zzz_od.ai.provider import ProviderError
+    source = {'id': 'web1', 'url': 'https://example.com/news', 'title': '公告',
+              'published_at': None, 'retrieved_at': '2026-12-04T20:00:00+08:00'}
+    entered = Event()
+    def interrupted(cancel, delta):
+        delta('已经查到来源')
+        entered.set()
+        if finish == 'error':
+            raise ProviderError('账户余额不足')
+        cancel.wait(3)
+        raise Cancelled()
+    provider(controller, [Reply('', [ToolCall('search', 'web_search', '{"query":"绝区零公告"}')]), interrupted])
+    controller._web_factory = Mock(return_value=SimpleNamespace(sources=[source], execute=Mock(return_value={'ok': True})))
+    assert controller.send('查一下公告')
+    until(app, lambda: entered.is_set() and (finish == 'error' and not controller.busy or controller.sources == [source]))
+    if finish == 'shutdown':
+        controller.shutdown()
+    elif finish == 'cancelled':
+        controller.cancel()
+    until(app, lambda: not controller.busy)
+    restored = ChatController(controller.ctx, SimpleNamespace(), root=controller.root)
+    try:
+        assert restored.sources == [source]
+        assert restored.messages[-1]['state'] in {'error', 'cancelled'}
+    finally:
+        restored.shutdown()
+
+
+def test_miyoushe_tools_use_current_account_in_worker_and_share_ui_snapshot(controller, app):
+    from zzz_od.miyoushe.models import Credentials, Role
+    auth = Credentials('123456', 'a' * 32, {'ltoken': 'private-session', 'ltuid': '123456'})
+    controller.miyoushe.service.bind(1, auth, [Role('100000001', 'prod_gf_cn', '共犯', '官服', 60)])
+    def notes(*args):
+        assert QThread.currentThread() != app.thread()
+        return {'energy': {'current': 180, 'maximum': 240}}
+    controller.miyoushe.service.client.notes = Mock(side_effect=notes)
+    controller.miyoushe.service.client.prepare_notes_credentials = Mock(side_effect=lambda auth, cancel, force=False: auth)
+    seen = []
+    class Fake:
+        def complete(self, messages, tools, cancel, delta):
+            assert {'get_miyoushe_account', 'get_miyoushe_notes'} <= {tool['function']['name'] for tool in tools}
+            if not seen:
+                seen.append(True)
+                return Reply('', [ToolCall('mys', 'get_miyoushe_notes', '{}')])
+            result = next(message['content'] for message in reversed(messages) if message['role'] == 'tool')
+            assert '180' in result and 'private-session' not in result and 'ltoken' not in result
+            return Reply('米游社便笺电量为 180 / 240。')
+    controller._provider_factory = lambda *args: Fake()
+    controller.secrets.save('offline-test-key')
+    assert controller.send('看看米游社电量')
+    until(app, lambda: not controller.busy)
+    assert controller.messages[-1]['tool_steps'][0]['name'] == 'get_miyoushe_notes'
+    assert '180' in controller.messages[-1]['tool_steps'][0]['detail']
+    assert controller.miyoushe.notes['energy']['current'] == 180
+    controller.ctx.current_instance_idx = 2
+    controller.account_changed()
+    assert controller.miyoushe.account == 2
+    assert controller.miyoushe.snapshot['state'] == 'not_logged_in'
+
+
+def test_miyoushe_unbound_query_is_an_explicit_failure(controller, app):
+    provider(controller, [Reply('', [ToolCall('mys', 'get_miyoushe_notes', '{}')]), Reply('请先扫码登录。')])
+    assert controller.send('查询米游社便笺')
+    until(app, lambda: not controller.busy)
+    step = controller.messages[-1]['tool_steps'][0]
+    assert step['state'] == 'failed'
+    assert '扫码' in step['detail']
 
 
 def test_tool_failures_and_accepted_state_remain_visible_after_restart(controller, app):
