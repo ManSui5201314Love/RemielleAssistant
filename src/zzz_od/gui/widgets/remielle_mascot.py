@@ -18,10 +18,12 @@ from PySide6.QtGui import (
     QCloseEvent,
     QColor,
     QHideEvent,
+    QKeyEvent,
     QMouseEvent,
     QMovie,
     QPainter,
     QPaintEvent,
+    QPen,
     QRadialGradient,
     QShowEvent,
 )
@@ -29,6 +31,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 from qfluentwidgets import isDarkTheme
 
 from one_dragon.utils.os_utils import get_work_dir
+from zzz_od.gui.widgets.remielle_theme import skin_palette
+from zzz_od.gui.widgets.remielle_visual_preferences import reduce_motion
 
 # 与三月七小助手首页小人一致：70 毫秒压到底，再由弹簧弹回。
 SQUASH_WIDTH, SQUASH_HEIGHT = 0.14, 0.22
@@ -82,6 +86,8 @@ class RemielleMascot(QWidget):
     ) -> None:
         super().__init__(parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setToolTip('点击或按空格互动，三次切换表情；拖到窗口外打开桌宠')
         root = Path(get_work_dir()) / DEFAULT_ASSET_DIR if asset_dir is None else Path(asset_dir)
         self._poses: list[Path] = sorted(root.glob('*.gif')) if root.is_dir() else []
         self._size = max(64, size)
@@ -165,11 +171,16 @@ class RemielleMascot(QWidget):
         if movie is None:
             return
         movie.jumpToFrame(0)
-        if self.isVisible():
+        if self.isVisible() and not reduce_motion():
             movie.start()
         self.update()
 
     def _on_frame(self, frame: int) -> None:
+        if self._movie is not None and self._movie.state() == QMovie.MovieState.Running and reduce_motion():
+            self._movie.setPaused(True)
+            self._movie.jumpToFrame(0)
+            self.animation.stop()
+            self._squash = 0.0
         self.update()
 
     # --- 形变与尺寸 -------------------------------------------------------
@@ -186,6 +197,11 @@ class RemielleMascot(QWidget):
         self._bounce(self._squash)
 
     def _bounce(self, start: float) -> None:
+        if reduce_motion():
+            self.animation.stop()
+            self._squash = 0.0
+            self.update()
+            return
         self._squash_start = start
         self._squash = start
         self.animation.stop()
@@ -212,7 +228,7 @@ class RemielleMascot(QWidget):
             self._movies.clear()
             self._bind(self._index)
             return
-        if self._movie is not None and self._movie.isValid():
+        if self._movie is not None and self._movie.isValid() and not reduce_motion():
             self._movie.start()
 
     def hideEvent(self, event: QHideEvent) -> None:
@@ -230,7 +246,28 @@ class RemielleMascot(QWidget):
 
     def set_paused(self, paused: bool) -> None:
         if self._movie is not None:
-            self._movie.setPaused(paused)
+            self._movie.setPaused(paused or reduce_motion())
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if not event.isAutoRepeat():
+                self._activate()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _activate(self) -> None:
+        """鼠标与键盘走同一表情切换路径，动画偏好不改变角色交互。"""
+        self._clicks += 1
+        if self._poses and self._clicks >= CLICKS_PER_SWITCH:
+            self._clicks = 0
+            self._index = (self._index + 1) % len(self._poses)
+            self._bind(self._index)
+            self._bounce(SWITCH_STRETCH)
+            self.poseChanged.emit(self._index)
+        else:
+            self.bounce()
+        self.clicked.emit()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -262,16 +299,7 @@ class RemielleMascot(QWidget):
                 event.accept()
                 return
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
-            self._clicks += 1
-            if self._poses and self._clicks >= CLICKS_PER_SWITCH:
-                self._clicks = 0
-                self._index = (self._index + 1) % len(self._poses)
-                self._bind(self._index)
-                self._bounce(SWITCH_STRETCH)
-                self.poseChanged.emit(self._index)
-            else:
-                self.bounce()
-            self.clicked.emit()
+            self._activate()
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -283,6 +311,11 @@ class RemielleMascot(QWidget):
             return
         painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.Antialiasing)
+        if self.hasFocus():
+            painter.setPen(QPen(QColor(skin_palette().violet), 2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), 10, 10)
+        painter.save()
         sx, sy = self._scale()
         painter.translate(self.width() / 2, self.height() - 2)
         painter.scale(sx, sy)
@@ -290,6 +323,7 @@ class RemielleMascot(QWidget):
         # 形象本身是白衣服，压在浅色壁纸上会糊掉，先垫一层柔光把它托起来。
         self._paint_glow(painter)
         painter.drawPixmap(target, frame, QRectF(frame.rect()))
+        painter.restore()
 
     def _paint_glow(self, painter: QPainter) -> None:
         center = QPointF(0.0, -self._size * 0.44)

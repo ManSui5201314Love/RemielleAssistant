@@ -5,7 +5,7 @@ from typing import Any
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
-from qfluentwidgets import CaptionLabel, FluentIcon, LineEdit, PushButton, isDarkTheme
+from qfluentwidgets import CaptionLabel, FluentIcon, LineEdit, PushButton
 
 from zzz_od.gui.widgets.remielle_theme import skin_palette
 
@@ -77,9 +77,8 @@ class ChatHistory(QFrame):
             self.selected.emit(item.data(Qt.ItemDataRole.UserRole))
 
     def apply_theme(self) -> None:
-        dark = isDarkTheme()
         palette = skin_palette()
-        text, hover, selected = palette.text, ('#30303f' if dark else '#f0edf6'), ('#393246' if dark else '#ebe4f5')
+        text, hover, selected = palette.text, palette.hover, palette.selected
         self.setStyleSheet(f'QFrame#chatHistory {{ background: transparent; border: none; border-right: 1px solid {palette.edge}; }} '
                            f'QListWidget {{ background: transparent; color: {text}; border: none; outline: none; }} '
                            'QListWidget::item { padding: 10px 8px; border-radius: 8px; } '

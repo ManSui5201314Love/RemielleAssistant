@@ -1,6 +1,7 @@
 /* 离线界面稿：演示状态与真实控制器分离，不发起任何网络请求。 */
 "use strict";
 const paths = {
+  sidebar: "M3 4h18v16H3ZM9 4v16m-3-12v1m0 3v1",
   home: "M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z",
   tasks:
     "M9 5h10a2 2 0 0 1 2 2v13H3V7a2 2 0 0 1 2-2h1m3-2h6v4H9Zm-2 9 2 2 4-4m-6 8h10",
@@ -145,6 +146,13 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (node.hidden = true), 3000);
 }
+function toggleSidebar(force) {
+  const hidden = force === undefined ? !document.body.classList.contains("sidebar-hidden") : !force;
+  document.body.classList.toggle("sidebar-hidden", hidden);
+  const toggle = document.querySelector("#sidebar-toggle");
+  toggle.setAttribute("aria-expanded", String(!hidden));
+  toggle.setAttribute("aria-label", hidden ? "显示侧栏" : "隐藏侧栏");
+}
 function renderIcons(root = document) {
   root
     .querySelectorAll("[data-icon]")
@@ -157,14 +165,14 @@ function badge(text) {
   return `<span class="badge ${text === "已完成" ? "success" : text === "失败" ? "error" : ""}">${text}</span>`;
 }
 function heading(title, description, action = "") {
-  return `<div class="page-heading"><div><div class="eyebrow">REMΙELLE / ${state.page.toUpperCase()}</div><h1>${title}</h1><p>${description}</p></div>${action}</div>`;
+  return `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div>${action}</div>`;
 }
 function taskRow(task, index) {
   return `<div class="task-row" tabindex="0" role="button" data-task="${index}"><span class="tile-icon ${index % 2 ? "" : "rose"}">${icon(task.icon)}</span><strong>${task.name}</strong><small>${task.desc}</small>${badge(task.state)}<b>›</b></div>`;
 }
 function overview() {
-  return `<section class="hero"><div class="hero-copy"><span class="badge"><i class="live-dot"></i>准备就绪</span><h1>晚上好，好好市民。</h1><p>把日常交给我，留些时间给喜欢的事。</p><div class="actions"><button class="primary" data-action="start">${icon("play")}开始完整运行</button><button data-page="tasks">查看任务</button><button data-page="schedule">定时计划 ${icon("clock")}</button></div></div><span class="hero-spark">✦</span><img class="hero-mascot" src="${asset}official/01.gif" alt="蕾米埃尔官方 Q 版形象" title="点一下，换个表情"></section>
-    <div class="stats"><div class="card stat"><div class="stat-title">${icon("power")}电量估算</div><div class="value">180 <span>/ 240</span></div><div class="progress"><i style="width:75%;background:var(--pink)"></i></div><small>示例估算 · 米游社便笺可查询快照</small></div><div class="card stat"><div class="stat-title">${icon("tasks")}今日任务</div><div class="value">1 <span>/ 5 项</span></div><div class="progress"><i style="width:20%"></i></div><small>已启用的每日任务 · 本地运行记录</small></div><div class="card stat"><div class="stat-title">${icon("account")}当前账号</div><div class="value" style="font-size:22px">绳匠 · 主账号</div><small>配置、计划与对话按账号分别保存</small></div><div class="card stat"><div class="stat-title">${icon("clock")}下次定时</div><div class="value">20:00 <span>今天</span></div><small>晚间日常 <button class="link" data-page="schedule">管理计划 ›</button></small></div></div>
+  return `${heading("总览", "今天的任务与计划，都替你放在这里。", '<span class="muted">演示数据</span>')}<section class="hero"><div class="hero-copy"><span class="badge"><i class="live-dot"></i>准备就绪</span><h1>晚上好，好好市民。</h1><p>把日常交给我，留些时间给喜欢的事。</p><div class="actions"><button class="primary" data-action="start">${icon("play")}开始完整运行</button><button data-page="tasks">查看任务</button><button data-page="schedule">定时计划 ${icon("clock")}</button></div></div><button class="hero-mascot" aria-label="切换蕾米埃尔表情" title="点一下，换个表情"><img src="${asset}official/01.gif" alt="蕾米埃尔官方 Q 版形象"></button></section>
+    <div class="stats"><div class="card stat"><div class="stat-title">${icon("power")}电量估算</div><div class="value">180 <span>/ 240</span></div><div class="progress"><i style="width:75%;background:var(--accent)"></i></div><small>示例估算 · 米游社便笺可查询快照</small></div><div class="card stat"><div class="stat-title">${icon("tasks")}今日任务</div><div class="value">1 <span>/ 5 项</span></div><div class="progress"><i style="width:20%"></i></div><small>已启用的每日任务 · 本地运行记录</small></div><div class="card stat"><div class="stat-title">${icon("account")}当前账号</div><div class="value" style="font-size:22px">绳匠 · 主账号</div><small>配置、计划与对话按账号分别保存</small></div><div class="card stat"><div class="stat-title">${icon("clock")}下次定时</div><div class="value">20:00 <span>今天</span></div><small>晚间日常 <button class="link" data-page="schedule">管理计划 ›</button></small></div></div>
     <div class="dashboard"><div class="card"><div class="card-head"><h2>完整运行将执行</h2><button class="link" data-page="tasks">调整任务 ›</button></div><div class="task-rows">${tasks.slice(0, 5).map(taskRow).join("")}</div><div class="card-content"><small>按任务页中的顺序执行，点击可查看详情与设置。</small></div></div><div class="side-cards"><div class="card"><div class="card-head"><h2>最近一次运行</h2>${badge("已完成")}</div><div class="card-content"><small>今天 08:42 · 咖啡店</small><div class="record-line">${icon("check")} 咖啡已领取，记录已保存</div><div class="record-line">${icon("check")} 今日电量估算已更新</div></div></div><div class="card"><div class="card-head"><h2>快捷入口</h2><small>常用功能</small></div><div class="card-content shortcut-grid"><button data-task="1">${icon("power")}体力计划</button><button data-page="account">${icon("account")}米游社</button><button data-page="chat">${icon("chat")}找我聊聊</button><button data-page="tools">${icon("tools")}工具箱</button></div></div><div class="notice">${icon("check")}基础配置已就绪<button class="link" data-page="settings">检查设置 ›</button></div></div></div>`;
 }
 function taskPage() {
@@ -178,7 +186,7 @@ function taskPage() {
           (state.taskFilter === "待配置" && t.state === "待配置")) &&
         t.name.includes(state.taskQuery),
     );
-  return `${heading("任务", "选好要做的事，剩下的交给我。", '<button data-demo="本次运行报告为演示数据">运行报告</button>')}<div class="split"><aside class="card task-sidebar"><input id="task-search" placeholder="搜索任务" aria-label="搜索任务" value="${esc(state.taskQuery)}"><div class="filter-row">${["全部", "每日", "每周", "待配置"].map((x) => `<button data-filter="${x}" class="${state.taskFilter === x ? "active" : ""}">${x}</button>`).join("")}</div><p class="muted" style="font-size:10px;padding:0 10px 6px">日常任务 · ${visible.length} 项</p>${visible.map((task) => `<button class="task-choice ${task.index === state.task ? "active" : ""}" data-task="${task.index}"><span class="tile-icon">${icon(task.icon)}</span><span><strong>${task.name}</strong><small>${task.kind} · ${task.state}</small></span><span>›</span></button>`).join("") || '<div class="empty">没有匹配的任务</div>'}</aside><section class="card task-detail"><div class="detail-top"><span class="tile-icon">${icon(t.icon)}</span><div><h2>${t.name}</h2><small>${t.kind}任务</small></div>${switchHtml(t.enabled, "启用当前任务", "task")}</div><p class="muted">${t.desc}。</p><div class="detail-banner">${icon("info")} ${t.state === "待配置" ? "运行前请先完成任务配置。" : "当前状态：" + t.state + " · 任务记录按账号独立保存。"}</div><div class="actions"><button class="primary" data-action="single">${icon("play")}运行此任务</button><button data-demo="原生版将打开该任务的真实配置页面">${icon("settings")}任务配置</button><button class="quiet" data-demo="演示：任务顺序已调整">↑ 上移</button></div><p class="section-label">任务设置</p><div class="card"><div class="setting-row"><div><p>配置方案</p><small>任务会使用所选配置执行</small></div><select aria-label="配置方案"><option>默认方案</option><option>日常方案</option></select></div><div class="setting-row"><div><p>失败后继续后续任务</p><small>失败会记录在运行报告中</small></div>${switchHtml(true, "失败后继续")}</div><div class="setting-row"><div><p>运行记录</p><small>尚未运行的任务不会标记为已完成</small></div><button data-page="run">查看记录</button></div></div><p class="muted" style="font-size:11px;margin-top:22px">这是布局示例。原生界面保留各任务已有的完整配置项。</p></section></div>`;
+  return `${heading("任务", "选好要做的事，剩下的交给我。", '<button data-demo="本次运行报告为演示数据">运行报告</button>')}<div class="split"><aside class="card task-sidebar"><input id="task-search" placeholder="搜索任务" aria-label="搜索任务" value="${esc(state.taskQuery)}"><div class="filter-row">${["全部", "每日", "每周", "待配置"].map((x) => `<button data-filter="${x}" class="${state.taskFilter === x ? "active" : ""}">${x}</button>`).join("")}</div><p class="muted" style="font-size:14px;padding:0 10px 6px">日常任务 · ${visible.length} 项</p>${visible.map((task) => `<button class="task-choice ${task.index === state.task ? "active" : ""}" data-task="${task.index}"><span class="tile-icon">${icon(task.icon)}</span><span><strong>${task.name}</strong><small>${task.kind} · ${task.state}</small></span><span>›</span></button>`).join("") || '<div class="empty">没有匹配的任务</div>'}</aside><section class="card task-detail"><div class="detail-top"><span class="tile-icon">${icon(t.icon)}</span><div><h2>${t.name}</h2><small>${t.kind}任务</small></div>${switchHtml(t.enabled, "启用当前任务", "task")}</div><p class="muted">${t.desc}。</p><div class="detail-banner">${icon("info")} ${t.state === "待配置" ? "运行前请先完成任务配置。" : "当前状态：" + t.state + " · 任务记录按账号独立保存。"}</div><div class="actions"><button class="primary" data-action="single">${icon("play")}运行此任务</button><button data-demo="原生版将打开该任务的真实配置页面">${icon("settings")}任务配置</button><button class="quiet" data-demo="演示：任务顺序已调整">↑ 上移</button></div><p class="section-label">任务设置</p><div class="card"><div class="setting-row"><div><p>配置方案</p><small>任务会使用所选配置执行</small></div><select aria-label="配置方案"><option>默认方案</option><option>日常方案</option></select></div><div class="setting-row"><div><p>失败后继续后续任务</p><small>失败会记录在运行报告中</small></div>${switchHtml(true, "失败后继续")}</div><div class="setting-row"><div><p>运行记录</p><small>尚未运行的任务不会标记为已完成</small></div><button data-page="run">查看记录</button></div></div><p class="muted" style="font-size:14px;margin-top:22px">这是布局示例。原生界面保留各任务已有的完整配置项。</p></section></div>`;
 }
 function runPage() {
   return `${heading("运行", "当前状态与过程，都在这里。", '<button data-modal="run-options">' + icon("settings") + " 运行选项</button>")}<div class="segmented"><button class="active" data-action="current-run">当前运行</button><button data-modal="history">运行记录</button><button data-page="schedule">定时计划</button></div><div class="card run-card"><span class="run-orb">${icon(state.running ? "clock" : "play")}</span><div class="run-info"><h2 id="run-title">${state.running ? "正在运行 · 体力计划" : "准备就绪"}</h2><p id="run-caption">${state.running ? "正在执行演示任务，随时可以停止。" : "已选择 5 项每日任务，按配置中的顺序依次执行。"}</p></div><div class="actions"><button class="primary" data-action="start" ${state.running ? "disabled" : ""}>${icon("play")}开始</button><button data-action="stop" ${state.running ? "" : "disabled"}>停止</button></div></div><div class="card log-panel"><div class="log-toolbar"><strong>实时日志 <span class="badge">本地</span></strong><div class="actions"><button class="link" data-demo="原生版打开本地日志目录">${icon("folder")} 打开目录</button><button class="link" data-action="clear-log">清空显示</button></div></div><div class="log-lines" id="logs">${state.logs.length ? state.logs.map((l) => `<div class="log-line"><time>${l.time}</time><b>INFO</b><span>${esc(l.text)}</span></div>`).join("") : "<span>准备就绪，开始运行后会在这里显示过程。</span>"}</div></div><div class="notice" style="margin-top:16px">${icon("info")}任务结束后的操作、账号轮换与热键沿用已有配置。演示界面不会控制游戏。</div>`;
@@ -223,7 +231,7 @@ function settingRow(title, desc, control) {
 function settingsPage() {
   let body = "";
   if (state.category === "外观与主题")
-    body = `<div class="card settings-hero"><img src="${asset}app-icon.png" alt=""><div><strong>蕾米埃尔的会客室</strong><small style="display:block">雾白的午后，或夜色里的片刻陪伴。</small></div></div><p class="section-label">主题与显示</p><div class="card">${settingRow("界面主题", "深浅色使用同一套页面布局。", `<select id="setting-theme" aria-label="界面主题"><option value="light" ${document.documentElement.dataset.theme === "light" ? "selected" : ""}>雾白 · 浅色</option><option value="dark" ${document.documentElement.dataset.theme === "dark" ? "selected" : ""}>夜羽 · 深色</option></select>`)}${settingRow("界面语言", "切换后在原生程序中生效。", '<select aria-label="界面语言"><option>简体中文</option></select>')}${settingRow("原有角色动画", "六张官方 GIF 保留，可在首页点按切换。", switchHtml(true, "原有角色动画"))}</div><p class="section-label">窗口与陪伴</p><div class="card">${settingRow("桌宠", "拖动首页的蕾米埃尔到窗口外。", '<button data-demo="演示：原生版将唤出桌宠">请她到桌面</button>')}${settingRow("关闭窗口时进入托盘", "小助手仍会处理已启用的定时计划。", switchHtml(true, "关闭窗口时进入托盘"))}</div>`;
+    body = `<div class="card settings-hero"><img src="${asset}app-icon.png" alt=""><div><strong>蕾米埃尔的会客室</strong><small style="display:block">雾白的午后，或夜色里的片刻陪伴。</small></div></div><p class="section-label">主题与显示</p><div class="card">${settingRow("界面主题", "深浅色使用同一套页面布局。", `<select id="setting-theme" aria-label="界面主题"><option value="light" ${document.documentElement.dataset.theme === "light" ? "selected" : ""}>雾白 · 浅色</option><option value="dark" ${document.documentElement.dataset.theme === "dark" ? "selected" : ""}>夜羽 · 深色</option></select>`)}${settingRow("界面语言", "切换后在原生程序中生效。", '<select aria-label="界面语言"><option>简体中文</option></select>')}${settingRow("原有角色动画", "六张官方 GIF 保留，可在首页点按切换。", switchHtml(true, "原有角色动画"))}</div><p class="section-label">窗口与陪伴</p><div class="card">${settingRow("桌宠", "拖动首页的蕾米埃尔到窗口外。", '<button data-demo="演示：原生版将唤出桌宠">请她到桌面</button>')}${settingRow("最小化时进入托盘", "定时计划与桌宠继续运行；关闭主窗口会退出。", switchHtml(true, "最小化时进入托盘"))}</div>`;
   else if (state.category === "游戏与操控")
     body = `<div class="card">${settingRow("游戏路径", "用于启动绝区零。", '<button data-demo="原生版打开文件选择器">选择程序</button>')}${settingRow("游戏区域", "选择当前账号所在的服务器。", '<select aria-label="游戏区域"><option>国服 · 官方</option><option>国际服</option></select>')}${settingRow("后台输入", "按游戏与运行环境选择输入方式。", switchHtml(false, "后台输入"))}</div><div class="notice">${icon("info")}输入、画面与按键配置继续由原设置页管理。</div>`;
   else if (state.category === "环境与快捷键")
@@ -233,13 +241,13 @@ function settingsPage() {
   return `${heading("设置", "按照你的习惯，安排这个小小的会客室。", '<span class="muted">修改后自动保存</span>')}<div class="settings-layout"><aside class="settings-categories">${categories.map(([title, picture]) => `<button class="category-btn ${state.category === title ? "active" : ""}" data-category="${title}">${icon(picture)}${title}</button>`).join("")}<div class="section-label" style="padding:15px 13px">0.31.0 · 源码界面稿</div></aside><section class="settings-content"><h2>${state.category}</h2><p>设置项与原生界面保持对应，演示值不影响本机配置。</p>${body}</section></div>`;
 }
 function accountPage() {
-  return `${heading("账号与米游社", "让账号信息留在正确的位置。", '<button data-modal="account">' + icon("account") + " 管理本地账号</button>")}<div class="account-grid"><div class="card account-info"><span class="account-avatar">绳</span><h2>绳匠 · 主账号</h2><p class="muted">当前小助手配置 01</p><div class="detail-banner">${icon("check")}米游社已连接 · 演示角色</div><p class="muted" style="font-size:12px">绝区零　/　国服　/　UID 已隐藏</p><div class="actions" style="margin-top:20px"><button class="primary" data-modal="qr">重新扫码</button><button data-demo="便笺已刷新（演示快照）">刷新便笺</button></div><p class="muted" style="font-size:10px;margin-top:25px">原生程序仅使用扫码登录。凭据加密保存在本机，AI 只能读取清理后的摘要。</p></div><div class="card account-info"><div class="card-head" style="padding:0"><h2>今日便笺</h2><span class="badge">演示快照</span></div><div class="notes-grid"><div class="note-tile">电量<strong>180 / 240</strong><div class="progress"><i style="width:75%;background:var(--pink)"></i></div></div><div class="note-tile">活跃度<strong>200 / 400</strong><div class="progress"><i style="width:50%"></i></div></div><div class="note-tile">刮刮卡<strong style="font-size:17px">已刮</strong></div><div class="note-tile">录像店<strong style="font-size:17px">营业中</strong></div></div><p class="muted" style="font-size:10px;margin-top:17px">接口快照与自动任务的完成记录分别显示。</p></div></div>`;
+  return `${heading("账号与米游社", "让账号信息留在正确的位置。", '<button data-modal="account">' + icon("account") + " 管理本地账号</button>")}<div class="account-grid"><div class="card account-info"><span class="account-avatar">绳</span><h2>绳匠 · 主账号</h2><p class="muted">当前小助手配置 01</p><div class="detail-banner">${icon("check")}米游社已连接 · 演示角色</div><p class="muted" style="font-size:14px">绝区零　/　国服　/　UID 已隐藏</p><div class="actions" style="margin-top:20px"><button class="primary" data-modal="qr">重新扫码</button><button data-demo="便笺已刷新（演示快照）">刷新便笺</button></div><p class="muted" style="font-size:14px;margin-top:25px">原生程序仅使用扫码登录。凭据加密保存在本机，AI 只能读取清理后的摘要。</p></div><div class="card account-info"><div class="card-head" style="padding:0"><h2>今日便笺</h2><span class="badge">演示快照</span></div><div class="notes-grid"><div class="note-tile">电量<strong>180 / 240</strong><div class="progress"><i style="width:75%;background:var(--accent)"></i></div></div><div class="note-tile">活跃度<strong>200 / 400</strong><div class="progress"><i style="width:50%"></i></div></div><div class="note-tile">刮刮卡<strong style="font-size:17px">已刮</strong></div><div class="note-tile">录像店<strong style="font-size:17px">营业中</strong></div></div><p class="muted" style="font-size:14px;margin-top:17px">接口快照与自动任务的完成记录分别显示。</p></div></div>`;
 }
 function toolStep(title, detail, status = "已返回") {
   return `<details class="tool-step"><summary>${icon(status === "失败" ? "info" : "check")}<span>${title}</span>${badge(status)}</summary><div>${detail}</div></details>`;
 }
 function questionCard() {
-  return `<div class="card question"><p class="eyebrow">轮到你了 / YOUR CHOICE</p><h3>计划每天几点开始？</h3><div class="options">${[
+  return `<div class="card question"><p class="eyebrow">请你选择</p><h3>计划每天几点开始？</h3><div class="options">${[
     ["morning", "早晨 09:00", "开始一天之前，先处理日常。"],
     ["evening", "晚上 20:00", "电脑和小助手需要保持开启。"],
   ]
@@ -253,7 +261,7 @@ function questionCard() {
 }
 function chatContent() {
   if (state.chat === "welcome")
-    return `<div class="chat-welcome"><img src="${asset}app-icon.png" alt="蕾米埃尔"><div class="eyebrow">A MOMENT WITH REMΙELLE</div><h2>又见面了，好好市民。</h2><p>今天的问答游戏，由你先出题。</p><div class="prompt-grid">${[
+    return `<div class="chat-welcome"><img src="${asset}app-icon.png" alt="蕾米埃尔"><h2>又见面了，好好市民。</h2><p>今天的问答游戏，由你先出题。</p><div class="prompt-grid">${[
       [
         "chat",
         "聊聊今天",
@@ -527,7 +535,14 @@ document.addEventListener("change", (event) => {
     render();
   }
 });
+document.querySelector("#sidebar-toggle").addEventListener("click", () => toggleSidebar());
 document.addEventListener("keydown", (event) => {
+  if (event.ctrlKey && event.shiftKey && event.code === "KeyB") {
+    event.preventDefault(); toggleSidebar();
+  }
+  if (event.ctrlKey && event.code === "KeyK") {
+    event.preventDefault(); toggleSidebar(true); document.querySelector("#nav-search").focus();
+  }
   if (
     event.target.id === "chat-input" &&
     event.key === "Enter" &&
@@ -590,9 +605,13 @@ document.querySelector("#compact").addEventListener("click", () => {
 });
 let pose = 1;
 document.addEventListener("click", (event) => {
-  if (event.target.matches(".hero-mascot")) {
+  const mascot = event.target.closest(".hero-mascot");
+  if (mascot) {
     pose = (pose % 6) + 1;
-    event.target.src =
+    mascot.querySelector("canvas")?.remove();
+    const image = mascot.querySelector("img");
+    image.hidden = false;
+    image.src =
       asset + "official/" + String(pose).padStart(2, "0") + ".gif";
   }
 });
@@ -605,3 +624,22 @@ try {
 }
 renderIcons();
 render();
+
+const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
+function syncMascotMotion() {
+  const mascot = document.querySelector(".hero-mascot");
+  const image = mascot?.querySelector("img");
+  if (!image || !motionPreference.matches || !image.complete || !image.naturalWidth) return;
+  mascot.querySelector("canvas")?.remove();
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  canvas.setAttribute("aria-hidden", "true");
+  canvas.getContext("2d").drawImage(image, 0, 0);
+  mascot.append(canvas);
+  image.hidden = true;
+}
+document.addEventListener("load", event => {
+  if (event.target.matches?.(".hero-mascot img")) syncMascotMotion();
+}, true);
+motionPreference.addEventListener("change", () => { render(); });

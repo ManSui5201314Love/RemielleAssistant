@@ -1,4 +1,4 @@
-"""产品的深浅配色与材质，继续使用 Fluent 的主题切换机制。"""
+"""按语义组织桌面配色与文字，继续使用现有主题切换机制。"""
 
 from __future__ import annotations
 
@@ -6,9 +6,11 @@ from dataclasses import dataclass
 from typing import Literal
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPaintEvent, QPen
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QWidget
 from qfluentwidgets import (
+    BodyLabel,
+    CaptionLabel,
     CheckBox,
     FluentIcon,
     HyperlinkButton,
@@ -17,7 +19,9 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton,
     SettingCard,
+    SubtitleLabel,
     SwitchButton,
+    TitleLabel,
     isDarkTheme,
     qconfig,
     setCustomStyleSheet,
@@ -42,19 +46,26 @@ class RemiellePalette:
     rose: str
     aqua: str
     gold: str
+    on_accent: str
+    hover: str
+    selected: str
+    success: str
+    error: str
 
 
 LIGHT_PALETTE = RemiellePalette(
-    canvas='#f5f5fa', panel_top='#ffffff', panel_bottom='#fbfaff',
-    hero_top='#f9eef7', hero_bottom='#e9edfb', edge='#e2dfea',
-    text='#292735', muted='#797586', violet='#8164b5', rose='#bd648e',
-    aqua='#438b95', gold='#a27b42',
+    canvas='#f5f5f7', panel_top='#ffffff', panel_bottom='#ffffff',
+    hero_top='#f4f1f8', hero_bottom='#efedf5', edge='#dedee3',
+    text='#1d1d1f', muted='#626267', violet='#7052a3', rose='#a33259',
+    aqua='#237754', gold='#87601b', on_accent='#ffffff',
+    hover='#eeeef1', selected='#e8e1f1', success='#237754', error='#b32644',
 )
 DARK_PALETTE = RemiellePalette(
-    canvas='#181923', panel_top='#242530', panel_bottom='#222430',
-    hero_top='#35283d', hero_bottom='#272e43', edge='#3c3c4b',
-    text='#efeef5', muted='#a5a2b4', violet='#bc9be5', rose='#e9a5c4',
-    aqua='#83bbc1', gold='#d5ba88',
+    canvas='#161618', panel_top='#242426', panel_bottom='#242426',
+    hero_top='#292630', hero_bottom='#24232b', edge='#444448',
+    text='#f5f5f7', muted='#b0b0b6', violet='#c9aff4', rose='#f3a8bd',
+    aqua='#9acfb8', gold='#e3c18d', on_accent='#21182f',
+    hover='#303033', selected='#3b3348', success='#9acfb8', error='#f3a8bd',
 )
 
 
@@ -77,19 +88,18 @@ def apply_primary_skin(button: PrimaryPushButton) -> None:
     styles: list[str] = []
     for dark in (False, True):
         palette = skin_palette(dark)
-        foreground = '#261d37' if dark else '#ffffff'
-        normal, hover, pressed = ('#bc9be5', '#d0b2ef', '#ac88d6') if dark else (
-            '#8164b5', '#9275c4', '#7053a4')
+        normal = palette.violet
+        hover, pressed = ('#d5bef6', '#bca0e7') if dark else ('#654794', '#573b84')
         styles.append(f'''
             PrimaryPushButton {{
-                background: {normal}; color: {foreground};
-                border: 1px solid {palette.edge}; border-radius: 7px;
+                background: {normal}; color: {palette.on_accent};
+                border: 1px solid transparent; border-radius: 8px;
             }}
             PrimaryPushButton:hover {{ background: {hover}; }}
             PrimaryPushButton:pressed {{ background: {pressed}; }}
+            PrimaryPushButton:focus {{ border: 2px solid {palette.text}; }}
             PrimaryPushButton:disabled {{
-                background: {'#49415c' if dark else '#ddd3e9'};
-                color: {'#a89db7' if dark else '#8a7f96'};
+                background: {palette.hover}; color: {palette.muted};
                 border-color: transparent;
             }}
         ''')
@@ -108,11 +118,11 @@ def apply_entry_skin(button: PushButton) -> None:
                 border-radius: 12px;
             }}
             PushButton:hover {{
-                background: {'#30303f' if dark else '#f7f4fb'};
+                background: {palette.hover};
                 border-color: {palette.violet};
             }}
-            PushButton:pressed {{ background: {'#393246' if dark else '#ebe4f5'}; }}
-            PushButton:focus {{ border-color: {palette.violet}; }}
+            PushButton:pressed {{ background: {palette.selected}; }}
+            PushButton:focus {{ border: 2px solid {palette.violet}; }}
         ''')
     setCustomStyleSheet(button, styles[0], styles[1])
 
@@ -120,6 +130,7 @@ def apply_entry_skin(button: PushButton) -> None:
 def apply_control_skin(root: QWidget) -> None:
     """使用控件公开的主题接口，不改全局主题配置或控件行为。"""
     for control in [root, *root.findChildren(QWidget)]:
+        apply_text_style(control)
         if control.property('remielleControlSkin'):
             continue
         if isinstance(control, PrimaryPushButton):
@@ -139,10 +150,43 @@ def apply_control_skin(root: QWidget) -> None:
         control.setProperty('remielleControlSkin', True)
 
 
+def apply_text_style(control: QWidget) -> None:
+    """只给产品子树设置桌面字号，不改变应用全局字体或已存主题色。"""
+    sizes = ((TitleLabel, 21.0), (SubtitleLabel, 15.0),
+             (CaptionLabel, 10.5), (BodyLabel, 13.0))
+    for kind, size in sizes:
+        if isinstance(control, kind):
+            font = control.font()
+            font.setPointSizeF(size)
+            control.setFont(font)
+            if isinstance(control, BodyLabel | CaptionLabel):
+                control.setTextColor(LIGHT_PALETTE.text if isinstance(control, BodyLabel) else LIGHT_PALETTE.muted,
+                                     DARK_PALETTE.text if isinstance(control, BodyLabel) else DARK_PALETTE.muted)
+            return
+    if isinstance(control, PushButton | HyperlinkButton | CheckBox):
+        font = control.font()
+        font.setPointSizeF(10.5)
+        control.setFont(font)
+
+
 def apply_settings_skin(root: QWidget) -> None:
     """为现有设置卡绘制产品材质，不替换控件、信号或配置适配器。"""
     apply_control_skin(root)
     for card in root.findChildren(SettingCard):
+        styles = []
+        for dark in (False, True):
+            palette = skin_palette(dark)
+            styles.append(f'SettingCard QLabel {{ font-size: 13pt; color: {palette.text}; }} '
+                          f'SettingCard QLabel#contentLabel {{ font-size: 10.5pt; color: {palette.muted}; }}')
+        # QLabel 没有注册 Fluent 的样式监听器，附加样式放在已注册的设置卡上。
+        setCustomStyleSheet(card, styles[0], styles[1])
+        if card.contentLabel.text():
+            title_font, content_font = card.titleLabel.font(), card.contentLabel.font()
+            title_font.setPointSizeF(13)
+            content_font.setPointSizeF(10.5)
+            # 不提前单独 polish 子标签，否则 Qt 会缓存旧的父级像素字体。
+            height = QFontMetrics(title_font).height() + QFontMetrics(content_font).height() + 20
+            card.setFixedHeight(max(card.height(), height))
         # 展开组已经去掉子卡边框，保留它的原有绘制约定。
         if 'paintEvent' in card.__dict__:
             continue
@@ -151,10 +195,7 @@ def apply_settings_skin(root: QWidget) -> None:
             palette = skin_palette()
             painter = QPainter(target)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            gradient = QLinearGradient(0, 0, target.width(), target.height())
-            gradient.setColorAt(0, QColor(palette.panel_top))
-            gradient.setColorAt(1, QColor(palette.panel_bottom))
-            painter.setBrush(gradient)
+            painter.setBrush(QColor(palette.panel_top))
             painter.setPen(QPen(QColor(palette.edge), 1))
             painter.drawRoundedRect(QRectF(target.rect()).adjusted(1, 1, -1, -1), 9, 9)
 

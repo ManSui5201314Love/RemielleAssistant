@@ -40,7 +40,6 @@ from qfluentwidgets import (
     FluentIcon,
     TextEdit,
     TransparentToolButton,
-    isDarkTheme,
 )
 
 from one_dragon.utils.os_utils import get_resource_path
@@ -80,6 +79,9 @@ class ChatComposer(TextEdit):
         self._preedit: bool = False
         self.setAcceptRichText(False)
         self.setAccessibleName('对话输入框')
+        font = self.font()
+        font.setPointSizeF(13)
+        self.setFont(font)
 
     def inputMethodEvent(self, event: QInputMethodEvent) -> None:
         self._preedit = bool(event.preeditString())
@@ -110,14 +112,13 @@ class ChatActionButton(QAbstractButton):
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        dark = isDarkTheme()
         fill = QColor(skin_palette().violet)
         if not self.isEnabled():
             fill.setAlpha(80)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(fill)
         painter.drawEllipse(QRectF(1, 1, 32, 32))
-        color = QColor('#302939' if dark else '#ffffff')
+        color = QColor(skin_palette().on_accent)
         if self._stop:
             painter.setBrush(color)
             painter.drawRoundedRect(QRectF(12, 12, 10, 10), 2, 2)
@@ -271,7 +272,7 @@ class ChatMessage(QWidget):
         inside.addWidget(self.tools)
         self.body: ChatMarkdown = ChatMarkdown(self.bubble)
         font = self.body.font()
-        font.setPointSizeF(11)
+        font.setPointSizeF(13)
         self.body.setFont(font)
         inside.addWidget(self.body)
         self.sources: ChatSources = ChatSources(self.bubble)
@@ -353,9 +354,9 @@ class ChatMessage(QWidget):
 
     def apply_theme(self) -> None:
         palette = skin_palette()
-        background = ('#3a3744' if isDarkTheme() else '#eeebf2') if self.role == 'user' else 'transparent'
+        background = palette.hover if self.role == 'user' else 'transparent'
         if self.role == 'system':
-            background = 'rgba(68, 60, 82, 160)' if isDarkTheme() else 'rgba(240, 233, 247, 200)'
+            background = palette.panel_top
         self.bubble.setStyleSheet(f'QFrame#chatBubble {{ background: {background}; border: none; border-radius: 20px; }}')
         self.body.setStyleSheet(f'QTextBrowser {{ background: transparent; color: {palette.text}; border: none; padding: 0; }}')
         colors = self.body.palette()

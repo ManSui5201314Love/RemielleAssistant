@@ -4,7 +4,11 @@ from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, CaptionLabel, TitleLabel
 
-from zzz_od.gui.widgets.remielle_theme import DARK_PALETTE, LIGHT_PALETTE
+from zzz_od.gui.widgets.remielle_theme import (
+    DARK_PALETTE,
+    LIGHT_PALETTE,
+    apply_control_skin,
+)
 
 
 class RemiellePageHeader(QWidget):
@@ -18,20 +22,22 @@ class RemiellePageHeader(QWidget):
         self.row.setSpacing(12)
         column = QVBoxLayout()
         column.setSpacing(6)
-        self.eyebrow: CaptionLabel = CaptionLabel(f'REMIELLE / {section.upper()}', self)
-        self.eyebrow.setTextColor(LIGHT_PALETTE.violet, DARK_PALETTE.violet)
+        # 保留属性供旧页面访问，不再显示没有导航意义的英文眉题。
+        self.eyebrow: CaptionLabel = CaptionLabel('', self)
+        self.eyebrow.hide()
         self.title: TitleLabel = TitleLabel(title, self)
         self.title.setTextColor(LIGHT_PALETTE.text, DARK_PALETTE.text)
         self.description: BodyLabel = BodyLabel(description, self)
         self.description.setWordWrap(True)
         self.description.setTextColor(LIGHT_PALETTE.muted, DARK_PALETTE.muted)
-        for label in (self.eyebrow, self.title, self.description):
+        for label in (self.title, self.description):
             column.addWidget(label)
         self.row.addLayout(column, 1)
         self.actions: QHBoxLayout = QHBoxLayout()
         self.actions.setContentsMargins(0, 0, 0, 0)
         self.actions.setSpacing(8)
         self.row.addLayout(self.actions)
+        apply_control_skin(self)
 
     def add_action(self, widget: QWidget) -> None:
         self.actions.addWidget(widget)

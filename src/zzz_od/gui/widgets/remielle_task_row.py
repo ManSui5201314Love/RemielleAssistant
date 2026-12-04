@@ -12,7 +12,7 @@ from qfluentwidgets import (
     qconfig,
 )
 
-from zzz_od.gui.widgets.remielle_theme import skin_palette
+from zzz_od.gui.widgets.remielle_theme import apply_control_skin, skin_palette
 
 
 class RemielleTaskRow(TransparentPushButton):
@@ -47,6 +47,7 @@ class RemielleTaskRow(TransparentPushButton):
         ):
             widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             row.addWidget(widget, stretch)
+        apply_control_skin(self)
         self.update_content(name, status, icon)
         qconfig.themeChangedFinished.connect(self._refresh_theme)
 

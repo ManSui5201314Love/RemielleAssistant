@@ -96,8 +96,8 @@ class AppSettingInterface(PivotNavigatorInterface):
         descriptions = (
             '游戏基础、后台输入和按键映射。先检查游戏路径，再按实际输入方式调整。',
             '截图方式、下载连接和全局快捷键。不了解的选项可以保持默认。',
-            '选择通知渠道并填写连接信息，使用原有测试按钮检查推送是否成功。',
-            '深色与浅色均使用蕾米埃尔配色，语言和自定义背景继续沿用已有配置。',
+            '选择通知渠道并填写连接信息，使用测试按钮检查推送是否成功。',
+            '设置会自动保存。语言与主题调整后，可重启小助手查看完整效果。',
         )
         self.description.setText(descriptions[index])
         page = self.stacked_widget.currentWidget()

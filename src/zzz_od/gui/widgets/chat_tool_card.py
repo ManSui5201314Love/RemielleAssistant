@@ -75,9 +75,10 @@ class ChatToolCard(QWidget):
         palette = skin_palette()
         self.setStyleSheet(f'QPushButton {{ background: {palette.panel_top}; color: {palette.muted}; '
                            f'border: 1px solid {palette.edge}; border-radius: 8px; '
-                           'text-align: left; padding: 2px 10px; font-size: 13px; } '
+                           'text-align: left; padding: 2px 10px; font-size: 10.5pt; } '
                            f'QPushButton:hover {{ color: {palette.violet}; border-color: {palette.violet}; }} '
-                           f'QPushButton:checked {{ background: {palette.panel_bottom}; }} '
-                           f'QLabel {{ color: {palette.muted}; background: transparent; }}')
+                           f'QPushButton:checked {{ background: {palette.hover}; }} '
+                           f'QPushButton:focus {{ border: 2px solid {palette.violet}; }} '
+                           f'QLabel {{ color: {palette.muted}; background: transparent; font-size: 10.5pt; }}')
         for _, preface, _, _ in self.rows.values():
-            preface.setStyleSheet(f'color: {palette.text}; font-size: 15px; background: transparent; padding: 4px 0 10px;')
+            preface.setStyleSheet(f'color: {palette.text}; font-size: 13pt; background: transparent; padding: 4px 0 10px;')

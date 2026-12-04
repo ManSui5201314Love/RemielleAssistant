@@ -1,4 +1,4 @@
-"""统一内容卡片；欢迎区域使用柔和渐变和轨道装饰。"""
+"""实色内容表面；角色纹理只出现在欢迎区域。"""
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import (
@@ -8,11 +8,14 @@ from PySide6.QtGui import (
     QPainterPath,
     QPaintEvent,
     QPen,
+    QPixmap,
 )
 from PySide6.QtWidgets import QWidget
 from qfluentwidgets import SimpleCardWidget, isDarkTheme, qconfig
 
-from zzz_od.gui.widgets.remielle_theme import SkinTone, skin_palette, translucent
+from one_dragon.utils.os_utils import get_resource_path
+from zzz_od.gui.widgets.remielle_theme import SkinTone, skin_palette
+from zzz_od.gui.widgets.remielle_visual_preferences import increase_contrast
 
 
 class RemielleCard(SimpleCardWidget):
@@ -22,8 +25,15 @@ class RemielleCard(SimpleCardWidget):
                  tone: SkinTone | None = None) -> None:
         self._hero: bool = hero
         self._tone: SkinTone | None = tone
+        self._wing: QPixmap = QPixmap()
+        if hero:
+            cover = QPixmap(get_resource_path('assets', 'ui', 'remielle', 'hero-light.jpg'))
+            if not cover.isNull():
+                # 只取 CG 右侧羽翼，不重复人物，也不把发行方标志放进界面。
+                self._wing = cover.copy(round(cover.width() * .57), round(cover.height() * .12),
+                                        round(cover.width() * .24), round(cover.height() * .85))
         super().__init__(parent)
-        self.setBorderRadius(14 if hero else 12)
+        self.setBorderRadius(16 if hero else 12)
         qconfig.themeChangedFinished.connect(self.update)
 
     def _normalBackgroundColor(self) -> QColor:
@@ -46,26 +56,22 @@ class RemielleCard(SimpleCardWidget):
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(fill)
         painter.drawRoundedRect(rect, radius, radius)
-        if self._tone:
-            tint = QLinearGradient(rect.topRight(), rect.bottomLeft())
-            color = getattr(palette, self._tone)
-            tint.setColorAt(0, translucent(color, 10 if dark else 6))
-            tint.setColorAt(1, translucent(color, 0))
-            painter.setBrush(tint)
-            painter.drawRoundedRect(rect, radius, radius)
-        if self._hero:
+        if self._hero and not self._wing.isNull() and not increase_contrast():
             clip = QPainterPath()
             clip.addRoundedRect(rect, radius, radius)
             painter.save()
             painter.setClipPath(clip)
-            painter.translate(self.width() - 120, self.height() / 2)
-            painter.rotate(-24)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(translucent(palette.violet, 32 if dark else 30), 1))
-            painter.drawEllipse(QRectF(-190, -92, 400, 184))
-            painter.rotate(70)
-            painter.setPen(QPen(translucent(palette.rose, 35), 1, Qt.PenStyle.DashLine))
-            painter.drawEllipse(QRectF(-140, -88, 280, 176))
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            target = QRectF(max(0, self.width() - 280), 0, 280, self.height())
+            painter.setOpacity(.08 if dark else .16)
+            painter.drawPixmap(target, self._wing, QRectF(self._wing.rect()))
+            painter.setOpacity(1)
+            veil = QLinearGradient(target.topLeft(), target.topRight())
+            veil.setColorAt(0, QColor(palette.hero_bottom))
+            transparent = QColor(palette.hero_bottom)
+            transparent.setAlpha(0)
+            veil.setColorAt(1, transparent)
+            painter.fillRect(target, veil)
             painter.restore()
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(palette.edge), 1))

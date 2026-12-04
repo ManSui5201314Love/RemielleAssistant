@@ -28,7 +28,11 @@ from qfluentwidgets import (
 from zzz_od.gui.services.miyoushe_controller import MiyousheController
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
-from zzz_od.gui.widgets.remielle_theme import apply_primary_skin, skin_palette
+from zzz_od.gui.widgets.remielle_theme import (
+    apply_control_skin,
+    apply_primary_skin,
+    skin_palette,
+)
 
 
 class MiyoushePanel(QWidget):
@@ -126,6 +130,7 @@ class MiyoushePanel(QWidget):
         self.logout_button.clicked.connect(controller.logout)
         controller.changed.connect(self.refresh)
         qconfig.themeChangedFinished.connect(self._apply_theme)
+        apply_control_skin(self)
         self._apply_theme()
         self.refresh()
 

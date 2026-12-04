@@ -165,11 +165,12 @@ class ChatQuestionCard(RemielleCard):
 
     def apply_theme(self) -> None:
         palette = skin_palette()
-        self.question_text.setStyleSheet(f'color: {palette.text}; background: transparent;')
+        self.question_text.setStyleSheet(f'color: {palette.text}; background: transparent; font-size: 13pt;')
         for button in self.option_buttons:
             button.setStyleSheet(f'QPushButton {{ background: {palette.panel_top}; border: 1px solid {palette.edge}; '
                                  'border-radius: 9px; } '
-                                 f'QPushButton:checked {{ background: {palette.panel_bottom}; border: 2px solid {palette.violet}; }} '
+                                 f'QPushButton:checked {{ background: {palette.selected}; border: 2px solid {palette.violet}; }} '
                                  f'QPushButton:hover {{ border-color: {palette.violet}; }} '
-                                 f'QLabel {{ background: transparent; border: none; color: {palette.text}; }} '
-                                 f'QLabel#optionDescription {{ color: {palette.muted}; }}')
+                                 f'QPushButton:focus {{ border: 2px solid {palette.violet}; }} '
+                                 f'QLabel {{ background: transparent; border: none; color: {palette.text}; font-size: 13pt; }} '
+                                 f'QLabel#optionDescription {{ color: {palette.muted}; font-size: 10.5pt; }}')

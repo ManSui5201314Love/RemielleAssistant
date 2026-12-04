@@ -3,18 +3,21 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, Qt
 from PySide6.QtGui import (
     QColor,
     QIcon,
-    QLinearGradient,
+    QKeySequence,
     QMouseEvent,
     QPainter,
     QPaintEvent,
+    QPen,
     QPixmap,
+    QShortcut,
 )
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import (
+    Action,
     BodyLabel,
     CaptionLabel,
     FluentIcon,
@@ -25,7 +28,9 @@ from qfluentwidgets import (
     NavigationTreeWidget,
     NavigationWidget,
     PushButton,
+    RoundMenu,
     SearchLineEdit,
+    TransparentToolButton,
     qconfig,
     setCustomStyleSheet,
 )
@@ -35,6 +40,7 @@ from zzz_od.branding import APP_VERSION
 from zzz_od.gui.widgets.remielle_theme import (
     DARK_PALETTE,
     LIGHT_PALETTE,
+    apply_control_skin,
     skin_palette,
     tone_colors,
 )
@@ -43,7 +49,7 @@ if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
 
 
-NAVIGATION_WIDTH = 224
+NAVIGATION_WIDTH = 232
 ROW_WIDTH = NAVIGATION_WIDTH - 10
 
 
@@ -67,30 +73,31 @@ class RemielleNavigationHeader(NavigationWidget):
         title = BodyLabel('蕾米埃尔小助手', self)
         title.setTextColor(LIGHT_PALETTE.text, DARK_PALETTE.text)
         name.addWidget(title)
-        self.version_label: CaptionLabel = CaptionLabel(f'REMIELLE  ·  {APP_VERSION}', self)
+        self.version_label: CaptionLabel = CaptionLabel(f'版本 {APP_VERSION}', self)
         self.version_label.setTextColor(LIGHT_PALETTE.muted, DARK_PALETTE.muted)
         name.addWidget(self.version_label)
         brand.addLayout(name, 1)
         layout.addLayout(brand)
-        layout.addSpacing(8)
-        layout.addWidget(CaptionLabel('当前账号 · 配置与记录分别保存', self))
         self.account_button: PushButton = PushButton(text='正在读取账号', parent=self, icon=FluentIcon.PEOPLE)
         self.account_button.setToolTip('管理当前账号与账号切换')
         self.account_button.setMinimumHeight(38)
         layout.addWidget(self.account_button)
         self.search: SearchLineEdit = SearchLineEdit(self)
         self.search.setPlaceholderText('搜索功能入口')
+        self.search.setAccessibleName('搜索功能入口')
+        self.search.setToolTip('搜索功能入口（Ctrl+K）')
         layout.addWidget(self.search)
         layout.addSpacing(4)
-        layout.addWidget(CaptionLabel('我的小助手', self))
+        layout.addWidget(CaptionLabel('工作空间', self))
         self.empty_label: CaptionLabel = CaptionLabel('没有匹配的任务入口', self)
         self.empty_label.hide()
         layout.addWidget(self.empty_label)
         self.setCompacted(False)
+        apply_control_skin(self)
 
     def setCompacted(self, isCompacted: bool) -> None:
         self.isCompacted = False
-        self.setFixedSize(ROW_WIDTH, 230)
+        self.setFixedSize(ROW_WIDTH, 200)
 
 
 class RemielleNavigationAction(NavigationWidget):
@@ -133,6 +140,9 @@ class RemielleNavigationInterface(NavigationInterface):
         self._positions: dict[str, NavigationItemPosition] = {}
         self._search_visibility: dict[str, bool] = {}
         self._query: str = ''
+        self.menu_button: TransparentToolButton | None = None
+        self._navigation_menu: RoundMenu | None = None
+        self._shortcuts: list[QShortcut] = []
         self.setExpandWidth(NAVIGATION_WIDTH)
         self.expand(useAni=False)
         self.setFixedWidth(NAVIGATION_WIDTH)
@@ -152,13 +162,110 @@ class RemielleNavigationInterface(NavigationInterface):
     def paintEvent(self, event: QPaintEvent) -> None:
         palette = skin_palette()
         painter = QPainter(self)
-        fill = QLinearGradient(0, 0, self.width() * 0.7, self.height())
-        fill.setColorAt(0, QColor(palette.panel_bottom))
-        fill.setColorAt(0.55, QColor(palette.canvas))
-        fill.setColorAt(1, QColor(palette.canvas))
-        painter.fillRect(self.rect(), fill)
+        painter.fillRect(self.rect(), QColor(palette.panel_top if self.isHidden() else palette.hover))
         painter.setPen(QColor(palette.edge))
         painter.drawLine(self.width() - 1, 0, self.width() - 1, self.height())
+
+    def attach_titlebar(self, title_bar: QWidget) -> None:
+        """导航菜单留在标题栏，收起侧栏后仍能进入所有可用页面。"""
+        if self.menu_button is not None:
+            return
+        self.menu_button = TransparentToolButton(FluentIcon.MENU, title_bar)
+        self.menu_button.setFixedSize(32, 28)
+        self.menu_button.setAccessibleName('导航与侧栏')
+        self.menu_button.setToolTip('导航与侧栏\nCtrl+Shift+B 收起或展开 · Ctrl+K 搜索')
+        self.menu_button.clicked.connect(self._show_navigation_menu)
+        title_bar.hBoxLayout.insertWidget(0, self.menu_button)
+        for keys, callback in [('Ctrl+Shift+B', self.toggle_sidebar), ('Ctrl+K', self.show_and_focus_search)]:
+            shortcut = QShortcut(QKeySequence(keys), self.window())
+            shortcut.activated.connect(callback)
+            self._shortcuts.append(shortcut)
+
+    def toggle_sidebar(self) -> None:
+        self.setVisible(self.isHidden())
+        self._sync_titlebar()
+
+    def show_and_focus_search(self) -> None:
+        self.show()
+        self._sync_titlebar()
+        self.header.search.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self.header.search.selectAll()
+
+    def _sync_titlebar(self) -> None:
+        title_bar = getattr(self.window(), 'titleBar', None)
+        if title_bar is not None:
+            offset = 0 if self.isHidden() else self.width()
+            title_bar.setGeometry(offset, 0, self.window().width() - offset, 32)
+
+    def _show_navigation_menu(self) -> None:
+        if self._navigation_menu is not None:
+            self._navigation_menu.deleteLater()
+        menu = RoundMenu(parent=self.menu_button)
+        self._navigation_menu = menu
+        action = Action('显示侧栏' if self.isHidden() else '隐藏侧栏', menu)
+        action.triggered.connect(self.toggle_sidebar)
+        menu.addAction(action)
+        search = Action('搜索功能入口', menu)
+        search.triggered.connect(self.show_and_focus_search)
+        menu.addAction(search)
+        menu.addSeparator()
+        for key, text in self._labels.items():
+            item = self.widget(key)
+            # 搜索结果不改变导航菜单；原本隐藏的开发或辅助入口继续隐藏。
+            available = self._search_visibility.get(key, not item.isHidden())
+            if not available:
+                continue
+            route = Action(text, menu)
+            route.triggered.connect(lambda checked=False, target=item: target.itemWidget.itemClicked.emit(True, False))
+            menu.addAction(route)
+        menu.exec(self.menu_button.mapToGlobal(QPoint(0, self.menu_button.height())))
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if isinstance(watched, NavigationTreeWidget):
+            if event.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+                watched.itemWidget.update()
+            elif event.type() == QEvent.Type.KeyPress and event.key() in (
+                    Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+                if not event.isAutoRepeat() and watched.isEnabled():
+                    watched.itemWidget.itemClicked.emit(True, False)
+                event.accept()
+                return True
+        return super().eventFilter(watched, event)
+
+    def _style_item(self, item: NavigationTreeWidget) -> None:
+        """只绘制叶子行，继续由原树控件处理选择、展开与路由。"""
+        original = item.itemWidget.paintEvent
+        font = item.font()
+        font.setPointSizeF(10.5)
+        item.setFont(font)
+        item.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        item.setAccessibleName(item.text())
+        item.installEventFilter(self)
+
+        def paint(event: QPaintEvent) -> None:
+            if not item.isLeaf():
+                original(event)
+                return
+            target = item.itemWidget
+            palette = skin_palette()
+            painter = QPainter(target)
+            painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+            painter.setPen(Qt.PenStyle.NoPen)
+            rect = QRectF(target.rect()).adjusted(1, 1, -1, -1)
+            if item.isSelected or target.isEnter:
+                painter.setBrush(QColor(palette.selected if item.isSelected else palette.canvas))
+                painter.drawRoundedRect(rect, 8, 8)
+            item.icon().paint(painter, 12, 10, 16, 16)
+            painter.setFont(item.font())
+            painter.setPen(QColor(palette.violet if item.isSelected else palette.text))
+            painter.drawText(QRectF(40, 0, target.width() - 50, target.height()),
+                             Qt.AlignmentFlag.AlignVCenter, item.text())
+            if item.hasFocus():
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(palette.violet), 2))
+                painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 7, 7)
+
+        item.itemWidget.paintEvent = paint
 
     def refresh_account(self) -> None:
         instance = self.ctx.one_dragon_config.current_active_instance
@@ -199,6 +306,7 @@ class RemielleNavigationInterface(NavigationInterface):
         item.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, False)
         item.setTextColor(LIGHT_PALETTE.text, DARK_PALETTE.text)
         item.setIndicatorColor(*tone_colors())
+        self._style_item(item)
         self._labels[routeKey] = text
         self._positions[routeKey] = mapped
         if self._query:

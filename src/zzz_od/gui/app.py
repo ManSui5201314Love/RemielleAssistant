@@ -163,6 +163,7 @@ try:
             OdQtStyleSheet.AREA_WIDGET.apply(self.areaWidget)
             OdQtStyleSheet.TITLE_BAR.apply(self.titleBar)
             self.background = install_remielle_background(self)
+            self.navigationInterface.attach_titlebar(self.titleBar)
 
         def resizeEvent(self, event: QResizeEvent) -> None:
             """标题栏跟随展开的侧栏，避免与账号、搜索区域重叠。"""
@@ -173,7 +174,7 @@ try:
             title_bar = getattr(self, 'titleBar', None)
             if navigation is None or title_bar is None:
                 return
-            width = navigation.width()
+            width = 0 if navigation.isHidden() else navigation.width()
             title_bar.setGeometry(width, 0, self.width() - width, 32)
 
         def create_sub_interface(self):

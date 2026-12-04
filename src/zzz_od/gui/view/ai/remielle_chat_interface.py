@@ -41,7 +41,11 @@ from zzz_od.gui.widgets.chat_message import (
 from zzz_od.gui.widgets.chat_prompt_card import ChatPromptDeck
 from zzz_od.gui.widgets.chat_question_card import ChatQuestionCard
 from zzz_od.gui.widgets.remielle_card import RemielleCard
-from zzz_od.gui.widgets.remielle_theme import apply_primary_skin, skin_palette
+from zzz_od.gui.widgets.remielle_theme import (
+    apply_control_skin,
+    apply_primary_skin,
+    skin_palette,
+)
 
 if TYPE_CHECKING:
     from zzz_od.gui.services.chat_controller import ChatController
@@ -223,6 +227,7 @@ class RemielleChatInterface(BaseInterface):
         controller.sources_changed.connect(self._sources)
         controller.tool_steps_changed.connect(self._tools)
         qconfig.themeChangedFinished.connect(self._apply_theme)
+        apply_control_skin(self)
         self._apply_theme()
         self.refresh()
 
@@ -324,7 +329,8 @@ class RemielleChatInterface(BaseInterface):
         for chip in (self.search_chip, self.intensity_chip):
             chip.setStyleSheet(f'PushButton {{ color: {palette.muted}; background: {palette.panel_bottom}; '
                               f'border: none; border-radius: 14px; padding: 2px 8px; }} '
-                              f'PushButton:hover {{ background: {palette.hero_bottom}; color: {palette.violet}; }}')
+                              f'PushButton:hover {{ background: {palette.hover}; color: {palette.violet}; }} '
+                              f'PushButton:focus {{ border: 2px solid {palette.violet}; }}')
         self.send_button.update()
         self.stop_button.update()
         self.history_panel.apply_theme()
