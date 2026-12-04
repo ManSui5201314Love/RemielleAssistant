@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QFont, QFontDatabase
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 from qfluentwidgets import Theme, fontFamilies, setFontFamilies, setTheme
 
 from zzz_od.gui.view.ai.remielle_chat_interface import RemielleChatInterface
@@ -20,6 +20,7 @@ class DummyController(QObject):
     approval_requested = Signal(object)
     question_requested = Signal(object)
     sources_changed = Signal()
+    tool_steps_changed = Signal()
     stream_reset = Signal()
     busy_changed = Signal(bool)
     error = Signal(str)
@@ -36,6 +37,8 @@ class DummyController(QObject):
         self.pending_question = None
         self.sources = []
         self.streaming_text = ''
+        self.tool_steps = []
+        self.account_id = 1
         for name in ('send', 'cancel', 'new_conversation', 'select_conversation',
                      'delete_conversation', 'save_settings', 'delete_key', 'approve', 'reload', 'answer_question', 'skip_question'):
             setattr(self, name, Mock(return_value=True))
@@ -71,16 +74,17 @@ def test_settings_and_send_cancel(page) -> None:
     controller.busy = True
     controller.busy_changed.emit(True)
     assert not widget.send_button.isEnabled()
-    assert not widget.conversation_combo.isEnabled()
+    assert not widget.history_panel.isEnabled()
     assert not widget.settings_panel.isEnabled()
     widget.stop_button.click()
     controller.cancel.assert_called_once()
 
 
 def test_stream_plain_text_and_snapshot(page) -> None:
-    widget, controller, _ = page
+    widget, controller, app = page
     payload = '<a href="file:///secret">hello</a><script>bad()</script>'
     controller.delta.emit(payload)
+    widget._flush_stream()
     assert payload in widget.transcript.toPlainText()
     controller.messages = [{'role': 'assistant', 'content': '完整回答', 'state': 'complete'}]
     controller.changed.emit()
@@ -88,10 +92,66 @@ def test_stream_plain_text_and_snapshot(page) -> None:
     assert payload not in widget.transcript.toPlainText()
 
 
+def test_sidebar_filters_and_drafts_are_isolated_by_account(page):
+    widget, controller, app = page
+    controller.conversations.append({'id': 'two', 'title': '日常安排'})
+    controller.changed.emit()
+    widget.history_panel.search.setText('日常')
+    assert widget.history_panel.list.count() == 1
+    assert widget.history_panel.list.item(0).text() == '日常安排'
+    widget.input.setPlainText('会话一的草稿')
+    controller.current_conversation_id = 'two'
+    controller.changed.emit()
+    assert widget.input.toPlainText() == ''
+    widget.input.setPlainText('会话二的草稿')
+    controller.current_conversation_id = 'one'
+    controller.changed.emit()
+    assert widget.input.toPlainText() == '会话一的草稿'
+    controller.account_id = 2
+    controller.changed.emit()
+    assert widget.input.toPlainText() == ''
+
+
+def test_stream_batches_chunks_and_tools_belong_to_the_assistant_message(page):
+    widget, controller, app = page
+    controller.busy = True
+    controller.messages = [{'role': 'user', 'content': '看看任务', 'state': 'complete'}]
+    controller.tool_steps = [{'id': 'r', 'name': 'get_account_state', 'title': '查看账号状态',
+                              'state': 'failed', 'detail': '暂时不可用', 'commentary': '我先看看记录。'}]
+    controller.changed.emit()
+    for chunk in ('看', '到', '了'):
+        controller.delta.emit(chunk)
+    assert widget._stream_timer.isActive()
+    widget._flush_stream()
+    answer = widget.transcript.items[-1]
+    assert answer.role == 'assistant'
+    assert answer.tools._steps == controller.tool_steps
+    assert answer.body.toPlainText() == '看到了'
+    assert '我先看看记录。' in widget.transcript.toPlainText()
+
+
+def test_invalid_question_submission_can_be_corrected_without_duplicate_send(page):
+    widget, controller, app = page
+    controller.pending_question = {'id': 'q', 'question': '选择时间', 'allow_custom': True,
+                                   'options': [{'id': 'a', 'label': '早晨', 'description': ''},
+                                               {'id': 'b', 'label': '晚上', 'description': ''}]}
+    controller.question_requested.emit(controller.pending_question)
+    controller.answer_question.return_value = False
+    card = widget.question_card
+    card.option_buttons[0].click()
+    card.submit_button.click()
+    assert card.submit_button.isEnabled()
+    controller.answer_question.return_value = True
+    card.submit_button.click()
+    assert not card.submit_button.isEnabled()
+    card.submit_button.click()
+    assert controller.answer_question.call_count == 2
+
+
 def test_empty_state_suggestions_only_fill_input_and_restore_stream(page) -> None:
     widget, controller, _ = page
     assert widget.history_stack.currentWidget() is widget.welcome
-    widget.prompt_buttons[0].click()
+    widget.prompt_buttons[1].click()
     assert widget.input.toPlainText() == '帮我看看今天的任务记录'
     controller.send.assert_not_called()
     controller.messages = [{'role': 'user', 'content': '你好', 'state': 'complete'}]
@@ -189,14 +249,14 @@ def test_question_has_no_default_submission_supports_custom_and_shared_pet(page)
     controller.question_requested.emit(pending)
     card = widget.question_card
     assert not card.isHidden() and not card.submit_button.isEnabled()
-    card.option_combo.setCurrentIndex(1)
+    card.option_buttons[0].click()
     assert card.submit_button.isEnabled()
     controller.answer_question.assert_not_called()
     card.submit_button.click()
     controller.answer_question.assert_called_once_with('question1', 'morning', '')
     pet = PetChatWindow(controller)
     try:
-        assert pet.page.question_card.question_text.toPlainText() == pending['question']
+        assert pet.page.question_card.question_text.text() == pending['question']
         pet.page.question_card.custom_input.setText('下午两点')
         pet.page.question_card.custom_input.textEdited.emit('下午两点')
         pet.page.question_card.submit_button.click()
@@ -215,17 +275,22 @@ def test_source_button_opens_only_actual_tool_results_and_search_toggle_is_saved
     opened = Mock(return_value=True)
     monkeypatch.setattr('zzz_od.gui.view.ai.remielle_chat_interface.QDesktopServices.openUrl', opened)
     controller.delta.emit('[伪造来源](file:///private)')
-    assert widget.sources_card.isHidden()
+    widget._flush_stream()
+    assert widget.transcript.items[-1].sources.isHidden()
+    controller.busy = True
     controller.sources = [{'id': 'web1', 'title': '<b>官方公告</b>', 'url': 'https://example.com/news',
                            'published_at': None, 'retrieved_at': '2026-12-04'}]
     controller.sources_changed.emit()
-    assert not widget.sources_card.isHidden()
-    widget.open_source_button.click()
+    sources = widget.transcript.items[-1].sources
+    assert not sources.isHidden()
+    sources.rows[0].click()
     assert opened.call_args.args[0].toString() == 'https://example.com/news'
     controller.sources[0]['url'] = 'file:///private'
     controller.sources_changed.emit()
-    widget.open_source_button.click()
+    assert widget.transcript.items[-1].sources.isHidden()
     assert opened.call_count == 1
+    controller.busy = False
+    controller.busy_changed.emit(False)
     widget.web_search_switch.setChecked(False)
     widget.save_button.click()
     assert controller.save_settings.call_args.kwargs['web_search'] is False
@@ -261,6 +326,7 @@ def test_stream_reset_keeps_history_but_discards_prior_tool_round_text(page):
     controller.delta.emit('先去查查…')
     controller.stream_reset.emit()
     controller.delta.emit('最新结果。')
+    widget._flush_stream()
     assert '查询任务' in widget.transcript.toPlainText()
     assert '先去查查' not in widget.transcript.toPlainText()
     assert widget.transcript.toPlainText().count('最新结果。') == 1
@@ -281,14 +347,14 @@ def test_long_external_titles_and_options_fit_pet_window(page):
         pet.resize(640, 660)
         pet.show()
         app.processEvents()
-        pet.page.question_card.option_combo.setCurrentIndex(1)
+        pet.page.question_card.option_buttons[0].click()
         app.processEvents()
         assert pet.width() == 640
         assert pet.page.minimumSizeHint().width() <= pet.page.width()
         assert pet.page.question_card.submit_button.mapTo(pet, pet.page.question_card.submit_button.rect().bottomRight()).x() < pet.width()
-        assert pet.page.question_card.option_combo.currentText() == controller.pending_question['options'][0]['label']
-        assert pet.page.question_card.option_combo.toolTip() == controller.pending_question['options'][0]['label']
-        assert controller.sources[0]['title'] in pet.page.source_combo.toolTip()
+        assert pet.page.question_card.option_buttons[0].isChecked()
+        assert controller.pending_question['options'][0]['label'] in pet.page.question_card.option_buttons[0].findChild(QLabel).text()
+        assert controller.sources[0]['title'] in pet.page.transcript.items[-1].sources.rows[0].toolTip()
     finally:
         pet.close()
         pet.deleteLater()
@@ -318,12 +384,12 @@ def test_small_pet_question_does_not_overlap_with_chinese_font(page):
         pet.resize(640, 660)
         pet.show()
         card = pet.page.question_card
-        card.option_combo.setCurrentIndex(2)
+        card.option_buttons[1].click()
         pet.page.input.setPlainText('稍后发送的草稿')
         app.processEvents()
         assert pet.page.input.isHidden()
-        assert card.question_text.geometry().bottom() < card.option_combo.geometry().top()
-        assert card.description.geometry().bottom() < card.submit_button.geometry().top()
+        assert card.question_text.geometry().bottom() < card.option_buttons[0].geometry().top()
+        assert card.option_buttons[1].geometry().bottom() < card.submit_button.geometry().top()
         assert card.submit_button.geometry().bottom() < card.height()
         assert pet.page.minimumSizeHint().height() <= pet.page.height()
         controller.pending_question = None

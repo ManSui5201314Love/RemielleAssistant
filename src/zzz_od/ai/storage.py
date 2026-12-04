@@ -18,6 +18,7 @@ from one_dragon.base.config.yaml_config import YamlConfig
 from one_dragon.base.config.yaml_operator import invalidate_cache
 from one_dragon.utils.file_lock import file_lock
 from zzz_od.ai.provider import INTENSITIES, MODELS
+from zzz_od.ai.tool_activity import validate_steps
 from zzz_od.ai.web_tools import validate_sources
 
 
@@ -178,6 +179,8 @@ class ConversationStore:
                     raise ValueError('会话消息格式无效')
                 if 'sources' in message:
                     validate_sources(message['sources'])
+                if 'tool_steps' in message:
+                    validate_steps(message['tool_steps'])
             turns = data.get('protocol_turns', [])
             if not isinstance(turns, list):
                 raise ValueError('会话续接格式无效')
@@ -210,16 +213,19 @@ class ConversationStore:
         return sorted(values, key=lambda item: item['updated_at'], reverse=True)
 
     def append(self, account: int, conversation_id: str, role: str, content: str,
-               state: str = 'complete') -> int:
+               state: str = 'complete', *, tool_steps: list[dict[str, str]] | None = None) -> int:
         """消息先落盘再更新界面，防止两个写入者丢失历史。"""
         if role not in {'user', 'assistant', 'system'} or state not in {'complete', 'error', 'cancelled'} or not isinstance(content, str) or len(content) > 120_000:
             raise ValueError('消息内容或状态无效')
         path = self._path(account, conversation_id)
+        validate_steps([] if tool_steps is None else tool_steps)
         with file_lock(path.with_suffix('.lock')):
             data = self.load(account, conversation_id)
             if len(data['messages']) >= 2000:
                 raise ValueError('此会话记录已满，请新建会话；原记录继续保留')
             data['messages'].append({'role': role, 'content': content, 'state': state})
+            if tool_steps:
+                data['messages'][-1]['tool_steps'] = [dict(step) for step in tool_steps]
             if role == 'user' and data['title'] == '新的对话':
                 data['title'] = content.replace('\n', ' ')[:28]
             self._write(path, data)
@@ -272,10 +278,12 @@ class ConversationStore:
             raise ValueError('对话续接没有完整答案')
 
     def complete(self, account: int, conversation_id: str, user_index: int, content: str,
-                 exchange: list[dict[str, Any]], sources: list[dict[str, Any]] | None = None) -> None:
+                 exchange: list[dict[str, Any]], sources: list[dict[str, Any]] | None = None,
+                 tool_steps: list[dict[str, str]] | None = None) -> None:
         """加密完整协议；推理不进入可见历史、YAML 或日志。"""
         self._validate_exchange(exchange)
         validate_sources([] if sources is None else sources)
+        validate_steps([] if tool_steps is None else tool_steps)
         if exchange[-1]['content'] != content or len(content) > 120_000:
             raise ValueError('对话答案与续接协议不一致')
         try:
@@ -296,6 +304,8 @@ class ConversationStore:
             answer = {'role': 'assistant', 'content': content, 'state': 'complete'}
             if sources:
                 answer['sources'] = [dict(source) for source in sources]
+            if tool_steps:
+                answer['tool_steps'] = [dict(step) for step in tool_steps]
             messages.append(answer)
             data.setdefault('protocol_turns', []).append(
                 {'start': user_index, 'through': len(messages) - 1, 'data': sealed})

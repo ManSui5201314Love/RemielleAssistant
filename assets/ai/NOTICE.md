@@ -4,9 +4,11 @@ remielle.md 的性格和表达参考并改编自：
 
 - https://github.com/yaow14981-max/Remiel-Agent
 - 固定 commit：21afb47d118ba89687fa7ac1f3b1c8cc640e5334
-- 原文件：prompts/soul.md、prompts/worldbook/Remiel.md 及相关世界书。
+- 原文件：prompts/soul.md、prompts/canon_quotes.md、prompts/worldbook/Remiel.md 及相关世界书。
 
 本助手重新整理了角色表达和工具边界，没有引入原项目的 Electron、语音、音乐或 Live2D 文件。第三方角色资料不等同于经过核实的官方游戏事实。
+
+角色书的场景示例由本项目原创，用于说明语气，不是官方台词，也不会被写入用户的真实历史。没有逐条采用第三方项目的台词集。
 
 ## 原项目 MIT 许可
 

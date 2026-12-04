@@ -1,13 +1,13 @@
-"""根据控制器快照绘制原生对话页；页面不执行网络请求。"""
+"""主窗口与桌宠共用的对话页；消息、工具和用户决定在同一对话流中呈现。"""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from zzz_od.gui.services.chat_controller import ChatController
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QTextCursor
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QResizeEvent
 from PySide6.QtWidgets import (
+    QDialog,
+    QFrame,
     QHBoxLayout,
     QPlainTextEdit,
     QStackedWidget,
@@ -24,200 +24,318 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton,
     SwitchButton,
-    TextEdit,
     TitleLabel,
+    TransparentToolButton,
+    isDarkTheme,
     qconfig,
 )
 
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.ai.web_tools import public_url
-from zzz_od.gui.widgets.chat_combo_box import ChatComboBox
+from zzz_od.gui.widgets.chat_history import ChatHistory
+from zzz_od.gui.widgets.chat_message import (
+    ChatActionButton,
+    ChatAvatar,
+    ChatComposer,
+    ChatTranscript,
+)
 from zzz_od.gui.widgets.chat_question_card import ChatQuestionCard
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_theme import apply_primary_skin, skin_palette
 
+if TYPE_CHECKING:
+    from zzz_od.gui.services.chat_controller import ChatController
+
 
 class RemielleChatInterface(BaseInterface):
-    """承载角色对话、会话设置及具体工具操作确认。"""
+    """只负责呈现控制器状态，不自行执行网络或游戏操作。"""
+
     MODELS: list[tuple[str, str]] = [('V4', 'v4'), ('V4 Pro', 'v4-pro')]
-    INTENSITIES: list[tuple[str, str]] = [('从容应答 · 日常问题，轻快回应', 'none'),
-                   ('微光共鸣 · 多想一步，再告诉你', 'low'),
-                   ('羽翼展开 · 梳理线索，认真推敲', 'high'),
-                   ('结使化 · 深入分析，解开难题', 'max')]
+    INTENSITIES: list[tuple[str, str]] = [
+        ('从容应答 · 日常问题，轻快回应', 'none'), ('微光共鸣 · 多想一步，再告诉你', 'low'),
+        ('羽翼展开 · 梳理线索，认真推敲', 'high'), ('结使化 · 深入分析，解开难题', 'max'),
+    ]
 
     def __init__(self, controller: ChatController, parent: QWidget | None = None) -> None:
         super().__init__('chat_interface', '蕾米埃尔', FluentIcon.CHAT, parent)
         self.controller: ChatController = controller
         self._stream: str = ''
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.addWidget(TitleLabel('蕾米埃尔', self))
-        notice = CaptionLabel('消息与当前账号的必要记录将发送至 DeepSeek；对话保存在本机。', self)
-        notice.setWordWrap(True)
-        layout.addWidget(notice)
-        row = QHBoxLayout()
-        self.conversation_combo: ChatComboBox = ChatComboBox(self)
-        self.new_button: PushButton = PushButton('新对话', self)
-        self.delete_button: PushButton = PushButton('删除', self)
-        self.settings_button: PushButton = PushButton('对话设置', self)
-        row.addWidget(self.conversation_combo, 1)
-        for button in (self.new_button, self.delete_button, self.settings_button):
-            row.addWidget(button)
-        layout.addLayout(row)
-        self.settings_panel: RemielleCard = RemielleCard(self)
-        settings = QVBoxLayout(self.settings_panel)
-        choices = QHBoxLayout()
-        self.model_combo: ComboBox = ComboBox(self)
-        self.intensity_combo: ComboBox = ComboBox(self)
-        for title, value in self.MODELS:
-            self.model_combo.addItem(title, userData=value)
-        for title, value in self.INTENSITIES:
-            self.intensity_combo.addItem(title, userData=value)
-        choices.addWidget(BodyLabel('模型', self))
-        choices.addWidget(self.model_combo)
-        choices.addWidget(BodyLabel('结使化程度', self))
-        choices.addWidget(self.intensity_combo, 1)
-        settings.addLayout(choices)
-        search = QHBoxLayout()
-        self.web_search_switch: SwitchButton = SwitchButton(self)
-        self.web_search_switch.setOnText('已开启')
-        self.web_search_switch.setOffText('已关闭')
-        search.addWidget(BodyLabel('联网搜索', self))
-        search.addWidget(self.web_search_switch)
-        search_note = CaptionLabel('使用 DeepSeek 搜索与网页读取，按供应商规则计费', self)
-        search_note.setWordWrap(True)
-        search.addWidget(search_note, 1)
-        settings.addLayout(search)
-        keys = QHBoxLayout()
-        self.key_input: PasswordLineEdit = PasswordLineEdit(self)
-        self.key_input.setPlaceholderText('输入 DeepSeek 密钥（留空保留已存密钥）')
-        self.save_button: PushButton = PushButton('保存设置', self)
-        self.delete_key_button: PushButton = PushButton('删除密钥', self)
-        keys.addWidget(self.key_input, 1)
-        keys.addWidget(self.save_button)
-        keys.addWidget(self.delete_key_button)
-        settings.addLayout(keys)
-        self.key_status: CaptionLabel = CaptionLabel(self)
-        settings.addWidget(self.key_status)
-        layout.addWidget(self.settings_panel)
-        self.settings_panel.hide()
-        self.transcript: QPlainTextEdit = QPlainTextEdit(self)
-        self.transcript.setReadOnly(True)
-        self.transcript.setMinimumHeight(110)
+        self._drafts: dict[str, str] = {}
+        self._conversation_key: str = ''
+        self._account: int = getattr(controller, 'account_id', 0)
+        self._sidebar_manual: bool = False
+        self._stream_timer: QTimer = QTimer(self)
+        self._stream_timer.setSingleShot(True)
+        self._stream_timer.setInterval(32)
+        self._stream_timer.timeout.connect(self._flush_stream)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(12)
+        self.history_panel: ChatHistory = ChatHistory(self)
+        root.addWidget(self.history_panel)
+        self.main: QFrame = QFrame(self)
+        self.main.setObjectName('chatMain')
+        root.addWidget(self.main, 1)
+        layout = QVBoxLayout(self.main)
+        layout.setContentsMargins(20, 16, 20, 14)
+        layout.setSpacing(10)
+        header = QHBoxLayout()
+        header.setSpacing(12)
+        self.history_button: TransparentToolButton = TransparentToolButton(FluentIcon.MENU, self.main)
+        self.history_button.setToolTip('展开或收起对话历史')
+        self.history_button.setAccessibleName('切换对话历史侧栏')
+        self.history_button.setFixedSize(32, 32)
+        self.history_button.clicked.connect(self._toggle_sidebar)
+        header.addWidget(self.history_button)
+        self.header_avatar: ChatAvatar = ChatAvatar(self.main, 32)
+        header.addWidget(self.header_avatar)
+        heading = QVBoxLayout()
+        heading.setSpacing(2)
+        heading.addWidget(BodyLabel('蕾米埃尔', self))
+        self.model_status: CaptionLabel = CaptionLabel(self)
+        heading.addWidget(self.model_status)
+        header.addLayout(heading, 1)
+        self.new_button: TransparentToolButton = TransparentToolButton(FluentIcon.ADD, self)
+        self.new_button.setToolTip('新对话')
+        self.new_button.setAccessibleName('新对话')
+        self.new_button.setFixedSize(32, 32)
+        self.settings_button: TransparentToolButton = TransparentToolButton(FluentIcon.SETTING, self)
+        self.settings_button.setToolTip('对话设置')
+        self.settings_button.setAccessibleName('对话设置')
+        self.settings_button.setFixedSize(36, 36)
+        header.addWidget(self.new_button)
+        header.addWidget(self.settings_button)
+        self.delete_button: TransparentToolButton = TransparentToolButton(FluentIcon.DELETE, self)
+        self.delete_button.setToolTip('删除当前对话')
+        self.delete_button.setAccessibleName('删除当前对话')
+        self.delete_button.setFixedSize(32, 32)
+        header.addWidget(self.delete_button)
+        layout.addLayout(header)
+        self.column: QWidget = QWidget(self.main)
+        self.column.setMaximumWidth(860)
+        column_layout = QVBoxLayout(self.column)
+        column_layout.setContentsMargins(0, 0, 0, 0)
+        column_layout.setSpacing(10)
+        centered = QHBoxLayout()
+        centered.setContentsMargins(0, 0, 0, 0)
+        centered.addWidget(self.column)
+        layout.addLayout(centered, 1)
+        self._build_settings()
         self.history_stack: QStackedWidget = QStackedWidget(self)
-        self.welcome: RemielleCard = RemielleCard(self, hero=True, tone='violet')
-        welcome_layout = QVBoxLayout(self.welcome)
-        welcome_layout.setContentsMargins(24, 20, 24, 20)
-        welcome_layout.addStretch()
-        greeting = TitleLabel('亲爱的，我在。', self.welcome)
+        self.welcome: QWidget = QWidget(self)
+        welcome = QVBoxLayout(self.welcome)
+        welcome.setContentsMargins(18, 20, 18, 20)
+        welcome.setSpacing(12)
+        welcome.addStretch(2)
+        welcome.addWidget(ChatAvatar(self.welcome, 64), 0, Qt.AlignmentFlag.AlignHCenter)
+        greeting = TitleLabel('又见面了，好好市民。', self.welcome)
         greeting.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        welcome_layout.addWidget(greeting)
-        introduction = BodyLabel('聊聊今天的事，也可以让我帮你查看任务、整理定时计划。', self.welcome)
+        welcome.addWidget(greeting)
+        introduction = BodyLabel('今天的问答游戏，由你先出题。', self.welcome)
         introduction.setWordWrap(True)
         introduction.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        welcome_layout.addWidget(introduction)
-        prompts = QHBoxLayout()
+        welcome.addWidget(introduction)
+        welcome.addSpacing(12)
         self.prompt_buttons: list[PushButton] = []
-        for label, text in (('看看今日任务', '帮我看看今天的任务记录'),
-                            ('整理定时计划', '帮我整理一个每天运行日常的定时计划，先和我确认时间'),
-                            ('随便聊聊', '蕾米埃尔，今天过得怎么样？')):
+        for label, text in (
+            ('聊聊今天  ›', '蕾米埃尔，今天有点累，陪我聊聊吧。'),
+            ('看看今日任务  ›', '帮我看看今天的任务记录'),
+            ('一起安排日常  ›', '帮我整理一个每天运行日常的定时计划，先和我确认时间'),
+        ):
             button = PushButton(label, self.welcome)
+            button.setFixedHeight(40)
+            button.setMaximumWidth(380)
             button.clicked.connect(lambda checked=False, value=text: self._fill_prompt(value))
             self.prompt_buttons.append(button)
-            prompts.addWidget(button)
-        welcome_layout.addSpacing(12)
-        welcome_layout.addLayout(prompts)
-        welcome_layout.addStretch()
+            welcome.addWidget(button, 0, Qt.AlignmentFlag.AlignHCenter)
+        welcome.addStretch(3)
+        self.transcript: ChatTranscript = ChatTranscript(self)
+        self.transcript.open_requested.connect(self._open_source)
         self.history_stack.addWidget(self.welcome)
         self.history_stack.addWidget(self.transcript)
-        layout.addWidget(self.history_stack, 1)
-        self.sources_card: RemielleCard = RemielleCard(self)
-        sources = QHBoxLayout(self.sources_card)
-        sources.setContentsMargins(12, 6, 12, 6)
-        self.source_label: CaptionLabel = CaptionLabel('检索来源', self)
-        self.source_combo: ChatComboBox = ChatComboBox(self)
-        self.source_combo.setMinimumWidth(100)
-        self.open_source_button: PushButton = PushButton('打开来源', self)
-        sources.addWidget(self.source_label)
-        sources.addWidget(self.source_combo, 1)
-        sources.addWidget(self.open_source_button)
-        layout.addWidget(self.sources_card)
-        self.question_card: ChatQuestionCard = ChatQuestionCard(self)
+        column_layout.addWidget(self.history_stack, 1)
+        self.question_card: ChatQuestionCard = ChatQuestionCard(self.transcript.tail)
         self.question_card.answered.connect(self._answer_question)
         self.question_card.skipped.connect(controller.skip_question)
-        layout.addWidget(self.question_card)
-        self.approval_card: RemielleCard = RemielleCard(self)
-        approval = QVBoxLayout(self.approval_card)
-        self.approval_title: BodyLabel = BodyLabel(self)
-        self.approval_title.setTextFormat(Qt.TextFormat.PlainText)
-        self.approval_details: QPlainTextEdit = QPlainTextEdit(self)
-        self.approval_details.setReadOnly(True)
-        self.approval_details.setFixedHeight(80)
-        approval.addWidget(self.approval_title)
-        approval.addWidget(self.approval_details)
-        buttons = QHBoxLayout()
-        self.approve_button: PushButton = PushButton('确认执行', self)
-        self.reject_button: PushButton = PushButton('拒绝', self)
-        buttons.addStretch()
-        buttons.addWidget(self.reject_button)
-        buttons.addWidget(self.approve_button)
-        approval.addLayout(buttons)
-        layout.addWidget(self.approval_card)
+        self.transcript.tail_layout.addWidget(self.question_card)
+        self._build_approval()
         self.activity_label: CaptionLabel = CaptionLabel(self)
-        self.activity_label.setTextFormat(Qt.TextFormat.PlainText)
         self.activity_label.setWordWrap(True)
-        layout.addWidget(self.activity_label)
-        self.input: TextEdit = TextEdit(self)
-        self.input.setPlaceholderText('想聊点什么，或需要我帮你查看任务？')
-        self.input.setFixedHeight(72)
-        layout.addWidget(self.input)
+        self.activity_label.setMaximumHeight(42)
+        self.activity_label.setTextFormat(Qt.TextFormat.PlainText)
+        column_layout.addWidget(self.activity_label)
+        self.composer: QFrame = QFrame(self)
+        self.composer.setObjectName('chatComposer')
+        compose = QVBoxLayout(self.composer)
+        compose.setContentsMargins(14, 8, 10, 10)
+        compose.setSpacing(4)
+        self.input: ChatComposer = ChatComposer(self.composer)
+        self.input.setPlaceholderText('给蕾米埃尔发消息')
+        self.input.setFixedHeight(60)
+        compose.addWidget(self.input)
         actions = QHBoxLayout()
-        actions.addStretch()
-        self.stop_button: PushButton = PushButton('停止生成', self)
-        self.send_button: PrimaryPushButton = PrimaryPushButton('发送', self)
-        apply_primary_skin(self.send_button)
+        self.input_hint: CaptionLabel = CaptionLabel('Enter 发送 · Shift+Enter 换行', self.composer)
+        actions.addWidget(self.input_hint, 1)
+        self.stop_button: ChatActionButton = ChatActionButton(self.composer, stop=True)
+        self.send_button: ChatActionButton = ChatActionButton(self.composer)
         actions.addWidget(self.stop_button)
         actions.addWidget(self.send_button)
-        layout.addLayout(actions)
-        self.settings_button.clicked.connect(lambda: self.settings_panel.setVisible(self.settings_panel.isHidden()))
+        compose.addLayout(actions)
+        column_layout.addWidget(self.composer)
+        self.setup_button: PushButton = PushButton('连接 DeepSeek，开始对话', self.welcome)
+        self.setup_button.clicked.connect(self._show_settings)
+        welcome.insertWidget(welcome.count() - 1, self.setup_button, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.settings_button.clicked.connect(self._show_settings)
         self.new_button.clicked.connect(controller.new_conversation)
         self.delete_button.clicked.connect(self._delete_conversation)
-        self.conversation_combo.currentIndexChanged.connect(self._select_conversation)
+        self.history_panel.selected.connect(self._select_conversation)
+        self.history_panel.new_requested.connect(controller.new_conversation)
         self.save_button.clicked.connect(self._save_settings)
         self.delete_key_button.clicked.connect(self._delete_key)
         self.send_button.clicked.connect(self._send)
+        self.input.submitted.connect(self._send)
+        self.input.textChanged.connect(self._update_send)
         self.stop_button.clicked.connect(controller.cancel)
         self.approve_button.clicked.connect(lambda: self._approve(True))
         self.reject_button.clicked.connect(lambda: self._approve(False))
-        self.open_source_button.clicked.connect(self._open_source)
         controller.changed.connect(self.refresh)
         controller.delta.connect(self._delta)
         controller.stream_reset.connect(self._reset_stream)
-        controller.activity.connect(self.activity_label.setText)
-        controller.error.connect(self.activity_label.setText)
+        controller.activity.connect(self._activity)
+        controller.error.connect(self._activity)
         controller.busy_changed.connect(self._busy)
         controller.approval_requested.connect(lambda _: self._approval())
         controller.question_requested.connect(lambda _: self._question())
         controller.sources_changed.connect(self._sources)
+        controller.tool_steps_changed.connect(self._tools)
         qconfig.themeChangedFinished.connect(self._apply_theme)
         self._apply_theme()
         self.refresh()
 
+    def _toggle_sidebar(self) -> None:
+        self._sidebar_manual = True
+        self.history_panel.setVisible(self.history_panel.isHidden())
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, 'history_panel') and not self._sidebar_manual:
+            self.history_panel.setVisible(self.width() >= 920)
+
+    def _build_settings(self) -> None:
+        self.settings_panel: QDialog = QDialog(self)
+        self.settings_panel.setWindowTitle('对话设置 · 蕾米埃尔')
+        self.settings_panel.setMinimumWidth(520)
+        self.settings_panel.resize(580, 430)
+        settings = QVBoxLayout(self.settings_panel)
+        settings.setContentsMargins(26, 24, 26, 24)
+        settings.setSpacing(14)
+        settings.addWidget(TitleLabel('对话设置', self.settings_panel))
+        self.model_combo: ComboBox = ComboBox(self.settings_panel)
+        self.intensity_combo: ComboBox = ComboBox(self.settings_panel)
+        for title, value in self.MODELS:
+            self.model_combo.addItem(title, userData=value)
+        for title, value in self.INTENSITIES:
+            self.intensity_combo.addItem(title, userData=value)
+        for label, control in (('DeepSeek 模型', self.model_combo), ('结使化程度', self.intensity_combo)):
+            row = QHBoxLayout()
+            row.addWidget(BodyLabel(label, self.settings_panel))
+            row.addWidget(control, 1)
+            settings.addLayout(row)
+        search = QHBoxLayout()
+        self.web_search_switch: SwitchButton = SwitchButton(self.settings_panel)
+        self.web_search_switch.setOnText('已开启')
+        self.web_search_switch.setOffText('已关闭')
+        search.addWidget(BodyLabel('联网搜索', self.settings_panel), 1)
+        search.addWidget(self.web_search_switch)
+        settings.addLayout(search)
+        search_note = CaptionLabel('搜索与网页读取使用 DeepSeek 服务，按供应商规则计费。', self.settings_panel)
+        search_note.setWordWrap(True)
+        settings.addWidget(search_note)
+        self.key_input: PasswordLineEdit = PasswordLineEdit(self.settings_panel)
+        self.key_input.setPlaceholderText('DeepSeek 密钥（留空保留已存密钥）')
+        settings.addWidget(self.key_input)
+        self.key_status: CaptionLabel = CaptionLabel(self.settings_panel)
+        settings.addWidget(self.key_status)
+        privacy = CaptionLabel('对话保存在本机。发送消息时，正文和必要的账号记录会交给 DeepSeek；密钥由 Windows 加密保存。', self.settings_panel)
+        privacy.setWordWrap(True)
+        settings.addWidget(privacy)
+        settings.addStretch()
+        buttons = QHBoxLayout()
+        self.delete_key_button: PushButton = PushButton('删除密钥', self.settings_panel)
+        self.save_button: PrimaryPushButton = PrimaryPushButton('保存设置', self.settings_panel)
+        apply_primary_skin(self.save_button)
+        buttons.addWidget(self.delete_key_button)
+        buttons.addStretch()
+        close = PushButton('关闭', self.settings_panel)
+        close.clicked.connect(self.settings_panel.hide)
+        buttons.addWidget(close)
+        buttons.addWidget(self.save_button)
+        settings.addLayout(buttons)
+        self.settings_panel.hide()
+
+    def _build_approval(self) -> None:
+        self.approval_card: RemielleCard = RemielleCard(self.transcript.tail, tone='gold')
+        approval = QVBoxLayout(self.approval_card)
+        approval.setContentsMargins(18, 16, 18, 16)
+        approval.addWidget(CaptionLabel('请核对这次操作', self.approval_card))
+        self.approval_title: BodyLabel = BodyLabel(self.approval_card)
+        self.approval_title.setTextFormat(Qt.TextFormat.PlainText)
+        self.approval_title.setWordWrap(True)
+        self.approval_details: QPlainTextEdit = QPlainTextEdit(self.approval_card)
+        self.approval_details.setReadOnly(True)
+        self.approval_details.setFixedHeight(112)
+        approval.addWidget(self.approval_title)
+        approval.addWidget(self.approval_details)
+        note = CaptionLabel('只有你确认后，才会交给小助手执行。', self.approval_card)
+        note.setWordWrap(True)
+        approval.addWidget(note)
+        buttons = QHBoxLayout()
+        self.approve_button: PrimaryPushButton = PrimaryPushButton('确认执行', self.approval_card)
+        apply_primary_skin(self.approve_button)
+        self.reject_button: PushButton = PushButton('这次不执行', self.approval_card)
+        buttons.addStretch()
+        buttons.addWidget(self.reject_button)
+        buttons.addWidget(self.approve_button)
+        approval.addLayout(buttons)
+        self.transcript.tail_layout.addWidget(self.approval_card)
+        self.approval_card.hide()
+
     def _apply_theme(self) -> None:
-        """普通文本框沿用角色皮肤的深浅配色。"""
         palette = skin_palette()
-        self.setStyleSheet("#chat_interface { background: transparent; }")
-        for editor in (self.transcript, self.approval_details):
-            editor.setStyleSheet(
-                f"QPlainTextEdit {{ background: {palette.panel_top}; color: {palette.text}; "
-                f"border: 1px solid {palette.edge}; border-radius: 8px; padding: 10px; }}")
+        self.setStyleSheet('#chat_interface { background: transparent; }')
+        dark = isDarkTheme()
+        background = 'rgba(38, 37, 45, 247)' if dark else 'rgba(253, 252, 255, 247)'
+        self.main.setStyleSheet(f'QFrame#chatMain {{ background: {background}; border-radius: 16px; border: none; }}')
+        self.composer.setStyleSheet('QFrame#chatComposer { '
+                                   f'background: {"#33313d" if dark else "#f3f0f6"}; '
+                                   f'border: 1px solid {"#51495d" if dark else "#ded7e5"}; border-radius: 22px; }}')
+        self.send_button.update()
+        self.stop_button.update()
+        self.history_panel.apply_theme()
+        self.settings_panel.setStyleSheet(f'QDialog {{ background: {palette.panel_top}; }}')
+        self.approval_details.setStyleSheet(f'QPlainTextEdit {{ background: {palette.panel_top}; color: {palette.text}; '
+                                           f'border: 1px solid {palette.edge}; border-radius: 8px; padding: 8px; }}')
+        self.input.setStyleSheet(f'QTextEdit {{ background: transparent; color: {palette.text}; border: none; padding: 4px; }}')
+        self.activity_label.setStyleSheet(f'color: {palette.muted};')
         self.question_card.apply_theme()
+        for item in self.transcript.items:
+            item.apply_theme()
 
     def on_interface_shown(self) -> None:
         self.controller.reload()
 
+    def _activity(self, text: str) -> None:
+        self.activity_label.setText(text)
+        self.activity_label.setToolTip(text)
+        self.activity_label.setVisible(bool(text) and (self.controller.busy or any(
+            hint in text for hint in ('失败', '错误', '无法', '密钥', '超时', '无效', '未保存', '不可用', '请检查'))))
+
+    def _show_settings(self) -> None:
+        self.settings_panel.show()
+        self.settings_panel.raise_()
+        self.settings_panel.activateWindow()
+
     def _fill_prompt(self, text: str) -> None:
-        """提示只填入输入框，由用户决定是否发送。"""
         self.input.setPlainText(text)
         self.input.setFocus()
 
@@ -227,10 +345,11 @@ class RemielleChatInterface(BaseInterface):
             self.input.clear()
 
     def _save_settings(self) -> None:
-        key = self.key_input.text().strip() or None
-        if self.controller.save_settings(self.model_combo.currentData(), self.intensity_combo.currentData(), key,
+        if self.controller.save_settings(self.model_combo.currentData(), self.intensity_combo.currentData(),
+                                         self.key_input.text().strip() or None,
                                          web_search=self.web_search_switch.isChecked()):
             self.key_input.clear()
+            self.key_status.setText('设置已保存')
             self.refresh()
 
     def _delete_key(self) -> None:
@@ -243,8 +362,7 @@ class RemielleChatInterface(BaseInterface):
         if MessageBox('删除对话', '将永久删除当前对话的本地记录，是否继续？', self.window()).exec():
             self.controller.delete_conversation()
 
-    def _select_conversation(self, index: int) -> None:
-        value = self.conversation_combo.itemData(index)
+    def _select_conversation(self, value: str) -> None:
         if value and value != self.controller.current_conversation_id and not self.controller.busy:
             self.controller.select_conversation(value)
 
@@ -257,6 +375,7 @@ class RemielleChatInterface(BaseInterface):
 
     def _approval(self) -> None:
         pending = self.controller.pending_approval
+        changed = self.approval_card.isHidden() and bool(pending)
         self.approval_card.setVisible(bool(pending))
         if pending:
             self.approval_title.setText(pending['title'])
@@ -264,96 +383,102 @@ class RemielleChatInterface(BaseInterface):
             self.approve_button.setEnabled(True)
             self.reject_button.setEnabled(True)
         self._composer_visibility()
+        if changed:
+            self.history_stack.setCurrentWidget(self.transcript)
+            self.transcript.reveal_interaction()
 
     def _busy(self, busy: bool) -> None:
-        for widget in (self.conversation_combo, self.new_button, self.delete_button,
-                       self.settings_panel, self.settings_button, self.send_button):
+        for widget in (self.history_panel, self.new_button, self.settings_panel, self.settings_button):
             widget.setEnabled(not busy)
         if busy:
             self.settings_panel.hide()
         self.delete_button.setEnabled(not busy and bool(self.controller.conversations))
+        self._update_send()
+        self.send_button.setVisible(not busy)
         self.stop_button.setEnabled(busy)
+        self.stop_button.setVisible(busy)
+        self._composer_visibility()
 
     def _answer_question(self, request_id: str, choice_id: str | None, text: str) -> None:
         if not self.controller.answer_question(request_id, choice_id, text):
-            self._question()
+            self.question_card.retry_submission(request_id)
 
     def _question(self) -> None:
-        self.question_card.set_question(self.controller.pending_question)
+        pending = self.controller.pending_question
+        changed = self.question_card.isHidden() and bool(pending)
+        self.question_card.set_question(pending)
         self._composer_visibility()
+        if changed:
+            self.history_stack.setCurrentWidget(self.transcript)
+            self.transcript.reveal_interaction()
 
     def _composer_visibility(self) -> None:
-        """等待交互时由卡片承载输入，保留主输入草稿并让小窗口留出空间。"""
-        self.input.setVisible(self.controller.pending_question is None and self.controller.pending_approval is None)
+        pending = self.controller.pending_question is not None or self.controller.pending_approval is not None
+        self.input.setVisible(not pending)
+        self.input_hint.setText('请先处理上方的问题或操作' if pending else 'Enter 发送 · Shift+Enter 换行')
+        self._update_send()
+
+    def _update_send(self) -> None:
+        pending = self.controller.pending_question is not None or self.controller.pending_approval is not None
+        self.send_button.setEnabled(not self.controller.busy and not pending and bool(self.input.toPlainText().strip()))
 
     def _sources(self) -> None:
-        """仅显示实际工具来源；任意模型正文仍为不可执行的纯文本。"""
-        current = self.source_combo.currentData()
-        self.source_combo.clear()
-        for source in self.controller.sources:
-            if public_url(source.get('url')):
-                self.source_combo.addItem(f"[{source['id']}] {source['title']}", userData=source['url'])
-        count = self.source_combo.count()
-        self.source_label.setText(f'检索来源 · {count}')
-        self.sources_card.setVisible(count > 0)
-        self.open_source_button.setEnabled(count > 0)
-        index = self.source_combo.findData(current)
-        self.source_combo.setCurrentIndex(index if index >= 0 else 0)
+        self._render_messages()
 
-    def _open_source(self) -> None:
-        url = self.source_combo.currentData()
+    def _tools(self) -> None:
+        self._render_messages()
+
+    def _open_source(self, url: str) -> None:
         if public_url(url) and not QDesktopServices.openUrl(QUrl(url)):
-            self.activity_label.setText('无法打开浏览器，可从对话记录复制来源地址。')
+            self._activity('无法打开浏览器，可从来源按钮的提示中复制地址。')
 
     def _render_messages(self) -> None:
-        texts = []
-        for message in self.controller.messages:
-            role = {'user': '你', 'assistant': '蕾米埃尔', 'system': '提示'}.get(message.get('role'), '提示')
-            state = {'error': ' · 未完成', 'cancelled': ' · 已取消'}.get(message.get('state'), '')
-            texts.append(f"{role}{state}\n{message.get('content', '')}")
-            for source in message.get('sources', []):
-                texts.append(f"来源 [{source['id']}] {source['title']}\n{source['url']}")
-        if self._stream:
-            texts.append('蕾米埃尔\n' + self._stream)
-        self.transcript.setPlainText('\n\n'.join(texts))
-        self.history_stack.setCurrentWidget(self.transcript if texts else self.welcome)
-        bar = self.transcript.verticalScrollBar()
-        bar.setValue(bar.maximum())
+        live = {'tool_steps': self.controller.tool_steps, 'sources': self.controller.sources} if self.controller.busy else None
+        self.transcript.set_messages(self.controller.messages, self._stream, identity=self._conversation_key, live=live)
+        active = self.controller.messages or self._stream or self.controller.busy or self.controller.pending_question or self.controller.pending_approval
+        self.history_stack.setCurrentWidget(self.transcript if active else self.welcome)
+        self.header_avatar.setVisible(bool(active))
 
     def _delta(self, text: str) -> None:
-        first = not self._stream
         self._stream += text
-        if first:
-            self._render_messages()
-        else:
-            # 只追加新正文，避免每个分片都重绘整段历史。
-            self.transcript.moveCursor(QTextCursor.MoveOperation.End)
-            self.transcript.insertPlainText(text)
-            self.transcript.ensureCursorVisible()
+        if not self._stream_timer.isActive():
+            self._stream_timer.start()
+
+    def _flush_stream(self) -> None:
+        self._stream_timer.stop()
+        self._render_messages()
 
     def _reset_stream(self) -> None:
+        self._stream_timer.stop()
         self._stream = ''
         self._render_messages()
 
     def refresh(self) -> None:
+        account = getattr(self.controller, 'account_id', 0)
+        key = f'{account}:{self.controller.current_conversation_id}'
+        if key != self._conversation_key:
+            if account == self._account and self._conversation_key:
+                self._drafts[self._conversation_key] = self.input.toPlainText()
+            elif account != self._account:
+                self._drafts.clear()
+            self.input.setPlainText(self._drafts.get(key, ''))
+            self._account, self._conversation_key = account, key
         self._stream = self.controller.streaming_text
-        self.conversation_combo.blockSignals(True)
-        self.conversation_combo.clear()
-        for conversation in self.controller.conversations:
-            self.conversation_combo.addItem(conversation['title'], userData=conversation['id'])
-        if not self.controller.conversations:
-            self.conversation_combo.addItem('新的对话', userData='')
-        self.conversation_combo.setCurrentIndex(self.conversation_combo.findData(self.controller.current_conversation_id))
-        self.conversation_combo.blockSignals(False)
+        self._stream_timer.stop()
+        self.history_panel.set_conversations(self.controller.conversations, self.controller.current_conversation_id)
         settings = self.controller.settings
         self.model_combo.setCurrentIndex(self.model_combo.findData(settings['model']))
         self.intensity_combo.setCurrentIndex(self.intensity_combo.findData(settings['intensity']))
         self.web_search_switch.setChecked(settings['web_search'])
-        self.key_status.setText('密钥已保存在本机' if settings['has_key'] else '尚未保存密钥')
-        self.key_input.clear()
-        self.activity_label.setText(self.controller.status_text)
+        self.key_status.setText('密钥已保存在本机' if settings['has_key'] else '先保存 DeepSeek 密钥，即可开始对话')
+        self.setup_button.setVisible(not settings['has_key'])
+        model = {value: title for title, value in self.MODELS}[settings['model']]
+        intensity = next(title.split(' · ')[0] for title, value in self.INTENSITIES if value == settings['intensity'])
+        self.model_status.setText(f'{model}  ·  {intensity}  ·  联网{"已开启" if settings["web_search"] else "已关闭"}')
+        self._activity(self.controller.status_text)
         self._render_messages()
         self._approval()
         self._question()
         self._sources()
+        self._tools()
         self._busy(self.controller.busy)

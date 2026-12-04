@@ -66,6 +66,29 @@ def test_no_network_on_construction_and_missing_key_is_actionable(controller):
     assert controller.conversations == []
 
 
+def test_tool_failures_and_accepted_state_remain_visible_after_restart(controller, app):
+    provider(controller, [Reply('', [ToolCall('read', 'get_account_state', '{}')]),
+                          Reply('', [ToolCall('start', 'start_task', '{"app_id":"daily"}')]),
+                          Reply('已受理，请在运行页查看最终结果。')])
+    controller.tools.read = Mock(return_value={'ok': False, 'error': '本地记录无法读取'})
+    controller.tools.prepare = Mock(return_value=ToolRequest('start_task', {}, 1, '启动日常', '账号 1'))
+    controller.tools.execute = Mock(return_value={'ok': True, 'state': 'accepted'})
+    assert controller.send('查看并启动')
+    until(app, lambda: controller.pending_approval is not None)
+    assert controller.tool_steps[0]['state'] == 'failed'
+    assert controller.tool_steps[-1]['state'] == 'waiting'
+    controller.approve(controller.pending_approval['id'], True)
+    until(app, lambda: not controller.busy)
+    steps = controller.messages[-1]['tool_steps']
+    assert steps[0]['detail'] == '本地记录无法读取'
+    assert steps[1]['state'] == 'accepted'
+    restored = ChatController(controller.ctx, SimpleNamespace(), root=controller.root)
+    try:
+        assert restored.messages[-1]['tool_steps'] == steps
+    finally:
+        restored.shutdown()
+
+
 def test_stream_and_history_survive_restart_without_key_in_plaintext(controller, app):
     provider(controller, [Reply('你好，我在。')])
     assert controller.send('你好')
@@ -318,8 +341,10 @@ def test_tool_round_stream_is_replaced_and_cancellation_still_unblocks(controlle
     controller.send('看看任务')
     until(app, lambda: waiting.is_set() and '本轮新正文' in controller.streaming_text)
     assert controller.streaming_text == '本轮新正文'
+    assert controller.tool_steps[0]['commentary'] == '先去查查'
     controller.cancel()
     until(app, lambda: not controller.busy)
+    assert controller.messages[-2 if controller.messages[-1]['role'] == 'system' else -1]['tool_steps'][0]['commentary'] == '先去查查'
 
 
 def test_invalid_question_is_returned_as_error_without_showing_a_card(controller, app):

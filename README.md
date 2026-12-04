@@ -116,9 +116,11 @@
 
 侧栏「蕾米埃尔」或桌宠菜单「和蕾米埃尔聊聊」打开对话。「对话设置」只提供 DeepSeek **V4 / V4 Pro**；填写自己的 API 密钥，选择「结使化程度」后保存即可。
 
+> **当前开发源码界面**：可搜索的历史侧栏、流式正文、可展开的工具过程与底部输入区。以下是原生 Qt 离线预览，消息为布局演示数据；0.31.0 已发布安装包仍为旧界面。
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-chat-dark.png">
-  <img src=".github/image/remielle-chat-light.png" alt="蕾米埃尔对话与结使化设置">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-chat-redesign-dark.png">
+  <img src=".github/image/remielle-chat-redesign-light.png" alt="当前源码的历史侧栏、流式正文与工具调用过程，离线布局预览">
 </picture>
 
 | 结使化程度 | 适合怎样的交流 |
@@ -132,7 +134,7 @@
 
 使用与数据说明见 [对话指南](docs/USER_GUIDE.md#与蕾米埃尔对话)；角色书来源与边界见 [AI 模块设计](docs/develop/zzz/remielle_ai.md)。
 
-> **源码开发中**：选项提问、精确查询、联网搜索与网页读取先进入源码验证，尚未包含在 0.31.0 安装包。使用入口、检索计费和取消行为见 [开发功能说明](docs/USER_GUIDE.md#与蕾米埃尔对话)。这批改进完成验收并与后续修复收敛后集中发行。
+> **源码开发中**：新对话界面、选项提问、精确查询、联网搜索与网页读取先进入源码验证，尚未包含在 0.31.0 安装包。使用入口、检索计费和取消行为见 [开发功能说明](docs/USER_GUIDE.md#与蕾米埃尔对话)。这批改进完成验收并与后续修复收敛后集中发行。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-ai-tools-dark.png">

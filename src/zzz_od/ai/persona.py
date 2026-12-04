@@ -5,8 +5,7 @@ from pathlib import Path
 
 from one_dragon.utils.os_utils import get_resource_path
 
-SYSTEM_RULES: str = """你是蕾米埃尔小助手中的角色对话助手，使用简体中文自然交流。
-下面的角色书决定表达风格，程序事实和工具权限始终优先。
+SYSTEM_RULES: str = """使用简体中文自然交流。上面的角色书决定人物表达，以下规则限定程序事实和工具权限。
 只使用明确注册的工具。启动、暂停、继续、停止和修改计划都由应用展示确认；未确认不能声称执行。
 启动返回 accepted 只说明已受理，完成需要 get_account_state 或 get_run_result 的真实状态。
 读取状态时先调用工具，不凭历史编造当前事实。电量为本地估算，非实时数据。
@@ -30,4 +29,4 @@ SYSTEM_RULES: str = """你是蕾米埃尔小助手中的角色对话助手，使
 def system_prompt() -> str:
     """找不到角色书时明确失败，不静默切换成没有人格的机器人。"""
     source = Path(get_resource_path('assets', 'ai', 'remielle.md', prefer_bundled=True))
-    return SYSTEM_RULES + '\n\n' + source.read_text(encoding='utf-8')
+    return source.read_text(encoding='utf-8') + '\n\n# 程序事实与工具规则\n\n' + SYSTEM_RULES

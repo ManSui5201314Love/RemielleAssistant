@@ -1,128 +1,175 @@
-"""主窗口与桌宠复用的提问卡，仅在用户明确提交后发出答案。"""
+"""嵌入对话流的提问，所有选项直接展示且不替用户预选。"""
 from __future__ import annotations
 
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
-from qfluentwidgets import (
-    CaptionLabel,
-    LineEdit,
-    PrimaryPushButton,
-    PushButton,
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
 )
+from qfluentwidgets import CaptionLabel, LineEdit, PrimaryPushButton, PushButton
 
-from zzz_od.gui.widgets.chat_combo_box import ChatComboBox
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_theme import apply_primary_skin, skin_palette
 
 
 class ChatQuestionCard(RemielleCard):
-    """选择只是回答问题，与操作确认分别处理；刷新同一问题时保留草稿。"""
+    """答案必须明确提交，刷新同一问题时保留选择与自行填写的草稿。"""
 
     answered = Signal(str, object, str)
     skipped = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(parent, tone='violet')
         self._question_id: str = ''
-        self._options: list[dict[str, str]] = []
+        self._choice: str | None = None
         self._allow_custom: bool = False
+        self._submitted: bool = False
+        self.option_buttons: list[QPushButton] = []
+        self.option_group: QButtonGroup = QButtonGroup(self)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(6)
-        self.question_text: QPlainTextEdit = QPlainTextEdit(self)
-        self.question_text.setReadOnly(True)
-        self.question_text.setFixedHeight(52)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(12)
+        layout.addWidget(CaptionLabel('蕾米埃尔想问你', self))
+        self.question_text: QLabel = QLabel(self)
+        self.question_text.setTextFormat(Qt.TextFormat.PlainText)
+        self.question_text.setWordWrap(True)
+        self.question_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.question_text.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.question_text.setAccessibleName('蕾米埃尔的问题')
         layout.addWidget(self.question_text)
-        row = QHBoxLayout()
-        self.option_combo: ChatComboBox = ChatComboBox(self)
-        self.option_combo.setAccessibleName('回答选项')
+        self.options_layout: QVBoxLayout = QVBoxLayout()
+        self.options_layout.setSpacing(8)
+        layout.addLayout(self.options_layout)
         self.custom_input: LineEdit = LineEdit(self)
-        self.custom_input.setPlaceholderText('或自行填写回答')
+        self.custom_input.setPlaceholderText('有别的想法？也可以自己填写')
         self.custom_input.setMaxLength(2000)
-        row.addWidget(self.option_combo, 1)
-        row.addWidget(self.custom_input, 1)
-        layout.addLayout(row)
-        self.description: CaptionLabel = CaptionLabel(self)
-        self.description.setTextFormat(Qt.TextFormat.PlainText)
-        self.description.setWordWrap(True)
-        self.description.setMaximumHeight(36)
-        layout.addWidget(self.description)
+        layout.addWidget(self.custom_input)
         footer = QHBoxLayout()
-        footer.addWidget(CaptionLabel('回答后继续对话；操作仍需另行确认', self), 1)
+        note = CaptionLabel('回答后继续；操作会另行确认', self)
+        note.setWordWrap(True)
+        footer.addWidget(note, 1)
         self.skip_button: PushButton = PushButton('跳过', self)
         self.submit_button: PrimaryPushButton = PrimaryPushButton('提交回答', self)
         apply_primary_skin(self.submit_button)
         footer.addWidget(self.skip_button)
         footer.addWidget(self.submit_button)
         layout.addLayout(footer)
-        self.option_combo.currentIndexChanged.connect(self._choice_changed)
-        self.custom_input.textChanged.connect(self._update_submit)
         self.custom_input.textEdited.connect(self._custom_edited)
+        self.custom_input.textChanged.connect(self._update_submit)
+        self.custom_input.returnPressed.connect(self._submit)
         self.submit_button.clicked.connect(self._submit)
         self.skip_button.clicked.connect(self._skip)
         self.hide()
 
     def set_question(self, question: dict[str, Any] | None) -> None:
-        """没有问题就清除旧卡，已有草稿不被同一轮的来源更新覆盖。"""
         self.setVisible(question is not None)
         if question is None:
             self._question_id = ''
-            self.question_text.clear()
-            self.custom_input.clear()
+            self._choice = None
             return
-        if self._question_id != question['id']:
-            self._question_id = question['id']
-            self._options = question['options']
-            self._allow_custom = question['allow_custom']
-            self.question_text.setPlainText(question['question'])
-            self.option_combo.blockSignals(True)
-            self.option_combo.clear()
-            self.option_combo.addItem('请选择一个回答', userData=None)
-            for option in self._options:
-                self.option_combo.addItem(option['label'], userData=option['id'])
-            self.option_combo.setCurrentIndex(0)
-            self.option_combo.blockSignals(False)
-            self.custom_input.clear()
-            self.custom_input.setVisible(self._allow_custom)
-            self.description.clear()
+        if self._question_id == question['id']:
+            return
+        self._question_id = question['id']
+        self._choice = None
+        self._submitted = False
+        self._allow_custom = question['allow_custom']
+        self.question_text.setText(question['question'])
+        while self.options_layout.count():
+            button = self.options_layout.takeAt(0).widget()
+            self.option_group.removeButton(button)
+            button.deleteLater()
+        self.option_buttons = []
+        for index, option in enumerate(question['options'], 1):
+            button = QPushButton(self)
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setAccessibleName(option['label'])
+            button.setToolTip(option['label'] + '\n' + option.get('description', ''))
+            button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+            inside = QVBoxLayout(button)
+            inside.setContentsMargins(14, 10, 14, 10)
+            inside.setSpacing(4)
+            label = QLabel(f"{index:02d}   {option['label']}", button)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            inside.addWidget(label)
+            if option.get('description'):
+                description = QLabel(option['description'], button)
+                description.setObjectName('optionDescription')
+                description.setTextFormat(Qt.TextFormat.PlainText)
+                description.setWordWrap(True)
+                description.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+                description.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                inside.addWidget(description)
+            self.option_group.addButton(button)
+            self.options_layout.addWidget(button)
+            button.clicked.connect(lambda checked=False, value=option['id']: self._select(value))
+            self.option_buttons.append(button)
+        self.custom_input.clear()
+        self.custom_input.setVisible(self._allow_custom)
+        self.custom_input.setEnabled(True)
         self.skip_button.setEnabled(True)
         self._update_submit()
+        self.apply_theme()
 
-    def apply_theme(self) -> None:
-        """提问正文始终按纯文本显示。"""
-        palette = skin_palette()
-        self.question_text.setStyleSheet(
-            f'QPlainTextEdit {{ background: {palette.panel_top}; color: {palette.text}; '
-            f'border: 1px solid {palette.edge}; border-radius: 6px; padding: 5px; }}')
-
-    def _update_submit(self) -> None:
-        self.submit_button.setEnabled(bool(self._question_id) and (
-            self.option_combo.currentData() is not None or self._allow_custom and bool(self.custom_input.text().strip())))
-
-    def _choice_changed(self, index: int) -> None:
-        if index > 0:
-            self.custom_input.clear()
-        text = self._options[index - 1].get('description', '') if 0 < index <= len(self._options) else ''
-        self.description.setText(text)
-        self.description.setToolTip(text)
+    def _select(self, choice: str) -> None:
+        self._choice = choice
+        self.custom_input.clear()
         self._update_submit()
 
     def _custom_edited(self, text: str) -> None:
-        if text and self.option_combo.currentIndex() > 0:
-            self.option_combo.setCurrentIndex(0)
+        if text:
+            self._choice = None
+            self.option_group.setExclusive(False)
+            for button in self.option_buttons:
+                button.setChecked(False)
+            self.option_group.setExclusive(True)
+        self._update_submit()
+
+    def _update_submit(self) -> None:
+        self.submit_button.setEnabled(not self._submitted and bool(self._question_id) and bool(
+            self._choice is not None or self._allow_custom and self.custom_input.text().strip()))
+
+    def _lock(self) -> None:
+        self._submitted = True
+        for widget in [*self.option_buttons, self.custom_input, self.submit_button, self.skip_button]:
+            widget.setEnabled(False)
+
+    def retry_submission(self, request_id: str) -> None:
+        """控制器拒绝无效回答时恢复编辑，失效卡片不再解锁。"""
+        if request_id != self._question_id:
+            return
+        self._submitted = False
+        for widget in [*self.option_buttons, self.custom_input, self.skip_button]:
+            widget.setEnabled(True)
         self._update_submit()
 
     def _submit(self) -> None:
         if self.submit_button.isEnabled():
-            self.submit_button.setEnabled(False)
-            self.skip_button.setEnabled(False)
-            self.answered.emit(self._question_id, self.option_combo.currentData(), self.custom_input.text().strip())
+            self._lock()
+            self.answered.emit(self._question_id, self._choice, self.custom_input.text().strip())
 
     def _skip(self) -> None:
-        if self._question_id:
-            self.submit_button.setEnabled(False)
-            self.skip_button.setEnabled(False)
+        if self._question_id and not self._submitted:
+            self._lock()
             self.skipped.emit(self._question_id)
+
+    def apply_theme(self) -> None:
+        palette = skin_palette()
+        self.question_text.setStyleSheet(f'color: {palette.text}; background: transparent;')
+        for button in self.option_buttons:
+            button.setStyleSheet(f'QPushButton {{ background: {palette.panel_top}; border: 1px solid {palette.edge}; '
+                                 'border-radius: 9px; } '
+                                 f'QPushButton:checked {{ background: {palette.panel_bottom}; border: 2px solid {palette.violet}; }} '
+                                 f'QPushButton:hover {{ border-color: {palette.violet}; }} '
+                                 f'QLabel {{ background: transparent; border: none; color: {palette.text}; }} '
+                                 f'QLabel#optionDescription {{ color: {palette.muted}; }}')
