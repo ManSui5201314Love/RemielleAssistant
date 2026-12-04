@@ -61,6 +61,7 @@ class ChatAvatar(QWidget):
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         path = QPainterPath()
         path.addRoundedRect(QRectF(self.rect()), self.width() / 2, self.height() / 2)
         painter.setClipPath(path)
@@ -110,7 +111,7 @@ class ChatActionButton(QAbstractButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         dark = isDarkTheme()
-        fill = QColor('#dfd6ec' if dark else '#59456f')
+        fill = QColor(skin_palette().violet)
         if not self.isEnabled():
             fill.setAlpha(80)
         painter.setPen(Qt.PenStyle.NoPen)

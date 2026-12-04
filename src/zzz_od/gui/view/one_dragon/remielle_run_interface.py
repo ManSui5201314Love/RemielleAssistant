@@ -14,7 +14,6 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton,
     SubtitleLabel,
-    TitleLabel,
 )
 
 from one_dragon.base.operation.application.application_run_context import (
@@ -27,6 +26,7 @@ from one_dragon_qt.widgets.log_display_card import LogDisplayCard
 from one_dragon_qt.widgets.page_stack_wrapper import PageStackWrapper
 from one_dragon_qt.widgets.pivot_navi_interface import PivotNavigatorInterface
 from zzz_od.gui.widgets.remielle_card import RemielleCard
+from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
 from zzz_od.gui.widgets.remielle_theme import apply_primary_skin
 
 if TYPE_CHECKING:
@@ -44,15 +44,13 @@ class RemielleRunInterface(OneDragonRunInterface):
             return
         self._init = True
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 18, 20, 20)
-        root.setSpacing(14)
-        heading = QHBoxLayout()
-        heading.addWidget(TitleLabel('运行', self))
-        heading.addStretch(1)
+        root.setContentsMargins(28, 20, 28, 24)
+        root.setSpacing(18)
+        heading = RemiellePageHeader('运行', '执行进度和实时日志，都在这里。', 'RUN', self)
         self.options_button: PushButton = PushButton('运行选项', self, FluentIcon.SETTING)
         self.options_button.clicked.connect(self._toggle_options)
-        heading.addWidget(self.options_button)
-        root.addLayout(heading)
+        heading.add_action(self.options_button)
+        root.addWidget(heading)
         card = RemielleCard(self)
         row = QHBoxLayout(card)
         row.setContentsMargins(20, 18, 20, 18)

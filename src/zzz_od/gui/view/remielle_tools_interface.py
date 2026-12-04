@@ -16,12 +16,12 @@ from qfluentwidgets import (
     ScrollArea,
     SubtitleLabel,
     SwitchButton,
-    TitleLabel,
 )
 
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.branding import APP_VERSION
 from zzz_od.gui.widgets.remielle_card import RemielleCard
+from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
 from zzz_od.gui.widgets.remielle_theme import (
     DARK_PALETTE,
     LIGHT_PALETTE,
@@ -39,7 +39,7 @@ class ToolEntryButton(PushButton):
     def __init__(self, name: str, description: str, icon: FluentIcon,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent=parent)
-        self.setMinimumHeight(88)
+        self.setMinimumHeight(94)
         self.setAccessibleName(name)
         self.setToolTip(description)
         apply_entry_skin(self)
@@ -78,15 +78,14 @@ class RemielleToolsInterface(BaseInterface):
         content.setObjectName('remielleToolsContent')
         content.setStyleSheet('#remielleToolsContent { background: transparent; }')
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(20, 18, 20, 24)
-        layout.setSpacing(16)
-        layout.addWidget(TitleLabel('工具箱', content))
-        layout.addWidget(BodyLabel('游戏辅助、运行配置与资源管理。', content))
+        layout.setContentsMargins(28, 24, 28, 28)
+        layout.setSpacing(18)
+        layout.addWidget(RemiellePageHeader('工具箱', '游戏辅助、运行配置与资源管理。', 'TOOLS', content))
         assistant = RemielleCard(content)
         assistant_column = QVBoxLayout(assistant)
         assistant_column.setContentsMargins(18, 16, 18, 16)
         assistant_column.setSpacing(12)
-        assistant_column.addWidget(SubtitleLabel('更新与陪伴', assistant))
+        assistant_column.addWidget(SubtitleLabel('小助手与桌面陪伴', assistant))
         self.update_status: CaptionLabel = CaptionLabel(f'当前 {APP_VERSION} · 每次启动自动检查 GitHub 正式版', assistant)
         self.update_status.setWordWrap(True)
         assistant_column.addWidget(self.update_status)

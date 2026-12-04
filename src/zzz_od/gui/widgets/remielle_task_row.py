@@ -9,7 +9,10 @@ from qfluentwidgets import (
     FluentIcon,
     IconWidget,
     TransparentPushButton,
+    qconfig,
 )
+
+from zzz_od.gui.widgets.remielle_theme import skin_palette
 
 
 class RemielleTaskRow(TransparentPushButton):
@@ -24,7 +27,7 @@ class RemielleTaskRow(TransparentPushButton):
     ) -> None:
         super().__init__(parent=parent)
         self._name: str = name
-        self.setFixedHeight(36)
+        self.setFixedHeight(50)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         row = QHBoxLayout(self)
         row.setContentsMargins(10, 0, 10, 0)
@@ -35,6 +38,7 @@ class RemielleTaskRow(TransparentPushButton):
         self.name_label.setMinimumWidth(0)
         self.name_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.status_label: CaptionLabel = CaptionLabel(status, self)
+        self.status_label.setFixedHeight(26)
         arrow = IconWidget(FluentIcon.CHEVRON_RIGHT, self)
         arrow.setFixedSize(10, 10)
         for widget, stretch in (
@@ -44,6 +48,7 @@ class RemielleTaskRow(TransparentPushButton):
             widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             row.addWidget(widget, stretch)
         self.update_content(name, status, icon)
+        qconfig.themeChangedFinished.connect(self._refresh_theme)
 
     def update_content(self, name: str, status: str, icon: FluentIcon) -> None:
         """原位更新记录，保持正在使用的鼠标、键盘焦点和整行点击行为。"""
@@ -52,7 +57,14 @@ class RemielleTaskRow(TransparentPushButton):
         self.setToolTip(f'{name}：{status}，点击查看任务')
         self.status_icon.setIcon(icon)
         self.status_label.setText(status)
+        self._refresh_theme()
         self._update_name()
+
+    def _refresh_theme(self) -> None:
+        palette = skin_palette()
+        self.name_label.setTextColor(palette.text, palette.text)
+        self.status_label.setStyleSheet(f'color: {palette.violet}; background: {palette.hero_bottom}; '
+                                       'border-radius: 9px; padding: 3px 8px;')
 
     def _update_name(self) -> None:
         self.name_label.setText(self.name_label.fontMetrics().elidedText(

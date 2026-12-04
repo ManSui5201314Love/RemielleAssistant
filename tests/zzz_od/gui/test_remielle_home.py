@@ -123,11 +123,30 @@ def test_missing_run_page_clears_start_request(page, monkeypatch):
 
 def test_narrow_layout_reflows_and_timer_stops(page):
     page._apply_layout(700)
-    assert page.stats_grid.itemAtPosition(1, 0).widget() is page.stats[2]
+    assert page.stats_grid.itemAtPosition(0, 0).widget() is page.stats[2]
+    assert page.stats_grid.itemAtPosition(1, 0).widget() is page.stats[0]
     page.on_interface_shown()
     assert page.timer.isActive()
     page.on_interface_hidden()
     assert not page.timer.isActive()
+
+
+def test_progress_uses_records_and_hides_unknown_or_failed_sources(page):
+    page.refresh_status()
+    assert page.stats[1].progress.value() == 100
+    assert not page.stats[1].progress.isHidden()
+    assert page.stats[2].progress.isHidden()
+    original = page.ctx.run_context.get_run_record
+    page.ctx.run_context.get_run_record = lambda app_id, idx: (
+        SimpleNamespace(get_estimated_charge_power=lambda: 300) if app_id == 'charge_plan'
+        else original(app_id, idx))
+    page.refresh_status()
+    assert page.stats[2].progress.value() == 100
+    assert not page.stats[2].progress.isHidden()
+    page.ctx.run_context.get_run_record = Mock(side_effect=RuntimeError('无法读取记录'))
+    page.refresh_status()
+    assert page.stats[1].progress.isHidden()
+    assert page.stats[2].progress.isHidden()
 
 
 def test_mascot_preserves_original_gifs_and_click_cycle(page):

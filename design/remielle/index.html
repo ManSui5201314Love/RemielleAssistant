@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>蕾米埃尔小助手 · 界面设计</title>
+    <link rel="icon" href="../../assets/ui/remielle/app-icon.png" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="preview-bar">
+      <span
+        ><i class="live-dot"></i> 界面演示
+        <small>· 所有数据均为示例，不执行真实操作</small></span
+      >
+      <div>
+        <button id="compact">窄窗预览</button
+        ><button id="theme">切换深色</button>
+      </div>
+    </div>
+    <div class="app-window">
+      <aside class="navigation">
+        <div class="brand">
+          <img src="../../assets/ui/remielle/app-icon.png" alt="蕾米埃尔" />
+          <div>
+            <strong>蕾米埃尔小助手</strong><span>REMΙELLE ASSISTANT</span>
+          </div>
+        </div>
+        <button class="account-card" data-modal="account">
+          <span class="account-avatar">绳</span
+          ><span
+            ><strong>绳匠 · 主账号</strong
+            ><small>本地配置 01 <i class="live-dot"></i></small></span
+          ><b>⌄</b>
+        </button>
+        <label class="nav-search"
+          ><span data-icon="search"></span
+          ><input
+            id="nav-search"
+            placeholder="搜索功能入口"
+            aria-label="搜索功能入口"
+          /><kbd>⌕</kbd></label
+        >
+        <p class="nav-caption">我的小助手</p>
+        <nav id="navigation" aria-label="主导航"></nav>
+        <div class="nav-bottom">
+          <button class="nav-item" data-page="settings">
+            <span data-icon="settings"></span><span>设置</span>
+          </button>
+          <div class="version">
+            <span class="live-dot"></span><span>本地运行 · 0.31.0</span
+            ><span>✧</span>
+          </div>
+        </div>
+      </aside>
+      <div class="workspace">
+        <header class="titlebar">
+          <span id="breadcrumb">工作台 / 总览</span>
+          <div>
+            <span>蕾米埃尔小助手</span
+            ><span class="window-buttons" aria-hidden="true">—　□　×</span>
+          </div>
+        </header>
+        <main id="page"></main>
+      </div>
+    </div>
+    <dialog id="modal"><div id="modal-content"></div></dialog>
+    <div class="toast" role="status" hidden></div>
+    <script src="app.js"></script>
+  </body>
+</html>

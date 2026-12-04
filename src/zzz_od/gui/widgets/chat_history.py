@@ -7,6 +7,8 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 from qfluentwidgets import CaptionLabel, FluentIcon, LineEdit, PushButton, isDarkTheme
 
+from zzz_od.gui.widgets.remielle_theme import skin_palette
+
 
 class ChatHistory(QFrame):
     """只呈现标题与身份，不读取完整聊天或密钥。"""
@@ -17,11 +19,11 @@ class ChatHistory(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName('chatHistory')
-        self.setFixedWidth(214)
+        self.setFixedWidth(190)
         self._conversations: list[dict[str, Any]] = []
         self._current: str = ''
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 18, 14, 16)
+        layout.setContentsMargins(0, 0, 14, 4)
         layout.setSpacing(16)
         self.new_button: PushButton = PushButton(FluentIcon.ADD, '新对话', self)
         self.new_button.setFixedHeight(38)
@@ -76,9 +78,9 @@ class ChatHistory(QFrame):
 
     def apply_theme(self) -> None:
         dark = isDarkTheme()
-        background, text, hover, selected = ('#202027', '#e8e6ed', '#2d2c35', '#3d354b') if dark else (
-            '#f1f0f4', '#35313f', '#e8e6ed', '#e1d9ed')
-        self.setStyleSheet(f'QFrame#chatHistory {{ background: {background}; border: none; border-radius: 14px; }} '
+        palette = skin_palette()
+        text, hover, selected = palette.text, ('#30303f' if dark else '#f0edf6'), ('#393246' if dark else '#ebe4f5')
+        self.setStyleSheet(f'QFrame#chatHistory {{ background: transparent; border: none; border-right: 1px solid {palette.edge}; }} '
                            f'QListWidget {{ background: transparent; color: {text}; border: none; outline: none; }} '
                            'QListWidget::item { padding: 10px 8px; border-radius: 8px; } '
                            f'QListWidget::item:hover {{ background: {hover}; }} '

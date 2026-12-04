@@ -9,6 +9,8 @@ from zzz_od.gui.view.setting.zzz_setting_instance_interface import (
     ZSettingInstanceInterface,
 )
 from zzz_od.gui.widgets.miyoushe_dialog import MiyoushePanel
+from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
+from zzz_od.gui.widgets.remielle_theme import apply_control_skin, apply_settings_skin
 
 
 class MiyousheInterface(BaseInterface):
@@ -22,7 +24,7 @@ class MiyousheInterface(BaseInterface):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(self.panel)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(0, 12, 0, 0)
         layout.addWidget(scroll)
 
     def on_interface_shown(self) -> None:
@@ -41,7 +43,16 @@ class AccountsInterface(PivotNavigatorInterface):
         self.ctx: ZContext = ctx
         self.miyoushe: MiyousheController | None = miyoushe
         PivotNavigatorInterface.__init__(self, object_name='app_accounts_interface', parent=parent,
-                                         nav_text_cn='账户管理', nav_icon=FluentIcon.COPY)
+                                         nav_text_cn='账号与米游社', nav_icon=FluentIcon.PEOPLE)
+        self.v_box_layout.setContentsMargins(28, 24, 28, 20)
+        self.v_box_layout.setSpacing(14)
+        self.v_box_layout.insertWidget(0, RemiellePageHeader(
+            '账号与米游社', '本机配置、扫码绑定与游戏便笺，随账号分别保存。', 'ACCOUNT', self))
+
+    def on_interface_shown(self) -> None:
+        super().on_interface_shown()
+        apply_control_skin(self)
+        apply_settings_skin(self.stacked_widget.currentWidget())
 
     def create_sub_interface(self):
         """

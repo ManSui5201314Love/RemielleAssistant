@@ -11,8 +11,9 @@ from PySide6.QtGui import (
     QMouseEvent,
     QPainter,
     QPaintEvent,
+    QPixmap,
 )
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
@@ -29,6 +30,8 @@ from qfluentwidgets import (
     setCustomStyleSheet,
 )
 
+from one_dragon.utils.os_utils import get_resource_path
+from zzz_od.branding import APP_VERSION
 from zzz_od.gui.widgets.remielle_theme import (
     DARK_PALETTE,
     LIGHT_PALETTE,
@@ -40,7 +43,7 @@ if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
 
 
-NAVIGATION_WIDTH = 228
+NAVIGATION_WIDTH = 224
 ROW_WIDTH = NAVIGATION_WIDTH - 10
 
 
@@ -50,15 +53,36 @@ class RemielleNavigationHeader(NavigationWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(isSelectable=False, parent=parent)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 40, 12, 12)
-        layout.setSpacing(8)
-        layout.addWidget(CaptionLabel('当前账号', self))
+        layout.setContentsMargins(12, 18, 12, 12)
+        layout.setSpacing(10)
+        brand = QHBoxLayout()
+        brand.setSpacing(10)
+        picture = QLabel(self)
+        picture.setPixmap(QPixmap(get_resource_path('assets', 'ui', 'remielle', 'app-icon.png')).scaled(
+            34, 34, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        picture.setFixedSize(34, 34)
+        brand.addWidget(picture)
+        name = QVBoxLayout()
+        name.setSpacing(2)
+        title = BodyLabel('蕾米埃尔小助手', self)
+        title.setTextColor(LIGHT_PALETTE.text, DARK_PALETTE.text)
+        name.addWidget(title)
+        self.version_label: CaptionLabel = CaptionLabel(f'REMIELLE  ·  {APP_VERSION}', self)
+        self.version_label.setTextColor(LIGHT_PALETTE.muted, DARK_PALETTE.muted)
+        name.addWidget(self.version_label)
+        brand.addLayout(name, 1)
+        layout.addLayout(brand)
+        layout.addSpacing(8)
+        layout.addWidget(CaptionLabel('当前账号 · 配置与记录分别保存', self))
         self.account_button: PushButton = PushButton(text='正在读取账号', parent=self, icon=FluentIcon.PEOPLE)
         self.account_button.setToolTip('管理当前账号与账号切换')
+        self.account_button.setMinimumHeight(38)
         layout.addWidget(self.account_button)
         self.search: SearchLineEdit = SearchLineEdit(self)
-        self.search.setPlaceholderText('搜索导航入口')
+        self.search.setPlaceholderText('搜索功能入口')
         layout.addWidget(self.search)
+        layout.addSpacing(4)
+        layout.addWidget(CaptionLabel('我的小助手', self))
         self.empty_label: CaptionLabel = CaptionLabel('没有匹配的任务入口', self)
         self.empty_label.hide()
         layout.addWidget(self.empty_label)
@@ -66,7 +90,7 @@ class RemielleNavigationHeader(NavigationWidget):
 
     def setCompacted(self, isCompacted: bool) -> None:
         self.isCompacted = False
-        self.setFixedSize(ROW_WIDTH, 176)
+        self.setFixedSize(ROW_WIDTH, 230)
 
 
 class RemielleNavigationAction(NavigationWidget):
@@ -129,8 +153,8 @@ class RemielleNavigationInterface(NavigationInterface):
         palette = skin_palette()
         painter = QPainter(self)
         fill = QLinearGradient(0, 0, self.width() * 0.7, self.height())
-        fill.setColorAt(0, QColor(palette.hero_top))
-        fill.setColorAt(0.55, QColor(palette.panel_bottom))
+        fill.setColorAt(0, QColor(palette.panel_bottom))
+        fill.setColorAt(0.55, QColor(palette.canvas))
         fill.setColorAt(1, QColor(palette.canvas))
         painter.fillRect(self.rect(), fill)
         painter.setPen(QColor(palette.edge))

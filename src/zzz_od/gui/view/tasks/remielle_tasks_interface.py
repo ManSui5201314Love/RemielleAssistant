@@ -29,7 +29,6 @@ from qfluentwidgets import (
     SearchLineEdit,
     SubtitleLabel,
     SwitchButton,
-    TitleLabel,
     ToolButton,
     isDarkTheme,
 )
@@ -50,7 +49,12 @@ from one_dragon.utils.log_utils import log
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.application.task_preparation import TaskPreparation
 from zzz_od.gui.widgets.remielle_card import RemielleCard
-from zzz_od.gui.widgets.remielle_theme import apply_primary_skin, apply_settings_skin
+from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
+from zzz_od.gui.widgets.remielle_theme import (
+    apply_control_skin,
+    apply_primary_skin,
+    apply_settings_skin,
+)
 
 if TYPE_CHECKING:
     from one_dragon.base.operation.application.application_group_config import (
@@ -88,21 +92,21 @@ class RemielleTasksInterface(BaseInterface):
         self._timer.timeout.connect(self.refresh_status)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(24, 20, 24, 20)
-        page_heading = QHBoxLayout()
-        page_heading.addWidget(TitleLabel('任务', self))
+        root.setContentsMargins(28, 20, 28, 24)
+        root.setSpacing(18)
+        page_heading = RemiellePageHeader('任务', '选择要做的事，查看记录、调整顺序和执行配置。', 'TASKS', self)
         self.account_label: BodyLabel = BodyLabel('', self)
-        page_heading.addStretch(1)
-        page_heading.addWidget(self.account_label)
+        page_heading.add_action(self.account_label)
         self.report_button: PushButton = PushButton('运行报告', self)
         self.report_button.clicked.connect(self._show_report)
-        page_heading.addWidget(self.report_button)
-        root.addLayout(page_heading)
+        page_heading.add_action(self.report_button)
+        root.addWidget(page_heading)
         self.content_layout: QBoxLayout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.content_layout.setSpacing(16)
         root.addLayout(self.content_layout, 1)
 
         self.sidebar: RemielleCard = RemielleCard(self)
-        self.sidebar.setFixedWidth(256)
+        self.sidebar.setFixedWidth(230)
         left = QVBoxLayout(self.sidebar)
         self.search: SearchLineEdit = SearchLineEdit(self.sidebar)
         self.search.setPlaceholderText('搜索任务')
@@ -110,7 +114,7 @@ class RemielleTasksInterface(BaseInterface):
         self.category.addItems(['全部', '每日', '每周', '未启用', '待配置'])
         self.group_label: CaptionLabel = CaptionLabel('', self.sidebar)
         self.task_list: ListWidget = ListWidget(self.sidebar)
-        self.task_list.setSpacing(4)
+        self.task_list.setSpacing(2)
         self.empty_label: BodyLabel = BodyLabel('', self.sidebar)
         self.empty_label.setWordWrap(True)
         self.filter_layout: QBoxLayout = QBoxLayout(QBoxLayout.Direction.TopToBottom)
@@ -378,7 +382,7 @@ class RemielleTasksInterface(BaseInterface):
             for index, app in enumerate(visible_apps):
                 item = QListWidgetItem() if rebuild else self.task_list.item(index)
                 if rebuild:
-                    item.setSizeHint(QSize(0, 64))
+                    item.setSizeHint(QSize(0, 56))
                     item.setData(Qt.ItemDataRole.UserRole, app.app_id)
                     self.task_list.addItem(item)
                 marker = '已启用' if app.enabled else '未启用'
@@ -704,6 +708,7 @@ class RemielleTasksInterface(BaseInterface):
         if self._page_active:
             return
         self._page_active = True
+        apply_control_skin(self)
         previous = self.settings_content
         self.refresh_status()
         if self.settings_content is previous and isinstance(self.settings_content, BaseInterface):
@@ -736,7 +741,7 @@ class RemielleTasksInterface(BaseInterface):
             if narrow
             else QBoxLayout.Direction.LeftToRight
         )
-        self.sidebar.setFixedWidth(max(0, self.width() - 48) if narrow else 256)
+        self.sidebar.setFixedWidth(max(0, self.width() - 56) if narrow else 230)
         self.sidebar.setMaximumHeight(208 if narrow else 16777215)
         self.filter_layout.setDirection(
             QBoxLayout.Direction.LeftToRight

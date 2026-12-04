@@ -26,7 +26,6 @@ from qfluentwidgets import (
     SwitchButton,
     TitleLabel,
     TransparentToolButton,
-    isDarkTheme,
     qconfig,
 )
 
@@ -39,6 +38,7 @@ from zzz_od.gui.widgets.chat_message import (
     ChatComposer,
     ChatTranscript,
 )
+from zzz_od.gui.widgets.chat_prompt_card import ChatPromptDeck
 from zzz_od.gui.widgets.chat_question_card import ChatQuestionCard
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_theme import apply_primary_skin, skin_palette
@@ -71,15 +71,15 @@ class RemielleChatInterface(BaseInterface):
         self._stream_timer.setInterval(32)
         self._stream_timer.timeout.connect(self._flush_stream)
         root = QHBoxLayout(self)
-        root.setContentsMargins(10, 10, 10, 10)
-        root.setSpacing(12)
+        root.setContentsMargins(28, 24, 28, 20)
+        root.setSpacing(16)
         self.history_panel: ChatHistory = ChatHistory(self)
         root.addWidget(self.history_panel)
         self.main: QFrame = QFrame(self)
         self.main.setObjectName('chatMain')
         root.addWidget(self.main, 1)
         layout = QVBoxLayout(self.main)
-        layout.setContentsMargins(20, 16, 20, 14)
+        layout.setContentsMargins(16, 0, 0, 0)
         layout.setSpacing(10)
         header = QHBoxLayout()
         header.setSpacing(12)
@@ -127,7 +127,9 @@ class RemielleChatInterface(BaseInterface):
         column_layout.setSpacing(10)
         centered = QHBoxLayout()
         centered.setContentsMargins(0, 0, 0, 0)
-        centered.addWidget(self.column)
+        centered.addStretch(1)
+        centered.addWidget(self.column, 20)
+        centered.addStretch(1)
         layout.addLayout(centered, 1)
         self._build_settings()
         self.history_stack: QStackedWidget = QStackedWidget(self)
@@ -138,6 +140,7 @@ class RemielleChatInterface(BaseInterface):
         welcome.addStretch(2)
         welcome.addWidget(ChatAvatar(self.welcome, 64), 0, Qt.AlignmentFlag.AlignHCenter)
         greeting = TitleLabel('又见面了，好好市民。', self.welcome)
+        greeting.setWordWrap(True)
         greeting.setAlignment(Qt.AlignmentFlag.AlignCenter)
         welcome.addWidget(greeting)
         introduction = BodyLabel('今天的问答游戏，由你先出题。', self.welcome)
@@ -145,18 +148,10 @@ class RemielleChatInterface(BaseInterface):
         introduction.setAlignment(Qt.AlignmentFlag.AlignCenter)
         welcome.addWidget(introduction)
         welcome.addSpacing(12)
-        self.prompt_buttons: list[PushButton] = []
-        for label, text in (
-            ('聊聊今天  ›', '蕾米埃尔，今天有点累，陪我聊聊吧。'),
-            ('看看今日任务  ›', '帮我看看今天的任务记录'),
-            ('一起安排日常  ›', '帮我整理一个每天运行日常的定时计划，先和我确认时间'),
-        ):
-            button = PushButton(label, self.welcome)
-            button.setFixedHeight(40)
-            button.setMaximumWidth(380)
-            button.clicked.connect(lambda checked=False, value=text: self._fill_prompt(value))
-            self.prompt_buttons.append(button)
-            welcome.addWidget(button, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.prompt_deck: ChatPromptDeck = ChatPromptDeck(self.welcome)
+        self.prompt_deck.prompt_requested.connect(self._fill_prompt)
+        self.prompt_buttons: list[PushButton] = self.prompt_deck.buttons
+        welcome.addWidget(self.prompt_deck)
         welcome.addStretch(3)
         self.transcript: ChatTranscript = ChatTranscript(self)
         self.transcript.open_requested.connect(self._open_source)
@@ -183,14 +178,24 @@ class RemielleChatInterface(BaseInterface):
         self.input.setFixedHeight(60)
         compose.addWidget(self.input)
         actions = QHBoxLayout()
-        self.input_hint: CaptionLabel = CaptionLabel('Enter 发送 · Shift+Enter 换行', self.composer)
-        actions.addWidget(self.input_hint, 1)
+        self.search_chip: PushButton = PushButton('联网已开启', self.composer)
+        self.intensity_chip: PushButton = PushButton('羽翼展开', self.composer)
+        for chip in (self.search_chip, self.intensity_chip):
+            chip.setFixedHeight(28)
+            chip.setMinimumWidth(88)
+            chip.clicked.connect(self._show_settings)
+            actions.addWidget(chip)
+        actions.addStretch(1)
         self.stop_button: ChatActionButton = ChatActionButton(self.composer, stop=True)
         self.send_button: ChatActionButton = ChatActionButton(self.composer)
         actions.addWidget(self.stop_button)
         actions.addWidget(self.send_button)
         compose.addLayout(actions)
         column_layout.addWidget(self.composer)
+        self.input_hint: CaptionLabel = CaptionLabel('Enter 发送 · Shift+Enter 换行  /  AI 生成内容，任务操作会先向你确认。', self)
+        self.input_hint.setWordWrap(True)
+        self.input_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        column_layout.addWidget(self.input_hint)
         self.setup_button: PushButton = PushButton('连接 DeepSeek，开始对话', self.welcome)
         self.setup_button.clicked.connect(self._show_settings)
         welcome.insertWidget(welcome.count() - 1, self.setup_button, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -312,12 +317,14 @@ class RemielleChatInterface(BaseInterface):
     def _apply_theme(self) -> None:
         palette = skin_palette()
         self.setStyleSheet('#chat_interface { background: transparent; }')
-        dark = isDarkTheme()
-        background = 'rgba(38, 37, 45, 247)' if dark else 'rgba(253, 252, 255, 247)'
-        self.main.setStyleSheet(f'QFrame#chatMain {{ background: {background}; border-radius: 16px; border: none; }}')
+        self.main.setStyleSheet('QFrame#chatMain { background: transparent; border: none; }')
         self.composer.setStyleSheet('QFrame#chatComposer { '
-                                   f'background: {"#33313d" if dark else "#f3f0f6"}; '
-                                   f'border: 1px solid {"#51495d" if dark else "#ded7e5"}; border-radius: 22px; }}')
+                                   f'background: {palette.panel_top}; '
+                                   f'border: 1px solid {palette.edge}; border-radius: 20px; }}')
+        for chip in (self.search_chip, self.intensity_chip):
+            chip.setStyleSheet(f'PushButton {{ color: {palette.muted}; background: {palette.panel_bottom}; '
+                              f'border: none; border-radius: 14px; padding: 2px 8px; }} '
+                              f'PushButton:hover {{ background: {palette.hero_bottom}; color: {palette.violet}; }}')
         self.send_button.update()
         self.stop_button.update()
         self.history_panel.apply_theme()
@@ -326,6 +333,7 @@ class RemielleChatInterface(BaseInterface):
                                            f'border: 1px solid {palette.edge}; border-radius: 8px; padding: 8px; }}')
         self.input.setStyleSheet(f'QTextEdit {{ background: transparent; color: {palette.text}; border: none; padding: 4px; }}')
         self.activity_label.setStyleSheet(f'color: {palette.muted};')
+        self.input_hint.setTextColor(palette.muted, palette.muted)
         self.question_card.apply_theme()
         for item in self.transcript.items:
             item.apply_theme()
@@ -436,7 +444,8 @@ class RemielleChatInterface(BaseInterface):
     def _composer_visibility(self) -> None:
         pending = self.controller.pending_question is not None or self.controller.pending_approval is not None
         self.input.setVisible(not pending)
-        self.input_hint.setText('请先处理上方的问题或操作' if pending else 'Enter 发送 · Shift+Enter 换行')
+        self.input_hint.setText('请先处理上方的问题或操作' if pending else
+                                'Enter 发送 · Shift+Enter 换行  /  AI 生成内容，任务操作会先向你确认。')
         self._update_send()
 
     def _update_send(self) -> None:
@@ -496,6 +505,8 @@ class RemielleChatInterface(BaseInterface):
         model = {value: title for title, value in self.MODELS}[settings['model']]
         intensity = next(title.split(' · ')[0] for title, value in self.INTENSITIES if value == settings['intensity'])
         self.model_status.setText(f'{model}  ·  {intensity}  ·  联网{"已开启" if settings["web_search"] else "已关闭"}')
+        self.search_chip.setText(f'联网{"已开启" if settings["web_search"] else "已关闭"}')
+        self.intensity_chip.setText(intensity)
         self._activity(self.controller.status_text)
         self._render_messages()
         self._approval()

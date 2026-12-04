@@ -7,6 +7,7 @@ from PySide6.QtGui import QCloseEvent, QHideEvent, QImage, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QScrollArea,
@@ -18,12 +19,15 @@ from qfluentwidgets import (
     CaptionLabel,
     ComboBox,
     PrimaryPushButton,
+    ProgressBar,
     PushButton,
-    TitleLabel,
+    SubtitleLabel,
     qconfig,
 )
 
 from zzz_od.gui.services.miyoushe_controller import MiyousheController
+from zzz_od.gui.widgets.remielle_card import RemielleCard
+from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
 from zzz_od.gui.widgets.remielle_theme import apply_primary_skin, skin_palette
 
 
@@ -39,10 +43,10 @@ class MiyoushePanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(26, 22, 26, 22)
         layout.setSpacing(14)
-        layout.addWidget(TitleLabel('连接米游社', self))
+        layout.addWidget(RemiellePageHeader('连接米游社', '让蕾米埃尔帮你看看电量与今日便笺。', 'MIYOUSHE', self))
         self.account_label: CaptionLabel = CaptionLabel(self)
         layout.addWidget(self.account_label)
-        instruction = BodyLabel('用米游社 App 扫码，在手机上确认登录。\n让蕾米埃尔帮你看看电量与今日便笺。', self)
+        instruction = BodyLabel('用米游社 App 扫码，在手机上确认登录。', self)
         instruction.setWordWrap(True)
         layout.addWidget(instruction)
         self.qr_box: QFrame = QFrame(self)
@@ -65,6 +69,36 @@ class MiyoushePanel(QWidget):
         self.role_combo.setAccessibleName('当前账号绑定的绝区零角色')
         self.role_combo.currentIndexChanged.connect(self._select_role)
         layout.addWidget(self.role_combo)
+        self.notes_cards: QWidget = QWidget(self)
+        grid = QGridLayout(self.notes_cards)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(10)
+        self.note_values: dict[str, SubtitleLabel] = {}
+        self.note_bars: dict[str, ProgressBar] = {}
+        for index, (key, title) in enumerate((('energy', '电量'), ('engagement', '今日活跃度'),
+                                            ('bounty_commission', '悬赏委托'), ('weekly_task', '每周任务'),
+                                            ('survey_points', '调查点数'), ('daily', '街区日常'))):
+            card = RemielleCard(self.notes_cards)
+            column = QVBoxLayout(card)
+            column.setContentsMargins(14, 12, 14, 12)
+            column.setSpacing(6)
+            column.addWidget(CaptionLabel(title, card))
+            value = SubtitleLabel('—', card)
+            value.setWordWrap(True)
+            value.setTextFormat(Qt.TextFormat.PlainText)
+            self.note_values[key] = value
+            column.addWidget(value)
+            bar = ProgressBar(card)
+            bar.setFixedHeight(4)
+            self.note_bars[key] = bar
+            column.addWidget(bar)
+            grid.addWidget(card, index // 2, index % 2)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        layout.addWidget(self.notes_cards)
+        self.notes_source: CaptionLabel = CaptionLabel(self)
+        self.notes_source.setWordWrap(True)
+        layout.addWidget(self.notes_source)
         self.notes_label: BodyLabel = BodyLabel(self)
         self.notes_label.setWordWrap(True)
         self.notes_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -100,6 +134,10 @@ class MiyoushePanel(QWidget):
         self.setStyleSheet(f'QWidget#miyoushePanel {{ background: {palette.panel_top}; border-radius: 14px; }}'
                            f'QFrame#miyousheQR {{ background: white; border: 1px solid {palette.edge}; border-radius: 12px; }}')
         self.qr_label.setStyleSheet('color: #625b70; background: white; border: none;')
+        self.notes_source.setTextColor(palette.muted, palette.muted)
+        for key, value in self.note_values.items():
+            value.setTextColor(palette.text, palette.text)
+            self.note_bars[key].setCustomBarColor(palette.violet, palette.violet)
 
     def _set_qr(self, url: str) -> None:
         if url == self._qr_url:
@@ -146,7 +184,26 @@ class MiyoushePanel(QWidget):
         self.refresh_button.setEnabled(not controller.busy and bool(selected) and controller.snapshot.get('state') != 'expired')
         self.logout_button.setVisible(controller.snapshot.get('state') not in {'not_logged_in'})
         self.notes_label.setText(self._notes_text())
-        self.notes_label.setVisible(bool(roles))
+        self.notes_label.setVisible(bool(roles) and not controller.notes)
+        self.notes_cards.setVisible(bool(roles) and bool(controller.notes))
+        self.notes_source.setVisible(bool(roles) and bool(controller.notes))
+        self.notes_source.setText(f'米游社接口快照 · {controller.notes.get("observed_at", "查询时间未知")}')
+        for key, label in self.note_values.items():
+            value = controller.notes.get(key)
+            bar = self.note_bars[key]
+            if isinstance(value, dict):
+                label.setText(f'{value["current"]} / {value["maximum"]}')
+                maximum = value['maximum']
+                bar.setVisible(maximum > 0)
+                bar.setValue(max(0, min(100, round(value['current'] / maximum * 100))) if maximum else 0)
+            else:
+                label.setText('暂无数据')
+                bar.hide()
+        if controller.notes:
+            scratch = {'done': '刮刮卡已刮', 'pending': '刮刮卡未刮'}.get(controller.notes.get('scratch_card'), '刮刮卡未知')
+            store = {'revenue_available': '录像店可领收益', 'open': '录像店营业中', 'closed': '录像店未营业'}.get(
+                controller.notes.get('video_store'), '录像店未知')
+            self.note_values['daily'].setText(f'{scratch}\n{store}')
 
     def _notes_text(self) -> str:
         notes = self.controller.notes

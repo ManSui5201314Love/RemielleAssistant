@@ -12,6 +12,7 @@ from qfluentwidgets import (
     FluentIcon,
     HyperlinkButton,
     PrimaryPushButton,
+    ProgressBar,
     PushButton,
     ScrollArea,
     SubtitleLabel,
@@ -37,6 +38,7 @@ from zzz_od.gui.widgets.remielle_theme import (
     LIGHT_PALETTE,
     RemielleIconBadge,
     SkinTone,
+    apply_control_skin,
     apply_primary_skin,
     tone_colors,
 )
@@ -66,6 +68,11 @@ class OverviewStat(RemielleCard):
         self.note.setTextColor(LIGHT_PALETTE.muted, DARK_PALETTE.muted)
         self.note.setWordWrap(True)
         layout.addWidget(self.value)
+        self.progress: ProgressBar = ProgressBar(self)
+        self.progress.setFixedHeight(4)
+        self.progress.setCustomBarColor(*tone_colors(tone))
+        self.progress.hide()
+        layout.addWidget(self.progress)
         layout.addWidget(self.note)
         self.setMinimumWidth(120)
 
@@ -95,26 +102,26 @@ class RemielleHomeInterface(BaseInterface):
         qconfig.themeChangedFinished.connect(self._refresh_theme)
         self._refresh_theme()
         layout = QVBoxLayout(self.view)
-        layout.setContentsMargins(20, 18, 20, 24)
+        layout.setContentsMargins(28, 24, 28, 28)
         layout.setSpacing(16)
 
-        # CG 只由窗口背景绘制，欢迎卡透出同一张底图，避免重复的人物构图。
+        # 欢迎区只有一个原版 GIF，装饰轨道由卡片绘制。
         hero = RemielleCard(self.view, hero=True)
         hero_layout = QHBoxLayout(hero)
-        hero_layout.setContentsMargins(24, 16, 16, 16)
+        hero_layout.setContentsMargins(28, 14, 20, 14)
         text = QVBoxLayout()
         text.setSpacing(10)
         text.addStretch(1)
         self.status_label: CaptionLabel = CaptionLabel('正在读取运行状态', hero)
         self.status_label.setTextColor(*tone_colors('rose'))
         text.addWidget(self.status_label)
-        title = TitleLabel('蕾米埃尔小助手', hero)
-        title.setTextColor(LIGHT_PALETTE.text, DARK_PALETTE.text)
-        text.addWidget(title)
+        self.greeting: TitleLabel = TitleLabel('', hero)
+        self.greeting.setTextColor(LIGHT_PALETTE.text, DARK_PALETTE.text)
+        text.addWidget(self.greeting)
         description = BodyLabel('把日常交给我，留些时间给喜欢的事。', hero)
         description.setWordWrap(True)
         text.addWidget(description)
-        self.start_button: PrimaryPushButton = PrimaryPushButton(text='开始运行', parent=hero, icon=FluentIcon.PLAY)
+        self.start_button: PrimaryPushButton = PrimaryPushButton(text='开始完整运行', parent=hero, icon=FluentIcon.PLAY)
         apply_primary_skin(self.start_button)
         self.start_button.clicked.connect(self._start_one_dragon)
         links = QHBoxLayout()
@@ -125,12 +132,9 @@ class RemielleHomeInterface(BaseInterface):
             links.addWidget(button)
         links.addStretch(1)
         text.addLayout(links)
-        credit = HyperlinkButton('https://www.taptap.cn/moment/829776654774569802?group_id=330333',
-                                 'Q 版形象：绝区零官方表情包', hero)
-        text.addWidget(credit, 0, Qt.AlignmentFlag.AlignLeft)
         text.addStretch(1)
         hero_layout.addLayout(text, 1)
-        self.mascot: RemielleMascot = RemielleMascot(hero)
+        self.mascot: RemielleMascot = RemielleMascot(hero, size=212)
         hero_layout.addWidget(self.mascot)
         layout.addWidget(hero)
 
@@ -187,8 +191,12 @@ class RemielleHomeInterface(BaseInterface):
         self.bottom.addWidget(self.plan_card, 1, Qt.AlignmentFlag.AlignTop)
         self.bottom.addWidget(self.side, 0)
         layout.addLayout(self.bottom)
+        credit = HyperlinkButton('https://www.taptap.cn/moment/829776654774569802?group_id=330333',
+                                 '形象素材：绝区零官方表情包', self.view)
+        layout.addWidget(credit, 0, Qt.AlignmentFlag.AlignRight)
         layout.addStretch(1)
         self._apply_layout(1000)
+        apply_control_skin(self.view)
 
     def _card(self, title: str) -> tuple[RemielleCard, QVBoxLayout]:
         card = RemielleCard(self.view)
@@ -224,7 +232,7 @@ class RemielleHomeInterface(BaseInterface):
             return
         self._wide = wide
         columns = 4 if wide else 2
-        for index, card in enumerate(self.stats):
+        for index, card in enumerate([self.stats[i] for i in (2, 1, 0, 3)]):
             self.stats_grid.removeWidget(card)
             self.stats_grid.addWidget(card, index // columns, index % columns)
         for column in range(4):
@@ -278,6 +286,9 @@ class RemielleHomeInterface(BaseInterface):
     def refresh_status(self) -> None:
         """只读取记录，不调用会重置任务或电量快照的检查方法。"""
         run = self.ctx.run_context
+        hour = datetime.now().hour
+        greeting = '早上好' if 5 <= hour < 11 else ('下午好' if 11 <= hour < 18 else '晚上好')
+        self.greeting.setText(f'{greeting}，好好市民。')
         instance = self.ctx.one_dragon_config.current_active_instance
         self.stats[0].value.setText(instance.name if instance is not None else '尚未选择')
         self.stats[0].note.setText('当前配置与任务记录所属账号')
@@ -295,16 +306,20 @@ class RemielleHomeInterface(BaseInterface):
                 self.weekly_text.clear()
                 self.stats[1].value.setText('不可用')
                 self.stats[1].note.setText('无法读取当前账号的任务记录')
+                self.stats[1].progress.hide()
                 self.last_text.setText('记录暂不可用')
             try:
                 charge = run.get_run_record('charge_plan', self.ctx.current_instance_idx)
                 estimated = charge.get_estimated_charge_power() if charge is not None else -1
                 self.stats[2].value.setText(f'约 {estimated} / 240' if estimated >= 0 else '未知')
+                self.stats[2].progress.setVisible(estimated >= 0)
+                self.stats[2].progress.setValue(max(0, min(100, round(estimated / 240 * 100))))
                 self.stats[2].note.setText('根据上次识别记录与自然恢复估算' if estimated >= 0 else '运行体力计划后获得记录')
             except Exception as error:
                 errors.append(f'电量记录：{error}')
                 self.stats[2].value.setText('不可用')
                 self.stats[2].note.setText('无法读取上次电量记录')
+                self.stats[2].progress.hide()
             try:
                 issues = check_pre_flight(self.ctx)
                 self.checks_text.setText('\n\n'.join(issue[0] for issue in issues) if issues else '基础配置已就绪')
@@ -327,6 +342,7 @@ class RemielleHomeInterface(BaseInterface):
             for index in (1, 2):
                 self.stats[index].value.setText('—')
                 self.stats[index].note.setText('正在初始化')
+                self.stats[index].progress.hide()
         try:
             controller = getattr(self.main_window, 'schedule_controller', None)
             summary = controller.overview_summary() if controller is not None else {}
@@ -379,6 +395,8 @@ class RemielleHomeInterface(BaseInterface):
                                 '还没有启用任务。前往「任务」开启需要的项目。'))
         self.weekly_text.setText(f'周常进度  {weekly_done} / {weekly_total}' if weekly_total else '当前未启用有周常记录的任务')
         self.stats[1].value.setText(f'{daily_done} / {daily_total}')
+        self.stats[1].progress.setVisible(daily_total > 0 and not errors)
+        self.stats[1].progress.setValue(round(daily_done / daily_total * 100) if daily_total else 0)
         self.stats[1].note.setText('已启用且有每日记录的任务；不代表游戏活跃度')
         self.last_text.setText(f'{latest[1]} · {latest[2]}\n{datetime.fromtimestamp(latest[0]):%m-%d %H:%M}'
                                if latest else '暂无运行记录')

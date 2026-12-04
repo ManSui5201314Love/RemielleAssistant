@@ -46,7 +46,8 @@ from one_dragon.base.config.schedule_config import ScheduleTask
 from one_dragon.base.operation.application.application_const import ONE_DRAGON_APP_ID
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.gui.widgets.remielle_card import RemielleCard
-from zzz_od.gui.widgets.remielle_theme import apply_primary_skin
+from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
+from zzz_od.gui.widgets.remielle_theme import apply_control_skin, apply_primary_skin
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
@@ -158,6 +159,7 @@ class ScheduleEditor(MessageBoxBase):
                 self.account_combo.setCurrentIndex(self.account_combo.findData(active.idx))
         self._update_repeat()
         self._apply_editor_theme()
+        apply_control_skin(self)
         qconfig.themeChanged.connect(self._apply_editor_theme)
 
     def _apply_editor_theme(self) -> None:
@@ -303,6 +305,7 @@ class ScheduleTaskCard(RemielleCard):
         self.buttons['取消排队'] = cancel_button
         self.search_text: str = ''
         self.refresh_state()
+        apply_control_skin(self)
 
     def _show_more_menu(self) -> None:
         self.more_menu.exec(self.more_button.mapToGlobal(self.more_button.rect().bottomLeft()))
@@ -362,15 +365,14 @@ class ScheduleInterface(BaseInterface):
         content.setObjectName('schedule_content')
         content.setStyleSheet('#schedule_content { background: transparent; }')
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(14)
-        heading = QHBoxLayout()
-        heading.addWidget(TitleLabel('定时计划', content), 1)
+        layout.setContentsMargins(28, 24, 28, 28)
+        layout.setSpacing(16)
+        heading = RemiellePageHeader('定时计划', '把时间安排好，剩下的交给我。', 'SCHEDULE', content)
         self.new_button: PrimaryPushButton = PrimaryPushButton('新建计划', content, FluentIcon.ADD)
         apply_primary_skin(self.new_button)
         self.new_button.clicked.connect(lambda: self.open_editor())
-        heading.addWidget(self.new_button)
-        layout.addLayout(heading)
+        heading.add_action(self.new_button)
+        layout.addWidget(heading)
         explanation = CaptionLabel('按电脑本地时间执行。请保持助手开启，错过的时段不会补跑。', content)
         explanation.setWordWrap(True)
         layout.addWidget(explanation)

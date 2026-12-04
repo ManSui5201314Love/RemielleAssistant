@@ -9,10 +9,15 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QWidget
 from qfluentwidgets import (
+    CheckBox,
     FluentIcon,
+    HyperlinkButton,
+    ListWidget,
+    Pivot,
     PrimaryPushButton,
     PushButton,
     SettingCard,
+    SwitchButton,
     isDarkTheme,
     qconfig,
     setCustomStyleSheet,
@@ -40,16 +45,16 @@ class RemiellePalette:
 
 
 LIGHT_PALETTE = RemiellePalette(
-    canvas='#f2edf8', panel_top='#fffaff', panel_bottom='#efedf9',
-    hero_top='#fff5fc', hero_bottom='#e3e9fa', edge='#c6b3da',
-    text='#352c48', muted='#756780', violet='#7a56a7', rose='#b75986',
-    aqua='#397b85', gold='#8d6e3c',
+    canvas='#f5f5fa', panel_top='#ffffff', panel_bottom='#fbfaff',
+    hero_top='#f9eef7', hero_bottom='#e9edfb', edge='#e2dfea',
+    text='#292735', muted='#797586', violet='#8164b5', rose='#bd648e',
+    aqua='#438b95', gold='#a27b42',
 )
 DARK_PALETTE = RemiellePalette(
-    canvas='#1c192b', panel_top='#353049', panel_bottom='#26293f',
-    hero_top='#442e4f', hero_bottom='#242f4b', edge='#8f78b8',
-    text='#f4ecff', muted='#c5b9d6', violet='#c6b1f3', rose='#eca8c9',
-    aqua='#91ced2', gold='#e0c18f',
+    canvas='#181923', panel_top='#242530', panel_bottom='#222430',
+    hero_top='#35283d', hero_bottom='#272e43', edge='#3c3c4b',
+    text='#efeef5', muted='#a5a2b4', violet='#bc9be5', rose='#e9a5c4',
+    aqua='#83bbc1', gold='#d5ba88',
 )
 
 
@@ -73,8 +78,8 @@ def apply_primary_skin(button: PrimaryPushButton) -> None:
     for dark in (False, True):
         palette = skin_palette(dark)
         foreground = '#261d37' if dark else '#ffffff'
-        normal, hover, pressed = ('#c6b1f3', '#d7c5ff', '#b49cde') if dark else (
-            '#8060ac', '#9271bd', '#6d4e98')
+        normal, hover, pressed = ('#bc9be5', '#d0b2ef', '#ac88d6') if dark else (
+            '#8164b5', '#9275c4', '#7053a4')
         styles.append(f'''
             PrimaryPushButton {{
                 background: {normal}; color: {foreground};
@@ -98,23 +103,45 @@ def apply_entry_skin(button: PushButton) -> None:
         palette = skin_palette(dark)
         styles.append(f'''
             PushButton {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                    stop:0 {palette.panel_top}, stop:1 {palette.panel_bottom});
-                border: 1px solid {'#675677' if dark else '#d6c7e2'};
+                background: {palette.panel_top};
+                border: 1px solid {palette.edge};
                 border-radius: 12px;
             }}
             PushButton:hover {{
-                background: {'#413854' if dark else '#f7eafb'};
+                background: {'#30303f' if dark else '#f7f4fb'};
                 border-color: {palette.violet};
             }}
-            PushButton:pressed {{ background: {'#332a46' if dark else '#e9dcf3'}; }}
+            PushButton:pressed {{ background: {'#393246' if dark else '#ebe4f5'}; }}
             PushButton:focus {{ border-color: {palette.violet}; }}
         ''')
     setCustomStyleSheet(button, styles[0], styles[1])
 
 
+def apply_control_skin(root: QWidget) -> None:
+    """使用控件公开的主题接口，不改全局主题配置或控件行为。"""
+    for control in [root, *root.findChildren(QWidget)]:
+        if control.property('remielleControlSkin'):
+            continue
+        if isinstance(control, PrimaryPushButton):
+            apply_primary_skin(control)
+        elif isinstance(control, SwitchButton):
+            control.setCheckedIndicatorColor(LIGHT_PALETTE.violet, DARK_PALETTE.violet)
+        elif isinstance(control, CheckBox | ListWidget):
+            control.setCheckedColor(LIGHT_PALETTE.violet, DARK_PALETTE.violet)
+        elif isinstance(control, Pivot):
+            control.setIndicatorColor(LIGHT_PALETTE.violet, DARK_PALETTE.violet)
+        elif isinstance(control, HyperlinkButton):
+            setCustomStyleSheet(control,
+                                f'HyperlinkButton {{ color: {LIGHT_PALETTE.violet}; }}',
+                                f'HyperlinkButton {{ color: {DARK_PALETTE.violet}; }}')
+        else:
+            continue
+        control.setProperty('remielleControlSkin', True)
+
+
 def apply_settings_skin(root: QWidget) -> None:
     """为现有设置卡绘制产品材质，不替换控件、信号或配置适配器。"""
+    apply_control_skin(root)
     for card in root.findChildren(SettingCard):
         # 展开组已经去掉子卡边框，保留它的原有绘制约定。
         if 'paintEvent' in card.__dict__:
@@ -125,10 +152,10 @@ def apply_settings_skin(root: QWidget) -> None:
             painter = QPainter(target)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             gradient = QLinearGradient(0, 0, target.width(), target.height())
-            gradient.setColorAt(0, translucent(palette.panel_top, 238))
-            gradient.setColorAt(1, translucent(palette.panel_bottom, 222))
+            gradient.setColorAt(0, QColor(palette.panel_top))
+            gradient.setColorAt(1, QColor(palette.panel_bottom))
             painter.setBrush(gradient)
-            painter.setPen(QPen(translucent(palette.edge, 96), 1))
+            painter.setPen(QPen(QColor(palette.edge), 1))
             painter.drawRoundedRect(QRectF(target.rect()).adjusted(1, 1, -1, -1), 9, 9)
 
         card.paintEvent = paint

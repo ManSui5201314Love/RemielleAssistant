@@ -1,4 +1,4 @@
-"""主窗口共用官方 CG 底图，随深浅主题切换。"""
+"""主窗口的低对比环境光与 CG 纹理；正文卡片保持清晰。"""
 
 from __future__ import annotations
 
@@ -65,7 +65,10 @@ class RemielleBackground(QWidget):
             scale = max(self.width() / cover.width(), self.height() / cover.height())
             source_w, source_h = self.width() / scale, self.height() / scale
             source = QRectF(cover.width() - source_w, (cover.height() - source_h) / 2, source_w, source_h)
+            # 人物只在欢迎卡出现一次，背景保留极淡的原图色彩和纹理。
+            painter.setOpacity(0.04 if dark else 0.025)
             painter.drawPixmap(QRectF(self.rect()), cover, source)
+            painter.setOpacity(1)
         # 文字区域较厚，人物一侧较透；底部渐变避免长页面出现生硬接缝。
         veil = QLinearGradient(0, 0, self.width(), self.height() * 0.2)
         near, far = (225, 148) if dark else (218, 112)
@@ -79,9 +82,9 @@ class RemielleBackground(QWidget):
         painter.fillRect(self.rect(), fade)
         # 静态柔光与 CG 共用背景层，不给每张卡片重复加载图片或添加模糊特效。
         for x, y, tone, alpha in (
-            (0.1, 0.06, 'rose', 40 if dark else 47),
-            (0.88, 0.16, 'violet', 28 if dark else 39),
-            (0.62, 0.95, 'aqua', 27 if dark else 34),
+            (0.1, 0.06, 'rose', 12 if dark else 16),
+            (0.88, 0.16, 'violet', 12 if dark else 16),
+            (0.62, 0.95, 'aqua', 8 if dark else 9),
         ):
             glow = QRadialGradient(QPointF(self.width() * x, self.height() * y), self.width() * 0.66)
             color = getattr(palette, tone)

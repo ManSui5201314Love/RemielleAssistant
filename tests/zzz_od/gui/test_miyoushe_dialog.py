@@ -87,6 +87,17 @@ def test_role_selection_notes_error_and_logout(panel):
     controller.changed.emit()
     assert '180 / 240' in widget.notes_label.text()
     assert '200 / 400' in widget.notes_label.text()
+    assert widget.note_values['energy'].text() == '180 / 240'
+    assert widget.note_bars['energy'].value() == 75
+    assert not widget.notes_cards.isHidden()
+    assert widget.note_values['weekly_task'].text() == '暂无数据'
+    assert widget.note_bars['weekly_task'].isHidden()
+    controller.notes['energy'] = {'current': 300, 'maximum': 240}
+    controller.changed.emit()
+    assert widget.note_bars['energy'].value() == 100
+    controller.notes['energy'] = {'current': 0, 'maximum': 0}
+    controller.changed.emit()
+    assert widget.note_bars['energy'].isHidden()
     controller.state, controller.status_text = 'verification', '请在米游社 App 完成安全验证'
     controller.changed.emit()
     assert '安全验证' in widget.status_label.text()
@@ -94,6 +105,8 @@ def test_role_selection_notes_error_and_logout(panel):
     assert service.snapshot(1)['state'] == 'not_logged_in'
     assert widget.role_combo.isHidden()
     assert '180' not in widget.notes_label.text()
+    assert widget.notes_cards.isHidden()
+    assert widget.note_values['energy'].text() == '暂无数据'
 
 
 def test_close_cancels_active_scan_and_account_change_clears_qr(panel):

@@ -195,7 +195,6 @@ try:
 
             self.chat_controller = ChatController(self.ctx, self.schedule_controller, self)
             self.chat_interface = RemielleChatInterface(self.chat_controller, self)
-            self.add_sub_interface(self.chat_interface)
 
             from zzz_od.gui.view.tasks.remielle_tasks_navigator import (
                 RemielleTasksNavigator,
@@ -216,6 +215,7 @@ try:
             from zzz_od.gui.view.remielle_tools_interface import RemielleToolsInterface
             self.tools_interface = RemielleToolsInterface(self.ctx, parent=self)
             self.add_sub_interface(self.tools_interface)
+            self.add_sub_interface(self.chat_interface)
 
             # 游戏助手
             from zzz_od.gui.view.game_assistant.game_assistant_interface import (
@@ -274,7 +274,7 @@ try:
             from zzz_od.gui.view.accounts.app_accounts_interface import (
                 AccountsInterface,
             )
-            self._add_auxiliary_interface(AccountsInterface(self.ctx, parent=self, miyoushe=self.chat_controller.miyoushe))
+            self.add_sub_interface(AccountsInterface(self.ctx, parent=self, miyoushe=self.chat_controller.miyoushe))
 
             # 设置
             from zzz_od.gui.view.setting.app_setting_interface import (

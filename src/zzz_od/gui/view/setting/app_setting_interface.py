@@ -11,16 +11,18 @@ from qfluentwidgets import (
     SearchLineEdit,
     SettingCard,
     SettingCardGroup,
-    SubtitleLabel,
 )
 
-from one_dragon_qt.view.setting.setting_custom_interface import SettingCustomInterface
 from one_dragon_qt.view.setting.setting_env_interface import SettingEnvInterface
 from one_dragon_qt.view.setting.setting_push_interface import SettingPushInterface
 from one_dragon_qt.widgets.pivot_navi_interface import PivotNavigatorInterface
 from zzz_od.context.zzz_context import ZContext
+from zzz_od.gui.view.setting.remielle_appearance_interface import (
+    RemielleAppearanceInterface,
+)
 from zzz_od.gui.view.setting.setting_game_interface import SettingGameInterface
 from zzz_od.gui.widgets.remielle_card import RemielleCard
+from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
 from zzz_od.gui.widgets.remielle_theme import apply_settings_skin, tone_colors
 
 
@@ -34,18 +36,17 @@ class AppSettingInterface(PivotNavigatorInterface):
         super().__init__('app_setting_interface', '设置', FluentIcon.SETTING, parent)
         self.pivot.hide()
         self.v_box_layout.removeWidget(self.stacked_widget)
-        self.v_box_layout.setContentsMargins(20, 16, 16, 10)
-        self.v_box_layout.setSpacing(12)
-        heading = QHBoxLayout()
-        self.page_title: SubtitleLabel = SubtitleLabel('偏好设置', self)
-        heading.addWidget(self.page_title)
-        heading.addStretch(1)
+        self.v_box_layout.setContentsMargins(28, 24, 20, 16)
+        self.v_box_layout.setSpacing(16)
+        heading = RemiellePageHeader('设置', '按照你的习惯，安排这个小小的会客室。', 'SETTINGS', self)
+        self.page_title = heading.title
         self.search: SearchLineEdit = SearchLineEdit(self)
         self.search.setPlaceholderText('搜索当前分类的设置')
-        self.search.setFixedWidth(240)
+        self.search.setMaximumWidth(240)
+        self.search.setMinimumWidth(180)
         self.search.textChanged.connect(self._filter_settings)
-        heading.addWidget(self.search)
-        self.v_box_layout.addLayout(heading)
+        heading.add_action(self.search)
+        self.v_box_layout.addWidget(heading)
         self.description: BodyLabel = BodyLabel('', self)
         self.description.setWordWrap(True)
         self.description.setTextColor(*tone_colors('violet'))
@@ -56,7 +57,7 @@ class AppSettingInterface(PivotNavigatorInterface):
         body = QHBoxLayout()
         body.setSpacing(12)
         self.sidebar: RemielleCard = RemielleCard(self)
-        self.sidebar.setFixedWidth(158)
+        self.sidebar.setFixedWidth(170)
         sidebar_layout = QVBoxLayout(self.sidebar)
         sidebar_layout.setContentsMargins(8, 14, 8, 12)
         sidebar_layout.addWidget(CaptionLabel('设置分类', self.sidebar))
@@ -75,7 +76,7 @@ class AppSettingInterface(PivotNavigatorInterface):
 
     def create_sub_interface(self) -> None:
         for page in (SettingGameInterface(self.ctx), SettingEnvInterface(self.ctx),
-                     SettingPushInterface(self.ctx), SettingCustomInterface(self.ctx)):
+                     SettingPushInterface(self.ctx), RemielleAppearanceInterface(self.ctx)):
             self.add_sub_interface(page)
 
     def _restore_filter(self) -> None:
@@ -88,6 +89,7 @@ class AppSettingInterface(PivotNavigatorInterface):
 
     def _page_changed(self, index: int) -> None:
         self._restore_filter()
+        apply_settings_skin(self.sidebar)
         self.categories.blockSignals(True)
         self.categories.setCurrentRow(index)
         self.categories.blockSignals(False)
