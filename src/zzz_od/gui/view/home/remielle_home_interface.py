@@ -107,7 +107,8 @@ class RemielleHomeInterface(BaseInterface):
 
         heading = QHBoxLayout()
         heading.addWidget(TitleLabel('总览', self.view), 1)
-        today = CaptionLabel(datetime.now().strftime('%m 月 %d 日'), self.view)
+        current_date = datetime.now()
+        today = CaptionLabel(f'{current_date.month:02d} 月 {current_date.day:02d} 日', self.view)
         heading.addWidget(today)
         layout.addLayout(heading)
 

@@ -1,6 +1,7 @@
 import os
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+import pytest
 from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QApplication
 
@@ -98,15 +99,25 @@ def test_save_failure_preserves_file_and_reports(tmp_path, monkeypatch):
     app.processEvents()
 
 
-def test_reopen_starts_movie(tmp_path):
+@pytest.mark.parametrize('reduced_motion', [False, True])
+def test_reopen_respects_system_motion_preference(tmp_path, monkeypatch, reduced_motion):
     from PySide6.QtGui import QMovie
+
+    from zzz_od.gui.widgets import remielle_mascot
+
+    monkeypatch.setattr(remielle_mascot, 'reduce_motion', lambda: reduced_motion)
     app = QApplication.instance() or QApplication([])
     manager = DesktopPetManager(config_path=tmp_path / 'pet.json')
     manager.show_pet()
     manager.pet.close()
     manager.show_pet()
     app.processEvents()
-    assert manager.pet.mascot._movie.state() == QMovie.MovieState.Running
+    movie = manager.pet.mascot._movie
+    if reduced_motion:
+        assert movie.state() != QMovie.MovieState.Running
+        assert not movie.currentPixmap().isNull()
+    else:
+        assert movie.state() == QMovie.MovieState.Running
     manager.shutdown()
 
 def test_read_failure_reports_after_connection(tmp_path):

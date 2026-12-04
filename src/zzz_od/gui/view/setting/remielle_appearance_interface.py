@@ -1,6 +1,7 @@
 """复用外观设置及配置适配器，给较复杂的设置项留出独立操作行。"""
 
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import SettingCardGroup
 
 from one_dragon_qt.view.setting.setting_custom_interface import SettingCustomInterface
@@ -8,6 +9,12 @@ from one_dragon_qt.view.setting.setting_custom_interface import SettingCustomInt
 
 class RemielleAppearanceInterface(SettingCustomInterface):
     """密码校验与保存仍由原设置卡处理，只调整布局。"""
+
+    def get_content_widget(self) -> QWidget:
+        content = super().get_content_widget()
+        self.help_opt.contentLabel.setWordWrap(True)
+        self.help_opt.vBoxLayout.setAlignment(self.help_opt.contentLabel, Qt.AlignmentFlag.AlignVCenter)
+        return content
 
     def _init_basic_group(self) -> SettingCardGroup:
         group = super()._init_basic_group()
@@ -23,6 +30,8 @@ class RemielleAppearanceInterface(SettingCustomInterface):
             top.addLayout(card.vBoxLayout, 1)
             top.addWidget(card.btn)
             card.contentLabel.setWordWrap(True)
+            # 说明占满文字列，避免左对齐布局压窄后换行却没有足够高度。
+            card.vBoxLayout.setAlignment(card.contentLabel, Qt.AlignmentFlag.AlignVCenter)
             bottom = QHBoxLayout()
             bottom.setSpacing(12)
             card.password.setMinimumWidth(100)

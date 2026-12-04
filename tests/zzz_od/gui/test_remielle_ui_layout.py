@@ -22,7 +22,7 @@ from zzz_od.gui.view.setting.remielle_appearance_interface import (
 )
 from zzz_od.gui.widgets.chat_prompt_card import ChatPromptDeck
 from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
-from zzz_od.gui.widgets.remielle_theme import apply_control_skin
+from zzz_od.gui.widgets.remielle_theme import apply_control_skin, apply_settings_skin
 
 
 @pytest.fixture
@@ -66,10 +66,16 @@ def test_prompt_cards_keep_selection_and_reflow_on_narrow_width(app):
 def test_appearance_password_controls_fit_and_retain_validation(app, monkeypatch):
     page = RemielleAppearanceInterface(Mock())
     page._init_layout()
+    apply_settings_skin(page)
     page.resize(450, 700)
     page.show()
     app.processEvents()
+    help_label = page.help_opt.contentLabel
+    assert help_label.height() >= help_label.heightForWidth(help_label.width())
     for card in (page.theme_color_mode_opt, page.custom_banner_opt):
+        label = card.contentLabel
+        if label.isVisible():
+            assert label.height() >= label.heightForWidth(label.width())
         assert card.password.mapTo(card, card.password.rect().topLeft()).y() > card.titleLabel.y()
         for control in (card.password, card.toggle_button, card.extra_btn, card.btn):
             bounds = control.rect().translated(control.mapTo(card, control.rect().topLeft()))

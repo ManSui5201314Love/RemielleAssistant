@@ -1,4 +1,5 @@
 """总览真实记录汇总与启动保护的离线 Qt 回归测试。"""
+import locale
 import os
 from datetime import datetime
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QStackedWidget, QWidget
-from qfluentwidgets import Theme, qconfig, setTheme
+from qfluentwidgets import CaptionLabel, Theme, qconfig, setTheme
 
 from one_dragon.base.operation.application_run_record import AppRunRecordPeriod
 from zzz_od.gui.view.home import remielle_home_interface as home
@@ -63,6 +64,27 @@ def test_daily_count_excludes_weekly_and_disabled_and_unknown_charge(page):
     assert '禁用任务' not in page.plan_text.text()
     assert page.stats[3].note.text() == '早间计划'
     assert '每周任务' in page.last_text.text()
+
+
+@pytest.mark.parametrize(('moment', 'expected'), [
+    (datetime(2026, 1, 2, 12), '01 月 02 日'),
+    (datetime(2026, 12, 31, 12), '12 月 31 日'),
+])
+def test_home_date_works_under_ascii_system_locale(app, request, monkeypatch, moment, expected):
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment
+
+    monkeypatch.setattr(home, 'datetime', FixedDatetime)
+    previous = locale.setlocale(locale.LC_ALL)
+    try:
+        # 英文 Windows 的格式字符串不能包含系统代码页无法编码的汉字。
+        locale.setlocale(locale.LC_ALL, 'C')
+        widget = request.getfixturevalue('page')
+        assert expected in [label.text() for label in widget.view.findChildren(CaptionLabel)]
+    finally:
+        locale.setlocale(locale.LC_ALL, previous)
 
 
 def test_theme_switch_keeps_real_rows_values_and_user_accent(page, app):
