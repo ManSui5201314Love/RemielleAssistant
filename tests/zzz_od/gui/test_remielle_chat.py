@@ -86,7 +86,8 @@ def test_settings_and_send_cancel(page) -> None:
     controller.busy = True
     controller.busy_changed.emit(True)
     assert not widget.send_button.isEnabled()
-    assert not widget.history_panel.isEnabled()
+    assert not widget.history_panel.list.isEnabled()
+    assert not widget.history_panel.new_button.isEnabled()
     assert not widget.settings_panel.isEnabled()
     assert not widget.api_panel.isEnabled()
     assert not widget.model_combo.isEnabled()

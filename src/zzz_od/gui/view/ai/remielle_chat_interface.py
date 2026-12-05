@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl, Slot
 from PySide6.QtGui import QDesktopServices, QResizeEvent
 from PySide6.QtWidgets import (
     QFrame,
@@ -72,7 +72,8 @@ class RemielleChatInterface(BaseInterface):
         self._drafts: dict[str, str] = {}
         self._conversation_key: str = ''
         self._account: int = getattr(controller, 'account_id', 0)
-        self._sidebar_manual: bool = False
+        self._compact_history_open: bool = False
+        self._wide_history_open: bool = True
         self.miyoushe_dialog: MiyousheDialog | None = None
         self._stream_timer: QTimer = QTimer(self)
         self._stream_timer.setSingleShot(True)
@@ -230,10 +231,11 @@ class RemielleChatInterface(BaseInterface):
         self.setup_button.clicked.connect(self._show_api)
         welcome.insertWidget(welcome.count() - 1, self.setup_button, 0, Qt.AlignmentFlag.AlignHCenter)
         self.settings_button.clicked.connect(self._show_settings)
-        self.new_button.clicked.connect(controller.new_conversation)
+        self.new_button.clicked.connect(self._new_conversation)
         self.delete_button.clicked.connect(self._delete_conversation)
         self.history_panel.selected.connect(self._select_conversation)
-        self.history_panel.new_requested.connect(controller.new_conversation)
+        self.history_panel.new_requested.connect(self._new_conversation)
+        self.history_panel.back_requested.connect(self._return_to_chat)
         self.save_button.clicked.connect(self._save_settings)
         self.save_key_button.clicked.connect(self._save_key)
         self.delete_key_button.clicked.connect(self._delete_key)
@@ -252,8 +254,8 @@ class RemielleChatInterface(BaseInterface):
         controller.activity.connect(self._activity)
         controller.error.connect(self._show_error)
         controller.busy_changed.connect(self._busy)
-        controller.approval_requested.connect(lambda _: self._approval())
-        controller.question_requested.connect(lambda _: self._question())
+        controller.approval_requested.connect(self._approval)
+        controller.question_requested.connect(self._question)
         controller.sources_changed.connect(self._sources)
         controller.tool_steps_changed.connect(self._tools)
         controller.diagrams_changed.connect(self._tools)
@@ -261,15 +263,37 @@ class RemielleChatInterface(BaseInterface):
         apply_control_skin(self)
         self._apply_theme()
         self.refresh()
+        self._sync_sidebar()
 
     def _toggle_sidebar(self) -> None:
-        self._sidebar_manual = True
-        self.history_panel.setVisible(self.history_panel.isHidden())
+        """分别保留窄窗历史页和宽窗侧栏的显示选择。"""
+        if self.width() < 920:
+            self._compact_history_open = not self._compact_history_open
+        else:
+            self._wide_history_open = not self._wide_history_open
+        self._sync_sidebar()
+
+    def _sync_sidebar(self) -> None:
+        """窄窗在历史和正文之间切换，宽窗保持并排布局。"""
+        compact = self.width() < 920
+        visible = self._compact_history_open if compact else self._wide_history_open
+        self.history_panel.set_compact(compact)
+        self.history_panel.setVisible(visible)
+        self.main.setVisible(not (compact and visible))
+        self.main.layout().setContentsMargins(0 if compact else 16, 0, 0, 0)
+
+    def _return_to_chat(self) -> None:
+        """离开窄窗历史页，不覆盖宽窗侧栏的显示选择。"""
+        if self.width() < 920:
+            self._compact_history_open = False
+            self._sync_sidebar()
+            if self.input.isVisible():
+                self.input.setFocus()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        if hasattr(self, 'history_panel') and not self._sidebar_manual:
-            self.history_panel.setVisible(self.width() >= 920)
+        if hasattr(self, 'composer'):
+            self._sync_sidebar()
 
     def _build_settings(self) -> None:
         self.settings_panel: ChatSettingsDialog = ChatSettingsDialog(self)
@@ -347,10 +371,10 @@ class RemielleChatInterface(BaseInterface):
             self.settings_panel.status.setText(text)
             self.settings_panel.status.show()
         if self.api_panel.isVisible():
-            self.key_status.setText(text)
+            self.api_panel.show_error(text)
 
     def _show_settings(self) -> None:
-        self.auto_approve_switch.setChecked(self.controller.settings['auto_approve'])
+        self.settings_panel.sync_auto_approve(self.controller.settings['auto_approve'], reset=True)
         self.settings_panel.status.hide()
         self.settings_panel.show()
         self.settings_panel.raise_()
@@ -413,8 +437,15 @@ class RemielleChatInterface(BaseInterface):
             self.controller.delete_conversation()
 
     def _select_conversation(self, value: str) -> None:
-        if value and value != self.controller.current_conversation_id and not self.controller.busy:
-            self.controller.select_conversation(value)
+        if value and not self.controller.busy:
+            if value != self.controller.current_conversation_id:
+                self.controller.select_conversation(value)
+            self._return_to_chat()
+
+    def _new_conversation(self) -> None:
+        if not self.controller.busy:
+            self.controller.new_conversation()
+            self._return_to_chat()
 
     def _approve(self, accepted: bool) -> None:
         pending = self.controller.pending_approval
@@ -423,6 +454,7 @@ class RemielleChatInterface(BaseInterface):
             self.reject_button.setEnabled(False)
             self.controller.approve(pending['id'], accepted)
 
+    @Slot()
     def _approval(self) -> None:
         pending = self.controller.pending_approval
         changed = self.approval_card.isHidden() and bool(pending)
@@ -434,11 +466,13 @@ class RemielleChatInterface(BaseInterface):
             self.reject_button.setEnabled(True)
         self._composer_visibility()
         if changed:
+            self._return_to_chat()
             self.history_stack.setCurrentWidget(self.transcript)
             self.transcript.reveal_interaction()
 
     def _busy(self, busy: bool) -> None:
-        for widget in (self.history_panel, self.new_button, self.settings_panel, self.settings_button,
+        self.history_panel.set_busy(busy)
+        for widget in (self.new_button, self.settings_panel, self.settings_button,
                        self.api_panel, self.api_button, self.model_combo, self.intensity_combo, self.web_search_switch):
             widget.setEnabled(not busy)
         if busy:
@@ -455,12 +489,14 @@ class RemielleChatInterface(BaseInterface):
         if not self.controller.answer_question(request_id, choice_id, text):
             self.question_card.retry_submission(request_id)
 
+    @Slot()
     def _question(self) -> None:
         pending = self.controller.pending_question
         changed = self.question_card.isHidden() and bool(pending)
         self.question_card.set_question(pending)
         self._composer_visibility()
         if changed:
+            self._return_to_chat()
             self.history_stack.setCurrentWidget(self.transcript)
             self.transcript.reveal_interaction()
 
@@ -515,6 +551,9 @@ class RemielleChatInterface(BaseInterface):
                 self._drafts[self._conversation_key] = self.input.toPlainText()
             elif account != self._account:
                 self._drafts.clear()
+                self.settings_panel.reject()
+                self.api_panel.reject()
+                self._return_to_chat()
             self.input.setPlainText(self._drafts.get(key, ''))
             self._account, self._conversation_key = account, key
         self._stream = self.controller.streaming_text
@@ -525,9 +564,8 @@ class RemielleChatInterface(BaseInterface):
             self.model_combo.setCurrentIndex(self.model_combo.findData(settings['model']))
             self.intensity_combo.setCurrentIndex(self.intensity_combo.findData(settings['intensity']))
             self.web_search_switch.setChecked(settings['web_search'])
-        self.auto_approve_switch.setChecked(settings['auto_approve'])
-        self.key_status.setText('密钥已保存在本机' if settings['has_key'] else '先保存 DeepSeek 密钥，即可开始对话')
-        self.delete_key_button.setEnabled(settings['has_key'])
+        self.settings_panel.sync_auto_approve(settings['auto_approve'])
+        self.api_panel.sync_saved_key(settings['has_key'])
         self.setup_button.setVisible(not settings['has_key'])
         model = {value: title for title, value in self.MODELS}[settings['model']]
         intensity = next(title.split(' · ')[0] for title, value in self.INTENSITIES if value == settings['intensity'])

@@ -21,6 +21,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtGui import QFont, QFontDatabase, QMovie
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -194,7 +195,14 @@ def main() -> None:
                 pet.resize(640, 660)
                 pet.show()
                 capture(f'pet-diagrams-{suffix}', pet)
+                pet.page.history_button.click()
+                capture(f'pet-history-{suffix}', pet)
+                assert pet.page.main.isHidden() and pet.page.history_panel.width() > 500
+                pet.page.history_panel.back_button.click()
+                assert pet.page.main.isVisible()
                 pet.close()
+                pet.deleteLater()
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 window.chat_controller.messages = []
                 window.chat_controller.current_conversation_id = ''
                 window.chat_controller.conversations = []
@@ -243,7 +251,8 @@ def main() -> None:
                     capture(f'chat-welcome-{width}-{suffix}')
             report = {'screenshots': len(sizes), 'sizes': sizes, 'errors': errors,
                       'isolated_config': True, 'original_gifs': window.overview_interface.mascot.pose_count,
-                      'controller_initialized': ctx.controller is not None, 'network_requests': 'not invoked by capture actions'}
+                      'controller_initialized': ctx.controller is not None, 'network_requests': 'not invoked by capture actions',
+                      'compact_history_checked': True, 'deleted_pet_callbacks_checked': True}
             (output / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
             window.ctx.signal.start_onedragon = False
             window._force_exit = True

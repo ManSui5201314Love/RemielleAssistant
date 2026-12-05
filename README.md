@@ -143,6 +143,19 @@
 
 讲队伍搭配或任务衔接时，回答可附带彩色讲解图，点选队员或步骤切换说明，图示随会话保存。图示只是讲解，不证明角色拥有情况、最优配队或任务完成，也不会因点击而运行游戏。设计参考 [ChatGPT Intelligent UI](https://help.openai.com/en/articles/20001598-intelligent-ui-in-chatgpt)，由本项目原生 Qt 组件呈现。
 
+<details>
+<summary>后续源码优化：桌宠历史与状态恢复</summary>
+
+窄窗打开历史时，先完整显示会话列表，选好后回到聊天；生成期间仍能返回。宽窗口继续并排显示。设置草稿、错误提示和历史阅读位置在刷新时保留，窗口销毁后的迟到回调也已修复。
+
+| 浅色历史页 | 深色历史页 |
+| :---: | :---: |
+| ![浅色桌宠历史](.github/image/remielle-chat-history-light.png) | ![深色桌宠历史](.github/image/remielle-chat-history-dark.png) |
+
+截图使用隔离的演示会话。**这部分只在当前源码提供，已发布的 0.32.0 安装附件保持原样。** 实现与验证见 [对话状态优化](docs/develop/zzz/remielle_chat_state_20261205.md)。
+
+</details>
+
 | 对话设置 | API 连接 |
 | :---: | :---: |
 | <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-chat-preferences-dark.png"><img src=".github/image/remielle-chat-preferences-light.png" alt="独立的自动同意工具调用设置"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-chat-api-dark.png"><img src=".github/image/remielle-chat-api-light.png" alt="独立的 DeepSeek 密钥连接设置"></picture> |

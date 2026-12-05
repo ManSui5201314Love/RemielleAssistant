@@ -438,6 +438,9 @@ class ChatTranscript(QScrollArea):
         self._anchor: tuple[int, int] | None = None
         self._restoring: bool = False
         self._updating: bool = False
+        self._restore_timer: QTimer = QTimer(self)
+        self._restore_timer.setSingleShot(True)
+        self._restore_timer.timeout.connect(self._restore_view)
 
     def set_messages(self, messages: list[dict[str, Any]], stream: str = '', *, identity: str = '',
                      live: dict[str, Any] | None = None) -> None:
@@ -475,7 +478,7 @@ class ChatTranscript(QScrollArea):
             self.items[index].set_message(message)
         self.older_button.setVisible(self._start > 0)
         self._updating = False
-        QTimer.singleShot(0, self._restore_view)
+        self._restore_timer.start(0)
 
     def toPlainText(self) -> str:
         """供选择复制和辅助技术使用的完整可见会话文本。"""
@@ -530,9 +533,9 @@ class ChatTranscript(QScrollArea):
         self._jump_visibility()
 
     def eventFilter(self, watched: QWidget, event: QEvent) -> bool:
-        if hasattr(self, '_anchor'):
+        if hasattr(self, '_restore_timer'):
             if watched == self.content and event.type() == QEvent.Type.LayoutRequest:
-                QTimer.singleShot(0, self._restore_view)
+                self._restore_timer.start(0)
             elif watched in (self.viewport(), self.verticalScrollBar()) and event.type() in (
                     QEvent.Type.Wheel, QEvent.Type.MouseButtonPress, QEvent.Type.KeyPress):
                 self._anchor = None

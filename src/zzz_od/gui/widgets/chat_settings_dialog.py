@@ -25,6 +25,7 @@ class ChatSettingsDialog(QDialog):
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
+        self._saved_auto_approve: bool | None = None
         self.setWindowTitle('对话设置 · 蕾米埃尔')
         self.setWindowModality(Qt.WindowModality.WindowModal)
         self.setMinimumWidth(480)
@@ -63,6 +64,12 @@ class ChatSettingsDialog(QDialog):
         apply_control_skin(self)
         self.apply_theme()
 
+    def sync_auto_approve(self, value: bool, *, reset: bool = False) -> None:
+        """同值刷新保留编辑草稿；另一视图真正保存新值时才同步。"""
+        if reset or self.isHidden() or self._saved_auto_approve != value:
+            self.auto_approve_switch.setChecked(value)
+        self._saved_auto_approve = value
+
     def apply_theme(self) -> None:
         palette = skin_palette()
         self.setStyleSheet(f'QDialog {{ background: {palette.panel_top}; }}')
@@ -75,6 +82,8 @@ class ChatApiConnectionDialog(QDialog):
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
+        self._has_saved_key: bool | None = None
+        self._status_is_error: bool = False
         self.setWindowTitle('API 连接 · 蕾米埃尔')
         self.setWindowModality(Qt.WindowModality.WindowModal)
         self.setMinimumWidth(480)
@@ -113,5 +122,22 @@ class ChatApiConnectionDialog(QDialog):
         self.apply_theme()
 
     def apply_theme(self) -> None:
-        self.setStyleSheet(f'QDialog {{ background: {skin_palette().panel_top}; }}')
+        palette = skin_palette()
+        self.setStyleSheet(f'QDialog {{ background: {palette.panel_top}; }}')
+        color = palette.error if self._status_is_error else palette.muted
+        self.key_status.setTextColor(color, color)
         apply_primary_skin(self.save_button)
+
+    def sync_saved_key(self, has_key: bool) -> None:
+        """一般刷新不覆盖可见错误；凭证有无改变或重新打开才恢复提示。"""
+        if self.isHidden() or self._has_saved_key != has_key:
+            self._status_is_error = False
+            self.key_status.setText('密钥已保存在本机' if has_key else '先保存 DeepSeek 密钥，即可开始对话')
+            self.apply_theme()
+        self._has_saved_key = has_key
+        self.delete_key_button.setEnabled(has_key)
+
+    def show_error(self, text: str) -> None:
+        self._status_is_error = True
+        self.key_status.setText(text)
+        self.apply_theme()
