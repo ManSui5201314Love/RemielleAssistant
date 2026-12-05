@@ -149,6 +149,23 @@ def test_failed_save_restores_quick_controls_but_keeps_dialog_open(page):
     assert not widget.api_panel.isHidden() and widget.key_input.text() == 'retry-key'
 
 
+def test_failed_key_deletion_stays_visible_in_api_dialog(page, monkeypatch):
+    widget, controller, _ = page
+    controller.settings['has_key'] = True
+    widget.api_button.click()
+    monkeypatch.setattr('zzz_od.gui.view.ai.remielle_chat_interface.MessageBox', Mock(return_value=Mock(exec=Mock(return_value=True))))
+    def failed_delete():
+        controller.status_text = '删除本地密钥失败，请检查目录权限'
+        controller.status_is_error = True
+        controller.error.emit(controller.status_text)
+        return False
+    controller.delete_key.side_effect = failed_delete
+    widget._delete_key()
+    assert not widget.api_panel.isHidden()
+    assert widget.key_status.text() == controller.status_text
+    assert controller.settings['has_key'] is True
+
+
 def test_pet_and_main_share_settings_without_refresh_writing_them_back(page):
     from zzz_od.gui.dialog.pet_chat_window import PetChatWindow
     widget, controller, app = page

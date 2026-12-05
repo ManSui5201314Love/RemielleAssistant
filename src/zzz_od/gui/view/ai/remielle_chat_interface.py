@@ -403,8 +403,8 @@ class RemielleChatInterface(BaseInterface):
         self.refresh()
 
     def _delete_key(self) -> None:
-        if MessageBox('删除密钥', '删除本机保存的 DeepSeek 密钥？', self.window()).exec():
-            self.controller.delete_key()
+        parent = self.api_panel if self.api_panel.isVisible() else self.window()
+        if MessageBox('删除密钥', '删除本机保存的 DeepSeek 密钥？', parent).exec() and self.controller.delete_key():
             self.key_input.clear()
             self.refresh()
 
