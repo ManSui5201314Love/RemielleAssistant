@@ -655,6 +655,11 @@ class RemielleTasksInterface(BaseInterface):
                 outcome = descriptions.get(
                     result.finish_reason, '返回未知运行结果，请查看日志'
                 )
+                operation = result.operation_result
+                data = operation.data if operation is not None else None
+                if (result.finish_reason == RunFinishReason.NOT_STARTED
+                        and isinstance(data, dict) and data.get('configuration_skipped') is True):
+                    outcome = '配置未就绪，已跳过本次任务'
                 if result.status:
                     outcome = f'{outcome} · {result.status}'
             except CancelledError:

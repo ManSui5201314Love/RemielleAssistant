@@ -185,6 +185,19 @@ def test_future_run_result_is_recorded(tmp_path: Path, reason: str, status: str)
     assert h.service.running_task_id is None
 
 
+@pytest.mark.parametrize('reason, expected', [('NOT_STARTED', 'skipped'), ('FAILED', 'failed')])
+def test_configuration_skip_is_recorded_and_next_queued_task_continues(tmp_path: Path, reason: str, expected: str) -> None:
+    h = Harness(tmp_path / 'schedule.yml', [task('first'), task('second')])
+    h.service.run_now('first')
+    h.service.run_now('second')
+    h.futures[0].set_result(SimpleNamespace(finish_reason=reason, status='尚未添加计划',
+        operation_result=SimpleNamespace(data={'configuration_skipped': True})))
+    h.service.tick()
+    assert h.config.get_task('first').last_status == expected
+    assert '尚未添加计划' in h.config.get_task('first').last_message
+    assert h.started == ['first', 'second']
+
+
 def test_future_exception_and_cancellation_are_recorded(tmp_path: Path) -> None:
     h = Harness(tmp_path / "schedule.yml", [task()])
     h.service.run_now("daily")

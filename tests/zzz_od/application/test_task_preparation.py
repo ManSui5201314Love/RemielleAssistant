@@ -112,6 +112,23 @@ def test_broken_game_settings_are_reported_for_reward_tasks(preparation):
     assert '账户配置损坏' in issues[0].message
 
 
+def test_daily_signin_is_an_in_game_shop_task_and_requires_game_path(preparation):
+    service, configs, ctx = preparation
+    ctx.game_account_config.game_path = ''
+    configs['daily_signin'] = SimpleNamespace(selected_sign='hou_hou_bakery')
+    ctx.run_context.is_app_registered = Mock(return_value=True)
+    assert any(issue.code == 'game_path' for issue in service.check('daily_signin', 1, 'one_dragon'))
+
+
+@pytest.mark.parametrize('selected', ['', 'deleted_shop'])
+def test_missing_daily_signin_selection_is_a_skippable_configuration_issue(preparation, selected):
+    service, configs, ctx = preparation
+    configs['daily_signin'] = SimpleNamespace(selected_sign=selected)
+    ctx.run_context.is_app_registered = Mock(return_value=False)
+    issues = service.check('daily_signin', 1, 'one_dragon')
+    assert any(issue.code == 'missing_selection' and issue.can_skip_task for issue in issues)
+
+
 def test_wrong_current_account_is_not_checked_using_another_accounts_settings(preparation):
     service, _, ctx = preparation
     ctx.current_instance_idx = 2

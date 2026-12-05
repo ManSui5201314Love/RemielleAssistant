@@ -144,7 +144,7 @@
 讲队伍搭配或任务衔接时，回答可附带彩色讲解图，点选队员或步骤切换说明，图示随会话保存。图示只是讲解，不证明角色拥有情况、最优配队或任务完成，也不会因点击而运行游戏。设计参考 [ChatGPT Intelligent UI](https://help.openai.com/en/articles/20001598-intelligent-ui-in-chatgpt)，由本项目原生 Qt 组件呈现。
 
 <details>
-<summary>后续源码优化：桌宠历史与状态恢复</summary>
+<summary>后续源码优化：桌宠历史、状态恢复与任务跳过</summary>
 
 窄窗打开历史时，先完整显示会话列表，选好后回到聊天；生成期间仍能返回。宽窗口继续并排显示。设置草稿、错误提示和历史阅读位置在刷新时保留，窗口销毁后的迟到回调也已修复。
 
@@ -152,7 +152,15 @@
 | :---: | :---: |
 | ![浅色桌宠历史](.github/image/remielle-chat-history-light.png) | ![深色桌宠历史](.github/image/remielle-chat-history-dark.png) |
 
-截图使用隔离的演示会话。**这部分只在当前源码提供，已发布的 0.32.0 安装附件保持原样。** 实现与验证见 [对话状态优化](docs/develop/zzz/remielle_chat_state_20261205.md)。
+开始前会列出任务缺项，可以前往配置、跳过未配置任务继续，或取消运行。缺项跳过与真实执行失败分别记录，运行结束后保留具体原因。
+
+| 浅色运行前检查 | 深色运行前检查 |
+| :---: | :---: |
+| ![浅色运行前检查，隔离演示](.github/image/remielle-preflight-light.png) | ![深色运行前检查，隔离演示](.github/image/remielle-preflight-dark.png) |
+
+截图使用隔离的演示会话与配置缺项。**这部分只在当前源码提供，已发布的 0.32.0 安装附件保持原样。** 实现与验证见 [对话状态优化](docs/develop/zzz/remielle_chat_state_20261205.md)。
+
+任务日志与跳过规则见[运行前检查与配置缺项跳过](docs/develop/zzz/remielle_run_preparation_20261205.md)。
 
 </details>
 

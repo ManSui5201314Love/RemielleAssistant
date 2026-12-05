@@ -37,8 +37,6 @@ class ZContext(OneDragonContext):
         """沿用既有返回操作，最多 60 秒；不自动重试消耗类任务。"""
         if self.run_context.is_context_stop:
             return OperationResult(False, '人工结束')
-        if app_id == 'daily_signin':
-            return OperationResult(True, '网络任务无需恢复游戏界面')
         from zzz_od.operation.back_to_normal_world import BackToNormalWorld
         return BackToNormalWorld(self, ensure_normal_world=True, timeout_seconds=60).execute()
 

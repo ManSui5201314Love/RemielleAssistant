@@ -12,7 +12,8 @@ from one_dragon.base.operation.operation_base import OperationResult
 from one_dragon.base.operation.operation_edge import node_from
 from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.base.operation.operation_round_result import (
-    OperationRoundResult, OperationRoundResultEnum,
+    OperationRoundResult,
+    OperationRoundResultEnum,
 )
 from one_dragon.utils import cv2_utils, str_utils
 from one_dragon.utils.i18_utils import gt
@@ -26,7 +27,7 @@ from zzz_od.application.commission_assistant.commission_assistant_config import 
 from zzz_od.application.zzz_application import ZApplication
 from zzz_od.context.zzz_context import ZContext
 from zzz_od.hollow_zero.event import hollow_event_utils
-from zzz_od.operation.wait_normal_world import WaitNormalWorld
+from zzz_od.operation.wait_normal_world import detect_normal_world
 
 
 class CommissionAssistantApp(ZApplication):
@@ -232,7 +233,7 @@ class CommissionAssistantApp(ZApplication):
             if self.chosen_opt_last_time > 0 \
                     and now - self.chosen_opt_last_time > self.CHOSEN_OPT_MAX_SEC + self.option_click_interval_min \
                     and mr.data == self.chosen_opt \
-                    and self.check_same_opts(set([i.data for i in ocr_result_list])):
+                    and self.check_same_opts({i.data for i in ocr_result_list}):
                 # 忽略一直选择但是仍然存在的选项
                 continue
 
@@ -401,9 +402,7 @@ class CommissionAssistantApp(ZApplication):
         )
         keywords = ['菜单', '跳过', '自动']
         match_word, _ = ocr_utils.match_word_list_by_priority(ocr_result_map, keywords)
-        if match_word is not None:
-            return True
-        return False
+        return match_word is not None
 
     @node_from(from_name='委托助手', status='检测剧情模式')
     @operation_node(name='剧情模式', node_max_retry_times=5)
@@ -600,9 +599,7 @@ class CommissionAssistantApp(ZApplication):
             if self.fishing_done:
                 return self.round_success('钓鱼结束')
 
-            op = WaitNormalWorld(self.ctx, check_once=True)
-            result = self.round_by_op_result(op.execute())
-            if result.is_success:
+            if detect_normal_world(self) is not None:
                 return self.round_success('钓鱼结束')
 
         return self.round_retry('未识别到指令', wait=0.1)

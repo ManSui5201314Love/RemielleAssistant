@@ -130,6 +130,25 @@ class ApplicationRunContext:
         checker = getattr(type(self.ctx), 'get_application_issues', None)
         return checker(self.ctx, app_id, instance_idx, group_id) if callable(checker) else []
 
+    def get_group_issues(self, instance_idx: int, group_id: str) -> list[ApplicationIssue]:
+        """只读检查所有启用任务，不用旧完成状态过滤，也不重置记录。"""
+        config = self.ctx.app_group_manager.get_group_config(instance_idx=instance_idx, group_id=group_id)
+        if config is None:
+            raise ValueError(f'未找到应用组 {group_id}')
+        issues: list[ApplicationIssue] = []
+        for item in config.app_list:
+            if not item.enabled:
+                continue
+            if not self.is_app_registered(item.app_id):
+                issues.append(ApplicationIssue('unregistered_application', f'任务未注册：{item.app_id}', item.app_id))
+                continue
+            try:
+                issues.extend(self.get_application_issues(item.app_id, instance_idx, group_id))
+            except Exception as exc:
+                log.exception('运行前读取任务 %s 的配置失败', item.app_id)
+                issues.append(ApplicationIssue('config_error', f'配置读取失败：{exc}', item.app_id))
+        return issues
+
     def recover_for_next_application(self, app_id: str) -> OperationResult:
         """只在业务上下文明确支持恢复时调用，不重放失败任务。"""
         if self._cancel_requested.is_set():
@@ -785,9 +804,18 @@ class ApplicationRunContext:
         issues = self.get_application_issues(app_id, instance_idx, group_id)
         if issues:
             status = '；'.join(item.message for item in issues)
-            self.last_application_result = OperationResult(False, status, {'issues': [asdict(item) for item in issues]})
-            self.record_task_result(app_id, 'blocked', status, group_id)
+            skippable = all(item.can_skip_task for item in issues)
+            self.last_application_result = OperationResult(False, status, {
+                'issues': [asdict(item) for item in issues], 'configuration_skipped': skippable,
+            })
+            self.record_task_result(app_id, 'skipped' if skippable else 'blocked', status, group_id)
             return RunFinishReason.NOT_STARTED
+        is_group = app_id == 'one_dragon' or app_id.startswith('group_')
+        if is_group:
+            for issue in self.get_group_issues(instance_idx, group_id):
+                name = self.get_application_name(issue.app_id) if self.is_app_registered(issue.app_id) else issue.app_id
+                log.warning('运行前检查：账号 %s 应用组 %s 任务 %s（%s）：%s',
+                            instance_idx, group_id, name, issue.app_id, issue.message)
         if self._cancel_requested.is_set():
             return RunFinishReason.STOPPED
         if not self.start_running():
@@ -797,7 +825,6 @@ class ApplicationRunContext:
         self.current_application = app
         if self._cancel_requested.is_set():
             return RunFinishReason.STOPPED
-        is_group = app_id == 'one_dragon' or app_id.startswith('group_')
         if not is_group:
             self.record_task_result(app_id, 'running', group_id=group_id)
         self.last_application_result = app.execute()

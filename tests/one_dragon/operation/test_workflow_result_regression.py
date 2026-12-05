@@ -19,9 +19,15 @@ from one_dragon.base.operation.application.application_run_context import (
     RunFinishReason,
 )
 from one_dragon.base.operation.application.group_application import GroupApplication
+from one_dragon.base.operation.application_run_record import (
+    AppRunRecord,
+    AppRunRecordPeriod,
+)
 from one_dragon.base.operation.one_dragon_app import OneDragonApp
 from one_dragon.base.operation.operation import Operation
 from one_dragon.base.operation.operation_base import OperationResult
+from one_dragon.utils.log_utils import log
+from zzz_od.application.charge_plan.charge_plan_run_record import ChargePlanRunRecord
 
 
 @pytest.fixture
@@ -212,14 +218,163 @@ def test_preparation_blocks_before_controller_and_application_creation(execution
     assert not host.runtime.is_busy
 
 
-def test_unconfigured_child_does_not_block_other_tasks_or_become_success(execution):
+def test_unconfigured_child_is_skipped_and_other_tasks_continue(execution):
     host = execution({1: [True, True]}, 'group')
     host.runtime.get_application_issues = MagicMock(side_effect=lambda key, *args: [ApplicationIssue('missing_plan', '尚未添加计划', key)] if key == 'child_0' else [])
     host.runtime.recover_for_next_application = MagicMock(return_value=OperationResult(True))
-    assert run(host) == RunFinishReason.FAILED
+    assert run(host) == RunFinishReason.COMPLETED
     assert host.called == [(1, 1)]
     host.runtime.recover_for_next_application.assert_not_called()
+    assert host.runtime.task_results[0]['state'] == 'skipped'
+    assert '尚未添加计划' in host.runtime.task_results[0]['status']
+
+
+@pytest.mark.parametrize('root_kind', ['group', 'one_dragon'])
+def test_skipped_child_preserves_name_and_reason_in_summary_and_log(execution, caplog, root_kind):
+    host = execution({1: [True, True]}, root_kind)
+    reason = '尚未添加计划，请先选择副本、次数和战斗配置'
+    host.runtime.get_application_issues = MagicMock(side_effect=lambda key, *args: [
+        ApplicationIssue('missing_plan', reason, key)
+    ] if key == 'child_0' else [])
+    log.addHandler(caplog.handler)
+    try:
+        assert run(host) == RunFinishReason.COMPLETED
+    finally:
+        log.removeHandler(caplog.handler)
+    status = host.runtime.last_application_result.status
+    assert '任务0' in status and reason in status
+    assert host.called == [(1, 1)]
+    assert '跳过' in status
+    assert host.runtime.task_results[0]['state'] == 'skipped'
+    diagnostic = next((record.getMessage() for record in caplog.records
+                       if reason in record.getMessage() and 'child_0' in record.getMessage()), '')
+    assert 'one_dragon' in diagnostic and '1' in diagnostic
+
+
+@pytest.mark.parametrize('root_kind', ['group', 'one_dragon'])
+@pytest.mark.parametrize('code', ['missing_plan', 'missing_model', 'missing_battle', 'missing_team', 'missing_profile', 'invalid_plan'])
+def test_known_configuration_gaps_are_skipped_and_never_executed(execution, root_kind, code):
+    host = execution({1: [True, True]}, root_kind)
+    host.runtime.get_application_issues = MagicMock(side_effect=lambda key, *args: [
+        ApplicationIssue(code, '请先完成任务配置', key)
+    ] if key == 'child_0' else [])
+    assert run(host) == RunFinishReason.COMPLETED
+    assert host.called == [(1, 1)]
+    assert host.runtime.task_results[0]['state'] == 'skipped'
+
+
+@pytest.mark.parametrize('code', ['config_error', 'account_mismatch', 'unknown_problem'])
+def test_unexpected_preparation_errors_are_not_hidden_as_configuration_skips(execution, code):
+    host = execution({1: [True, True]}, 'group')
+    host.runtime.get_application_issues = MagicMock(side_effect=lambda key, *args: [
+        ApplicationIssue(code, '需要排查的异常', key)
+    ] if key == 'child_0' else [])
+    assert run(host) == RunFinishReason.FAILED
+    assert host.called == [(1, 1)]
     assert host.runtime.task_results[0]['state'] == 'blocked'
+
+
+@pytest.mark.parametrize('root_kind', ['group', 'one_dragon'])
+def test_configuration_skip_does_not_hide_a_later_execution_failure(execution, root_kind):
+    host = execution({1: [True, False, True]}, root_kind)
+    host.runtime.get_application_issues = MagicMock(side_effect=lambda key, *args: [
+        ApplicationIssue('missing_plan', '尚未添加计划', key)
+    ] if key == 'child_0' else [])
+    assert run(host) == RunFinishReason.FAILED
+    assert host.called == [(1, 1), (1, 2)]
+    states = [item['state'] for item in host.runtime.task_results]
+    assert states == ['skipped', 'failed', 'succeeded']
+
+
+@pytest.mark.parametrize('root_kind', ['group', 'one_dragon'])
+def test_nested_configuration_skip_reaches_final_summary(execution, root_kind):
+    host = execution({1: [True]}, root_kind)
+    skipped = {'app_id': 'charge_plan', 'app_name': '咖啡后体力计划', 'status': '尚未添加计划'}
+    host.children[1, 0].execute.side_effect = lambda: OperationResult(True, '咖啡已完成', {'skipped_apps': [skipped]})
+    assert run(host) == RunFinishReason.COMPLETED
+    assert '咖啡后体力计划' in host.runtime.last_application_result.status
+    assert '尚未添加计划' in host.runtime.last_application_result.status
+
+
+def test_repeated_run_clears_previous_configuration_skips(execution):
+    host = execution({1: [True]}, 'one_dragon')
+    host.runtime.get_application_issues = MagicMock(side_effect=lambda key, *args: [
+        ApplicationIssue('missing_plan', '尚未添加计划', key)
+    ] if key == 'child_0' else [])
+    assert run(host) == RunFinishReason.COMPLETED
+    assert '跳过' in host.runtime.last_application_result.status
+    host.runtime.get_application_issues.return_value = []
+    host.runtime.get_application_issues.side_effect = None
+    assert run(host) == RunFinishReason.COMPLETED
+    assert host.runtime.last_application_result.status == '全部结束'
+
+
+def test_enabled_task_configuration_is_checked_before_controller_start(execution):
+    host = execution({1: [True, True]}, 'one_dragon')
+    events = []
+    def check(key, *args):
+        events.append(key)
+        return [ApplicationIssue('missing_plan', '尚未添加计划', key)] if key == 'child_0' else []
+    host.runtime.get_application_issues = MagicMock(side_effect=check)
+    host.ctx.controller.init_before_context_run.side_effect = lambda: events.append('controller') or True
+    assert run(host) == RunFinishReason.COMPLETED
+    assert events.index('child_0') < events.index('controller')
+    assert host.called == [(1, 1)]
+
+
+@pytest.mark.parametrize('record_cls', [AppRunRecord, ChargePlanRunRecord])
+@pytest.mark.parametrize('day', ['20261204', '20261205'])
+def test_preflight_checks_enabled_configuration_despite_old_success_without_resetting_records(execution, record_cls, day):
+    host = execution({1: [True]}, 'group')
+    record = record_cls.__new__(record_cls)
+    record.run_status = AppRunRecord.STATUS_SUCCESS
+    record.dt = day
+    record.record_period = AppRunRecordPeriod.DAILY
+    record.get_current_dt = MagicMock(return_value='20261205')
+    record.data = {'current_charge_power_snapshot': [123, 456]}
+    record.reset_record = MagicMock()
+    record.save = MagicMock()
+    host.runtime._application_factory_map['child_0'].get_run_record.return_value = record
+    missing = ApplicationIssue('missing_plan', '尚未添加计划', 'child_0')
+    host.runtime.get_application_issues = MagicMock(return_value=[missing])
+    assert record.is_done
+    assert host.runtime.get_group_issues(1, 'one_dragon') == [missing]
+    host.runtime.get_application_issues.assert_called_once_with('child_0', 1, 'one_dragon')
+    record.reset_record.assert_not_called()
+    record.save.assert_not_called()
+    assert record.data == {'current_charge_power_snapshot': [123, 456]}
+
+
+def test_bad_child_record_during_preflight_does_not_abort_remaining_tasks(execution):
+    host = execution({1: [True, True]}, 'group')
+    host.runtime._application_factory_map['child_0'].get_run_record.side_effect = ValueError('运行记录损坏')
+    assert run(host) == RunFinishReason.FAILED
+    assert host.called == [(1, 1)]
+    assert '运行记录损坏' in host.runtime.last_application_result.status
+
+
+@pytest.mark.parametrize('root_kind', ['group', 'one_dragon'])
+def test_recovery_failure_preserves_earlier_configuration_skip_audit(execution, root_kind):
+    host = execution({1: [True, False, True]}, root_kind)
+    host.runtime.get_application_issues = MagicMock(side_effect=lambda key, *args: [
+        ApplicationIssue('missing_plan', '尚未添加计划', key)
+    ] if key == 'child_0' else [])
+    host.runtime.recover_for_next_application = MagicMock(return_value=OperationResult(False, '返回大世界超时'))
+    assert run(host) == RunFinishReason.FAILED
+    result = host.runtime.last_application_result
+    data = result.data if root_kind == 'group' else result.data['failed_instances'][0]['data']
+    assert data['skipped_apps'][0]['app_id'] == 'child_0'
+    assert data['failed_apps'][0]['app_id'] == 'child_1'
+
+
+@pytest.mark.parametrize('root_kind', ['group', 'one_dragon'])
+def test_failed_child_preserves_actual_reason_in_final_summary(execution, root_kind):
+    host = execution({1: [False, True]}, root_kind)
+    reason = '副本未找到出战按钮'
+    host.children[1, 0].execute.side_effect = lambda: OperationResult(False, reason)
+    assert run(host) == RunFinishReason.FAILED
+    status = host.runtime.last_application_result.status
+    assert '任务0' in status and reason in status
 
 
 def test_blocked_application_exposes_serializable_issue_details(execution):
@@ -230,6 +385,16 @@ def test_blocked_application_exposes_serializable_issue_details(execution):
     payload = json.loads(json.dumps(host.runtime.last_application_result.data))
     assert payload['issues'][0]['code'] == 'missing_plan'
     assert not host.called
+
+
+def test_direct_unconfigured_request_returns_not_started_and_records_a_skip(execution):
+    host = execution({1: [True]}, 'group')
+    host.runtime.get_application_issues = MagicMock(return_value=[ApplicationIssue('missing_plan', '尚未添加计划', host.root_id)])
+    result = host.runtime.run_application(host.root_id, 1, 'one_dragon')
+    assert result.finish_reason == RunFinishReason.NOT_STARTED
+    assert result.operation_result.data['configuration_skipped'] is True
+    assert host.runtime.task_results[0]['state'] == 'skipped'
+    host.ctx.controller.init_before_context_run.assert_not_called()
 
 
 @pytest.mark.parametrize('recovered', [True, False])

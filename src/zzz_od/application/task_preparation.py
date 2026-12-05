@@ -59,9 +59,14 @@ class TaskPreparation:
             if isinstance(current_idx, int) and current_idx != instance_idx:
                 issue('account_mismatch', '当前账户已切换，请刷新页面后重新运行', 'app_accounts_interface')
                 return issues
-            # 米游社签到使用独立网络接口，不需要游戏路径和闪光模型。
-            if app_id != 'daily_signin' and not self.ctx.game_account_config.game_path:
+            if not self.ctx.game_account_config.game_path:
                 issue('game_path', '未设置游戏路径，请在账户管理中设置当前账户的游戏路径', 'app_accounts_interface')
+            if app_id == 'daily_signin':
+                config = self.ctx.run_context.get_config(app_id, instance_idx, group_id)
+                selected = config.selected_sign
+                if not isinstance(selected, str) or not selected or not self.ctx.run_context.is_app_registered(selected):
+                    issue('missing_selection', '尚未选择有效的签到商店，请在每日签到设置中选择')
+                return issues
             if app_id not in self.COMBAT_TASKS:
                 return issues
             models = [('flash_classifier', self.ctx.model_config.flash_classifier)]

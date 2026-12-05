@@ -4,9 +4,18 @@ from unittest.mock import Mock
 
 import pytest
 
+from one_dragon.base.operation.application.application_preparation import (
+    ApplicationIssue,
+)
 from one_dragon.base.operation.operation_base import OperationResult
 from one_dragon.base.operation.operation_round_result import OperationRoundResultEnum
+from zzz_od.application.coffee import coffee_app as coffee
+from zzz_od.application.commission_assistant import (
+    commission_assistant_app as commission,
+)
 from zzz_od.application.engagement_reward import engagement_reward_app as engagement
+from zzz_od.application.life_on_line import life_on_line_app as life
+from zzz_od.application.scratch_card import scratch_card_app as scratch
 from zzz_od.application.suibian_temple.operations.suibian_temple_auto_manage import (
     SuibianTempleAutoManage,
 )
@@ -23,6 +32,89 @@ def operation(cls):
     op.last_screenshot = object()
     op._after_round_wait = Mock()
     return op
+
+
+@pytest.mark.parametrize('world, fallback, expected', [
+    (None, None, None),
+    ('大世界-普通', None, '大世界-普通'),
+    ('大世界-勘域', None, '大世界-勘域'),
+    (None, '信息', '信息'),
+    (None, '星期', '星期'),
+    (None, '点单', '点单'),
+])
+def test_coffee_loading_reuses_parent_frame_without_failed_child(monkeypatch, world, fallback, expected):
+    op = operation(coffee.CoffeeApp)
+    op.check_and_update_current_screen = Mock(return_value=world)
+    op.round_by_find_area_binary = Mock(return_value=(op.round_success('信息') if fallback == '信息'
+                                                     else op.round_retry('未找到 信息')))
+    def find(screen, screen_name, area_name):
+        return op.round_success(area_name) if area_name == fallback else op.round_retry(f'未找到 {area_name}')
+    op.round_by_find_area = Mock(side_effect=find)
+    child = Mock(execute=Mock(return_value=OperationResult(False, '未到达大世界')))
+    monkeypatch.setattr(coffee, 'WaitNormalWorld', Mock(return_value=child), raising=False)
+    result = op.wait_world()
+    assert result.is_success == (expected is not None)
+    if expected is not None:
+        assert result.status == expected
+    else:
+        assert result.result == OperationRoundResultEnum.RETRY
+        assert result.status == '未到达大世界'
+    child.execute.assert_not_called()
+    op.ctx.controller.screenshot.assert_not_called()
+    if fallback != '点单':
+        op.check_and_update_current_screen.assert_called_once_with(
+            op.last_screenshot, screen_name_list=['大世界-普通', '大世界-勘域'])
+
+
+@pytest.mark.parametrize('module, cls, method', [
+    (scratch, scratch.ScratchCardApp, 'wait_world'),
+    (life, life.LifeOnLineApp, 'click_finished'),
+    (commission, commission.CommissionAssistantApp, 'on_finishing'),
+])
+@pytest.mark.parametrize('ready', [False, True])
+def test_other_world_probes_do_not_create_failed_child_operations(monkeypatch, module, cls, method, ready):
+    op = operation(cls)
+    op.check_and_update_current_screen = Mock(return_value='大世界-普通' if ready else None)
+    for name in ('round_by_find_area', 'round_by_find_area_binary', 'round_by_find_and_click_area'):
+        setattr(op, name, Mock(return_value=op.round_retry('未命中')))
+    op.round_by_click_area = Mock()
+    op.ctx.ocr.crop_and_run_ocr.return_value = {}
+    op.run_record = Mock()
+    op.fishing_done = False
+    op.fishing_btn_pressed = None
+    child = Mock(execute=Mock(return_value=OperationResult(False, '未到达大世界')))
+    monkeypatch.setattr(module, 'WaitNormalWorld', Mock(return_value=child), raising=False)
+    result = getattr(op, method)()
+    assert result.is_success is ready
+    child.execute.assert_not_called()
+    op.ctx.controller.screenshot.assert_not_called()
+    if module is life:
+        assert op.run_record.add_times.called is ready
+
+
+@pytest.mark.parametrize('code, success', [('missing_plan', True), ('missing_battle', True), ('config_error', False)])
+def test_optional_charge_after_coffee_checks_configuration_before_constructing_child(code, success):
+    op = operation(coffee.CoffeeApp)
+    op.config = SimpleNamespace(run_charge_plan_afterwards=True)
+    op.ctx.current_instance_idx = 1
+    op.ctx.run_context.get_application_issues.return_value = [ApplicationIssue(code, '体力计划尚未就绪', 'charge_plan')]
+    op.ctx.run_context.get_application.return_value = Mock(execute=Mock(return_value=OperationResult(True, '已进入未配置的子流程')))
+    result = op.charge_plan_afterwards()
+    assert result.is_success is success and '体力计划尚未就绪' in result.status
+    op.ctx.run_context.get_application.assert_not_called()
+    if success:
+        assert result.data['skipped_apps'][0]['app_id'] == 'charge_plan'
+
+
+def test_shop_signin_recovers_game_screen_after_a_previous_task_failure(monkeypatch):
+    from zzz_od.context.zzz_context import ZContext
+    from zzz_od.operation import back_to_normal_world
+    ctx = ZContext.__new__(ZContext)
+    ctx.__dict__['run_context'] = SimpleNamespace(is_context_stop=False)
+    recovery = Mock(return_value=Mock(execute=Mock(return_value=OperationResult(True, '已返回大世界'))))
+    monkeypatch.setattr(back_to_normal_world, 'BackToNormalWorld', recovery)
+    assert ctx.recover_for_next_application('daily_signin').success
+    recovery.assert_called_once_with(ctx, ensure_normal_world=True, timeout_seconds=60)
 
 
 @pytest.mark.parametrize('previous_success', [False, True])

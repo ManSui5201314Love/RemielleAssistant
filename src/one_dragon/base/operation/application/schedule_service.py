@@ -131,6 +131,10 @@ class ScheduleService:
                 'FAILED': ('failed', '任务执行失败'),
                 'NOT_STARTED': ('failed', '任务未能启动'),
             }.get(reason, ('failed', f'无法识别任务执行结果：{reason}'))
+            operation = getattr(result, 'operation_result', None)
+            data = getattr(operation, 'data', None)
+            if reason == 'NOT_STARTED' and isinstance(data, dict) and data.get('configuration_skipped') is True:
+                status, message = 'skipped', '配置未就绪，已跳过本次任务'
             detail = getattr(result, 'status', '')
             if isinstance(detail, str) and detail:
                 message = f'{message}：{detail}'

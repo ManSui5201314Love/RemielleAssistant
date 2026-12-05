@@ -6,7 +6,6 @@ from one_dragon.base.operation.operation_edge import node_from
 from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.base.operation.operation_notify import NotifyTiming, node_notify
 from one_dragon.base.operation.operation_round_result import OperationRoundResult
-from one_dragon.utils import cv2_utils
 from zzz_od.application.life_on_line import life_on_line_const
 from zzz_od.application.life_on_line.life_on_line_config import LifeOnLineConfig
 from zzz_od.application.life_on_line.life_on_line_run_record import LifeOnLineRunRecord
@@ -16,7 +15,7 @@ from zzz_od.operation.back_to_normal_world import BackToNormalWorld
 from zzz_od.operation.hdd.enter_hdd_mission import EnterHddMission
 from zzz_od.operation.key_sim_runner import KeySimRunner
 from zzz_od.operation.transport import Transport
-from zzz_od.operation.wait_normal_world import WaitNormalWorld
+from zzz_od.operation.wait_normal_world import WaitNormalWorld, detect_normal_world
 
 
 class LifeOnLineApp(ZApplication):
@@ -141,16 +140,15 @@ class LifeOnLineApp(ZApplication):
             return self.round_wait(result.status, wait=0.5)
 
         # 过夜提醒的对话比较多 不进行识别 不断点击空白直到返回大世界
-        op = WaitNormalWorld(self.ctx, check_once=True)
-        result = self.round_by_op_result(op.execute())
-        if result.is_success:
+        current = detect_normal_world(self)
+        if current is not None:
             self.is_over_night = True
             self.run_record.add_times()
-            return self.round_success(result.status)
+            return self.round_success(current)
 
         self.round_by_click_area('HDD', '空白')
 
-        return self.round_retry(result.status, wait=1)
+        return self.round_retry('未到达大世界', wait=1)
 
     @node_from(from_name='完成')
     @node_from(from_name='点击退出战斗确认')

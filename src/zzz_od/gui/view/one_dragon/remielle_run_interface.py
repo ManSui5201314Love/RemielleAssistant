@@ -16,15 +16,24 @@ from qfluentwidgets import (
     SubtitleLabel,
 )
 
+from one_dragon.base.operation.application.application_preparation import (
+    ApplicationIssue,
+)
 from one_dragon.base.operation.application.application_run_context import (
     RunFinishReason,
 )
+from one_dragon.utils.log_utils import log
 from one_dragon.utils.os_utils import get_work_dir
 from one_dragon_qt.view.app_run_interface import AppRunner
 from one_dragon_qt.view.one_dragon.one_dragon_run_interface import OneDragonRunInterface
 from one_dragon_qt.widgets.log_display_card import LogDisplayCard
 from one_dragon_qt.widgets.page_stack_wrapper import PageStackWrapper
 from one_dragon_qt.widgets.pivot_navi_interface import PivotNavigatorInterface
+from zzz_od.gui.dialog.pre_flight_check_dialog import (
+    PreFlightAction,
+    PreFlightCheckDialog,
+    check_pre_flight,
+)
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
 from zzz_od.gui.widgets.remielle_theme import apply_primary_skin
@@ -37,6 +46,7 @@ class RemielleRunInterface(OneDragonRunInterface):
     """状态卡、运行选项与整宽日志，不重复展示任务配置列表。"""
 
     def __init__(self, ctx: ZContext, parent: QWidget | None = None) -> None:
+        self._preflight_open: bool = False
         super().__init__(ctx, nav_text_cn='当前运行', parent=parent)
 
     def _init_layout(self) -> None:
@@ -116,6 +126,61 @@ class RemielleRunInterface(OneDragonRunInterface):
     def _can_start_application(self) -> bool:
         return self.ctx.ready_for_application and super()._can_start_application()
 
+    def run_app(self) -> None:
+        """按钮、快捷键和总览入口在启动前共用缺项提示。"""
+        if self._preflight_open or not self._can_start_application():
+            return
+        run = self.ctx.run_context
+        instance_idx = self.ctx.current_instance_idx
+        stop_generation = run.stop_generation
+        self._preflight_open = True
+        try:
+            common = check_pre_flight(self.ctx)
+            issues = ([ApplicationIssue('common_prerequisite', message, 'one_dragon', route, sub)
+                       for message, route, sub in common]
+                      if common else run.get_group_issues(instance_idx, 'one_dragon'))
+            if issues:
+                allow_skip = not common and all(issue.can_skip_task for issue in issues)
+                labels = [f'{run.get_application_name(issue.app_id) if run.is_app_registered(issue.app_id) else issue.app_id}：{issue.message}'
+                          for issue in issues]
+                choice = PreFlightCheckDialog(labels, self, allow_skip=allow_skip).exec()
+                if choice == PreFlightAction.CONFIGURE:
+                    self._open_preparation_issue(issues[0])
+                    return
+                if choice != PreFlightAction.CONTINUE or not allow_skip:
+                    return
+            if instance_idx != self.ctx.current_instance_idx or stop_generation != run.stop_generation:
+                self.show_info_bar('运行已取消', '账号或运行状态已改变，请重新检查后启动。')
+                return
+            super().run_app()
+        except Exception:
+            log.exception('运行前检查失败')
+            self.show_info_bar('无法完成运行前检查', '请检查任务配置和运行日志后重试。')
+        finally:
+            self._preflight_open = False
+
+    def _open_preparation_issue(self, issue: ApplicationIssue) -> None:
+        """复用任务选择与现有配置路由，不另建设置页面。"""
+        window = self.window()
+        stack = getattr(window, 'stackedWidget', None)
+        if stack is not None:
+            for index in range(stack.count()):
+                target = stack.widget(index)
+                if target.objectName() != issue.main_route:
+                    continue
+                window.switchTo(target)
+                tasks = getattr(target, 'tasks_page', None)
+                if tasks is not None and tasks.select_task(issue.app_id):
+                    tasks.prepare_button.click()
+                inner = getattr(target, 'stacked_widget', None)
+                if inner is not None and issue.sub_route:
+                    for nested in range(inner.count()):
+                        if inner.widget(nested).objectName() == issue.sub_route:
+                            inner.setCurrentIndex(nested)
+                            break
+                return
+        self.show_info_bar('配置页暂不可用', '请在任务或资源管理页面处理提示的缺项。')
+
     def on_context_state_changed(self) -> None:
         super().on_context_state_changed()
         if not self._init or not self._run_page_active:
@@ -139,7 +204,10 @@ class RemielleRunInterface(OneDragonRunInterface):
             }
             detail = outcome.get(result.finish_reason, '') if result else '任务在「任务」页配置，定时执行在「定时计划」中管理。'
             application_result = getattr(run, 'last_application_result', None)
-            if (result and result.finish_reason == RunFinishReason.FAILED
+            has_skips = (application_result is not None and isinstance(application_result.data, dict)
+                         and bool(application_result.data.get('skipped_instances') or application_result.data.get('skipped_apps')))
+            if (result and (result.finish_reason == RunFinishReason.FAILED
+                            or (result.finish_reason == RunFinishReason.COMPLETED and has_skips))
                     and application_result is not None and application_result.status):
                 detail = str(application_result.status)
             self.run_detail.setText(detail)

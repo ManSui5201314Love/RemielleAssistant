@@ -15,6 +15,7 @@ from one_dragon.base.operation.operation_notify import NotifyTiming, node_notify
 from one_dragon.base.operation.operation_round_result import OperationRoundResult
 from one_dragon.utils import cv2_utils, str_utils
 from one_dragon.utils.i18_utils import gt
+from one_dragon.utils.log_utils import log
 from zzz_od.application.charge_plan import charge_plan_const
 from zzz_od.application.coffee import coffee_app_const
 from zzz_od.application.coffee.coffee_config import (
@@ -28,7 +29,7 @@ from zzz_od.operation.back_to_normal_world import BackToNormalWorld
 from zzz_od.operation.transport import Transport
 from zzz_od.operation.turning.turn_compensation import AngleTurnCompensator
 from zzz_od.operation.turning.turn_to_angle import turn_to_angle
-from zzz_od.operation.wait_normal_world import WaitNormalWorld
+from zzz_od.operation.wait_normal_world import detect_normal_world
 
 
 class CoffeeApp(ZApplication):
@@ -86,12 +87,11 @@ class CoffeeApp(ZApplication):
         if result.is_success:
             return self.round_success(result.status)
 
-        op = WaitNormalWorld(self.ctx, check_once=True)
-        result = self.round_by_op_result(op.execute())
-        if result.is_success:
-            return self.round_success(result.status)
+        current = detect_normal_world(self)
+        if current is not None:
+            return self.round_success(current)
 
-        return self.round_retry(status=result.status, wait=1)
+        return self.round_retry(status='未到达大世界', wait=1)
 
     @node_from(from_name='等待大世界加载')
     @operation_node(name='移动交互', node_max_retry_times=10)
@@ -294,6 +294,17 @@ class CoffeeApp(ZApplication):
     @operation_node(name='结束后运行体力计划')
     def charge_plan_afterwards(self) -> OperationRoundResult:
         if self.config.run_charge_plan_afterwards:
+            issues = self.ctx.run_context.get_application_issues(
+                charge_plan_const.APP_ID, self.ctx.current_instance_idx, application_const.DEFAULT_GROUP_ID,
+            )
+            if issues:
+                status = '；'.join(issue.message for issue in issues)
+                if all(issue.can_skip_task for issue in issues):
+                    log.warning('咖啡后体力计划因配置缺项跳过：%s', status)
+                    return self.round_success(f'跳过体力计划：{status}', data={'skipped_apps': [
+                        {'app_id': charge_plan_const.APP_ID, 'app_name': '咖啡后体力计划', 'status': status},
+                    ]})
+                return self.round_fail(status)
             op = self.ctx.run_context.get_application(
                 app_id=charge_plan_const.APP_ID,
                 instance_idx=self.ctx.current_instance_idx,

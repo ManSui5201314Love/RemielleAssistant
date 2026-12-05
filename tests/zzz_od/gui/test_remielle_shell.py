@@ -6,11 +6,20 @@ from unittest.mock import Mock
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import pytest
+from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication, QStackedWidget, QWidget
 
+from one_dragon.base.operation.application.application_preparation import (
+    ApplicationIssue,
+)
+from one_dragon.base.operation.application.application_run_context import (
+    RunFinishReason,
+)
 from one_dragon.base.operation.context_event_bus import ContextEventBus
+from one_dragon.base.operation.operation_base import OperationResult
 from one_dragon_qt.services.app_setting.app_setting_manager import AppSettingManager
 from one_dragon_qt.view.one_dragon.one_dragon_run_interface import OneDragonRunInterface
+from zzz_od.gui.view.one_dragon import remielle_run_interface as run_view
 from zzz_od.gui.view.one_dragon.remielle_run_interface import RemielleRunInterface
 from zzz_od.gui.view.remielle_tools_interface import RemielleToolsInterface
 
@@ -29,6 +38,9 @@ def run_page(app, monkeypatch):
         is_context_running=False, is_context_pause=False,
         run_status_text='未运行', current_app_id=None, last_run_result=None,
         stop_running=Mock(), switch_context_pause_and_run=Mock(),
+        get_group_issues=Mock(return_value=[]), get_application_name=Mock(return_value='体力计划'),
+        is_app_registered=Mock(return_value=True),
+        stop_generation=0,
     )
     ctx = SimpleNamespace(
         ready_for_application=True, run_context=run, current_instance_idx=1,
@@ -47,6 +59,7 @@ def run_page(app, monkeypatch):
         return QWidget()
 
     monkeypatch.setattr(OneDragonRunInterface, 'get_widget_at_top', options)
+    monkeypatch.setattr(run_view, 'check_pre_flight', lambda ctx: [], raising=False)
     window = QWidget()
     page = RemielleRunInterface(ctx, window)
     page.on_interface_shown()
@@ -77,6 +90,109 @@ def test_run_page_blocks_start_before_initialization_and_during_global_busy(run_
     run_page.ctx.run_context.is_busy = True
     run_page.run_app()
     run_page.app_runner.start.assert_not_called()
+
+
+@pytest.mark.parametrize('choice', [0, 1, 2])
+def test_run_preparation_offers_configure_skip_or_cancel_before_start(run_page, monkeypatch, choice):
+    issue = ApplicationIssue('missing_plan', '尚未添加计划', 'charge_plan')
+    run_page.ctx.run_context.get_group_issues.return_value = [issue]
+    dialog = Mock(exec=Mock(return_value=choice))
+    constructor = Mock(return_value=dialog)
+    monkeypatch.setattr(run_view, 'PreFlightCheckDialog', constructor, raising=False)
+    navigate = Mock()
+    monkeypatch.setattr(run_page, '_open_preparation_issue', navigate, raising=False)
+    run_page.run_app()
+    constructor.assert_called_once()
+    assert '体力计划' in constructor.call_args.args[0][0]
+    assert '尚未添加计划' in constructor.call_args.args[0][0]
+    assert constructor.call_args.kwargs['allow_skip'] is True
+    assert run_page.app_runner.start.called == (choice == 2)
+    assert navigate.called == (choice == 1)
+
+
+@pytest.mark.parametrize('change', ['account', 'busy', 'stop', 'reentry'])
+def test_preparation_dialog_cannot_start_after_context_changes(run_page, monkeypatch, change):
+    run = run_page.ctx.run_context
+    run.get_group_issues.return_value = [ApplicationIssue('missing_plan', '尚未添加计划', 'charge_plan')]
+    def decide():
+        if change == 'account':
+            run_page.ctx.current_instance_idx = 2
+        elif change == 'busy':
+            run.is_busy = True
+        elif change == 'stop':
+            run.stop_generation += 1
+        else:
+            run_page.run_app()
+        return 2
+    constructor = Mock(return_value=Mock(exec=Mock(side_effect=decide)))
+    monkeypatch.setattr(run_view, 'PreFlightCheckDialog', constructor, raising=False)
+    run_page.run_app()
+    constructor.assert_called_once()
+    assert run_page.app_runner.start.called == (change == 'reentry')
+
+
+def test_common_missing_prerequisite_cannot_be_bypassed_by_skip_choice(run_page, monkeypatch):
+    monkeypatch.setattr(run_view, 'check_pre_flight', lambda ctx: [('未设置游戏路径', 'app_accounts_interface', None)], raising=False)
+    constructor = Mock(return_value=Mock(exec=Mock(return_value=2)))
+    monkeypatch.setattr(run_view, 'PreFlightCheckDialog', constructor, raising=False)
+    run_page.run_app()
+    constructor.assert_called_once()
+    assert constructor.call_args.kwargs['allow_skip'] is False
+    run_page.app_runner.start.assert_not_called()
+
+
+def test_run_result_shows_skipped_configuration_instead_of_unqualified_completion(run_page):
+    run = run_page.ctx.run_context
+    run.last_run_result = SimpleNamespace(finish_reason=RunFinishReason.COMPLETED)
+    run.last_application_result = OperationResult(True, '全部结束；已跳过未配置任务：体力计划（尚未添加计划）',
+                                                  {'skipped_instances': [{'instance_idx': 1}]})
+    run_page.on_context_state_changed()
+    assert '跳过' in run_page.run_detail.text() and '尚未添加计划' in run_page.run_detail.text()
+
+
+@pytest.mark.parametrize('reason, expected', [(RunFinishReason.STOPPED, '已停止'), (RunFinishReason.NOT_STARTED, '未能启动')])
+def test_final_stop_or_not_started_takes_priority_over_a_prior_skip_summary(run_page, reason, expected):
+    run = run_page.ctx.run_context
+    run.last_run_result = SimpleNamespace(finish_reason=reason)
+    run.last_application_result = OperationResult(True, '全部结束；已跳过体力计划', {'skipped_instances': [{}]})
+    run_page.on_context_state_changed()
+    assert expected in run_page.run_detail.text()
+
+
+def test_preparation_configure_selects_task_and_opens_existing_setting(run_page):
+    window = run_page.window()
+    window.stackedWidget = QStackedWidget(window)
+    target = QWidget()
+    target.setObjectName('tasks_interface')
+    target.tasks_page = SimpleNamespace(select_task=Mock(return_value=True), prepare_button=Mock())
+    window.stackedWidget.addWidget(target)
+    window.switchTo = Mock()
+    run_page._open_preparation_issue(ApplicationIssue('missing_plan', '尚未添加计划', 'charge_plan'))
+    window.switchTo.assert_called_once_with(target)
+    target.tasks_page.select_task.assert_called_once_with('charge_plan')
+    target.tasks_page.prepare_button.click.assert_called_once()
+    run_page.app_runner.start.assert_not_called()
+
+
+@pytest.mark.parametrize('choice', ['configure', 'continue', 'cancel'])
+def test_real_preparation_dialog_buttons_have_distinct_results_and_scroll(app, choice):
+    from zzz_od.gui.dialog.pre_flight_check_dialog import PreFlightCheckDialog
+    parent = QWidget()
+    parent.resize(1000, 760)
+    parent.show()
+    dialog = PreFlightCheckDialog([f'任务 {index}：尚未添加计划' for index in range(25)], parent, allow_skip=True)
+    dialog.show()
+    app.processEvents()
+    assert dialog.issue_scroll.verticalScrollBar().maximum() > 0
+    assert dialog.widget.height() < parent.height()
+    buttons = {'configure': (dialog.yesButton, 1), 'continue': (dialog.continue_button, 2), 'cancel': (dialog.cancelButton, 0)}
+    button, expected = buttons[choice]
+    finished = QSignalSpy(dialog.finished)
+    button.click()
+    if finished.count() == 0:
+        assert finished.wait(1000)
+    assert dialog.result() == expected and not dialog.isVisible()
+    parent.close()
 
 
 def test_stop_uses_shared_queue_controller_or_existing_fallback(run_page):

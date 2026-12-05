@@ -39,6 +39,7 @@ class GroupApplication(Application):
         self._current_app_idx: int = 0  # 当前运行的app 下标
         self._fail_app_idx_list: list[int] = []  # 失败的app下标 未实现重试功能
         self._failed_apps: list[dict[str, str]] = []
+        self._skipped_apps: list[dict[str, str]] = []
         self._needs_recovery: bool = False
 
     @operation_node(name='获取应用组配置', is_start_node=True, screenshot_before_round=False)
@@ -56,6 +57,7 @@ class GroupApplication(Application):
         self._current_app_idx = 0
         self._fail_app_idx_list.clear()
         self._failed_apps.clear()
+        self._skipped_apps.clear()
         self._needs_recovery = False
         return self.round_success()
 
@@ -81,6 +83,8 @@ class GroupApplication(Application):
         app_name = config_item.app_id
         started = False
         try:
+            if self.ctx.run_context.is_app_registered(config_item.app_id):
+                app_name = self.ctx.run_context.get_application_name(config_item.app_id)
             run_record = self.ctx.run_context.get_run_record(config_item.app_id, self.ctx.current_instance_idx)
             if run_record is not None:
                 run_record.check_and_update_status()
@@ -90,8 +94,14 @@ class GroupApplication(Application):
             issues = self.ctx.run_context.get_application_issues(config_item.app_id, self.ctx.current_instance_idx, self._group_id)
             if issues:
                 status = '；'.join(item.message for item in issues)
-                self._record_failure(config_item.app_id, app_name, status)
-                self.ctx.run_context.record_task_result(config_item.app_id, 'blocked', status, self._group_id)
+                if all(item.can_skip_task for item in issues):
+                    self._skipped_apps.append({'app_id': config_item.app_id, 'app_name': app_name, 'status': status})
+                    log.warning('账号 %s 应用组 %s 跳过未配置任务 %s（%s）：%s',
+                                self.ctx.current_instance_idx, self._group_id, app_name, config_item.app_id, status)
+                    self.ctx.run_context.record_task_result(config_item.app_id, 'skipped', status, self._group_id)
+                else:
+                    self._record_failure(config_item.app_id, app_name, status)
+                    self.ctx.run_context.record_task_result(config_item.app_id, 'blocked', status, self._group_id)
                 return self.round_success(status=GroupApplication.STATUS_NEXT)
             if self._needs_recovery:
                 try:
@@ -104,10 +114,11 @@ class GroupApplication(Application):
                     for item in self._group_config.app_list[self._current_app_idx - 1:]:
                         if item.enabled:
                             self.ctx.run_context.record_task_result(item.app_id, 'blocked', status, self._group_id)
-                    return self.round_fail(status, data={'failed_apps': self._failed_apps.copy(), 'recovery_failed': True})
-                # 网络任务没有恢复游戏界面，后续游戏任务仍需恢复。
-                if config_item.app_id != 'daily_signin':
-                    self._needs_recovery = False
+                    return self.round_fail(status, data={
+                        'failed_apps': self._failed_apps.copy(), 'recovery_failed': True,
+                        **({'skipped_apps': self._skipped_apps.copy()} if self._skipped_apps else {}),
+                    })
+                self._needs_recovery = False
             if self.ctx.run_context.is_stop_requested:
                 return self.round_fail('人工结束')
             app = self.ctx.run_context.get_application(
@@ -124,6 +135,18 @@ class GroupApplication(Application):
             self.ctx.run_context.record_task_result(app.app_id, 'running', group_id=self._group_id)
             started = True
             app_result = app.execute()
+            nested_skips = app_result.data.get('skipped_apps', []) if isinstance(app_result.data, dict) else []
+            if isinstance(nested_skips, list):
+                for item in nested_skips:
+                    if (isinstance(item, dict) and all(isinstance(item.get(key), str) and item[key]
+                                                     for key in ('app_id', 'app_name', 'status'))):
+                        entry = {key: item[key] for key in ('app_id', 'app_name', 'status')}
+                        if entry not in self._skipped_apps:
+                            self._skipped_apps.append(entry)
+                    else:
+                        log.warning('应用 %s 的子流程跳过说明无效，保留实际执行结果', app_name)
+            else:
+                log.warning('应用 %s 的子流程跳过列表无效，保留实际执行结果', app_name)
             state = 'stopped' if self.ctx.run_context.is_context_stop else ('succeeded' if app_result.success else 'failed')
             self.ctx.run_context.record_task_result(app.app_id, state, app_result.status or '', self._group_id)
             if not app_result.success:
@@ -144,14 +167,20 @@ class GroupApplication(Application):
         """记录失败原因，同时继续执行应用组中其余任务。"""
         self._fail_app_idx_list.append(self._current_app_idx - 1)
         self._failed_apps.append({'app_id': app_id, 'app_name': app_name, 'status': status})
+        log.error('账号 %s 应用组 %s 任务 %s（%s）失败：%s',
+                  self.ctx.current_instance_idx, self._group_id, app_name, app_id, status)
 
     @node_from(from_name='执行应用', status=STATUS_ALL_DONE)
     @operation_node(name='所有应用完成后', screenshot_before_round=False)
     def after_all_done(self) -> OperationRoundResult:
+        skipped = {'skipped_apps': self._skipped_apps.copy()} if self._skipped_apps else {}
         if self._failed_apps:
-            names = '、'.join(item['app_name'] for item in self._failed_apps)
+            names = '、'.join(f'{item["app_name"]}（{item["status"]}）' for item in self._failed_apps)
             return self.round_fail(
                 status=f'{len(self._failed_apps)} 项任务失败：{names}',
-                data={'failed_apps': self._failed_apps.copy()},
+                data={'failed_apps': self._failed_apps.copy(), **skipped},
             )
+        if self._skipped_apps:
+            names = '、'.join(f'{item["app_name"]}（{item["status"]}）' for item in self._skipped_apps)
+            return self.round_success(status=f'全部结束；跳过 {len(self._skipped_apps)} 项未配置任务：{names}', data=skipped)
         return self.round_success(status=GroupApplication.STATUS_ALL_DONE)

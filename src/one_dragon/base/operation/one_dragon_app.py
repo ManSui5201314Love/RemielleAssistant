@@ -1,4 +1,4 @@
-from typing import ClassVar, List, Optional
+from typing import ClassVar
 
 from one_dragon.base.config.one_dragon_config import InstanceRun, OneDragonInstance
 from one_dragon.base.controller.controller_base import ControllerBase
@@ -23,9 +23,9 @@ class OneDragonApp(Application):
     def __init__(
         self,
         ctx: OneDragonContext,
-        op_to_enter_game: Optional[Operation] = None,
-        op_to_switch_account: Optional[Operation] = None,
-    ):
+        op_to_enter_game: Operation | None = None,
+        op_to_switch_account: Operation | None = None,
+    ) -> None:
         Application.__init__(
             self,
             ctx,
@@ -34,13 +34,14 @@ class OneDragonApp(Application):
             op_to_enter_game=op_to_enter_game,
         )
 
-        self._instance_list: List[OneDragonInstance] = []  # 需要运行的实例
+        self._instance_list: list[OneDragonInstance] = []  # 需要运行的实例
         self._instance_idx: int = 0  # 当前运行的实例下标
         self._instance_start_idx: int = 0  # 最初开始的实例下标
         self._op_to_switch_account: Operation = op_to_switch_account  # 切换账号的op
 
         self._last_controller: ControllerBase | None = None
         self._failed_instance_results: list[tuple[OneDragonInstance, OperationResult]] = []
+        self._skipped_instance_results: list[tuple[OneDragonInstance, OperationResult]] = []
 
     def handle_init(self) -> None:
         """
@@ -48,6 +49,7 @@ class OneDragonApp(Application):
         注意初始化要全面 方便一个指令重复使用
         """
         self._failed_instance_results.clear()
+        self._skipped_instance_results.clear()
         current_instance = self.ctx.one_dragon_config.current_active_instance
         if self.ctx.one_dragon_config.instance_run == InstanceRun.ALL.value.value:
             self._instance_list = self.ctx.one_dragon_config.instance_list_in_od
@@ -82,6 +84,8 @@ class OneDragonApp(Application):
             op_to_enter_game=self.op_to_enter_game
         )
         result = op.execute()
+        if isinstance(result.data, dict) and result.data.get('skipped_apps'):
+            self._skipped_instance_results.append((self._instance_list[self._instance_idx], result))
         if not result.success:
             self._failed_instance_results.append((self._instance_list[self._instance_idx], result))
         return self.round_by_op_result(result)
@@ -144,6 +148,11 @@ class OneDragonApp(Application):
     @operation_node(name='切换账号后处理', screenshot_before_round=False)
     def after_switch_account(self) -> OperationRoundResult:
         if self._instance_idx == self._instance_start_idx:  # 已经完成一轮了
+            skipped = [
+                {'instance_idx': instance.idx, 'instance_name': instance.name,
+                 'skipped_apps': result.data['skipped_apps']}
+                for instance, result in self._skipped_instance_results
+            ]
             if self._failed_instance_results:
                 details = '；'.join(
                     f'{instance.name}：{result.status}'
@@ -155,8 +164,16 @@ class OneDragonApp(Application):
                         {'instance_idx': instance.idx, 'instance_name': instance.name,
                          'status': result.status, 'data': result.data}
                         for instance, result in self._failed_instance_results
-                    ]},
+                    ], **({'skipped_instances': skipped} if skipped else {})},
                 )
+            if skipped:
+                details = '；'.join(
+                    f'{item["instance_name"]}：' + '、'.join(
+                        f'{app["app_name"]}（{app["status"]}）' for app in item['skipped_apps'])
+                    for item in skipped
+                )
+                return self.round_success(status=f'全部结束；已跳过未配置任务：{details}',
+                                          data={'skipped_instances': skipped})
             return self.round_success(OneDragonApp.STATUS_ALL_DONE)
         else:
             return self.round_success(OneDragonApp.STATUS_NEXT)
