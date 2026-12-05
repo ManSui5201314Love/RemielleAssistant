@@ -1,7 +1,7 @@
 """主窗口与桌宠共用的对话页；消息、工具和用户决定在同一对话流中呈现。"""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl, Slot
 from PySide6.QtGui import QDesktopServices, QResizeEvent
@@ -259,6 +259,10 @@ class RemielleChatInterface(BaseInterface):
         controller.sources_changed.connect(self._sources)
         controller.tool_steps_changed.connect(self._tools)
         controller.diagrams_changed.connect(self._tools)
+        if hasattr(controller, 'ui_changed'):
+            controller.ui_changed.connect(self._ui_changed)
+            self.transcript.ui_state_changed.connect(controller.update_ui_state)
+            self.transcript.form_submitted.connect(self._submit_ui_form)
         qconfig.themeChangedFinished.connect(self._apply_theme)
         apply_control_skin(self)
         self._apply_theme()
@@ -501,14 +505,16 @@ class RemielleChatInterface(BaseInterface):
             self.transcript.reveal_interaction()
 
     def _composer_visibility(self) -> None:
-        pending = self.controller.pending_question is not None or self.controller.pending_approval is not None
+        pending = (self.controller.pending_question is not None or self.controller.pending_approval is not None
+                   or getattr(self.controller, 'pending_ui_form', None) is not None)
         self.input.setVisible(not pending)
         self.input_hint.setText('请先处理上方的问题或操作' if pending else '')
         self.input_hint.setVisible(pending)
         self._update_send()
 
     def _update_send(self) -> None:
-        pending = self.controller.pending_question is not None or self.controller.pending_approval is not None
+        pending = (self.controller.pending_question is not None or self.controller.pending_approval is not None
+                   or getattr(self.controller, 'pending_ui_form', None) is not None)
         self.send_button.setEnabled(not self.controller.busy and not pending and bool(self.input.toPlainText().strip()))
 
     def _sources(self) -> None:
@@ -517,13 +523,31 @@ class RemielleChatInterface(BaseInterface):
     def _tools(self) -> None:
         self._render_messages()
 
+    def _ui_changed(self) -> None:
+        pending = getattr(self.controller, 'pending_ui_form', None)
+        request_id = pending['id'] if pending else ''
+        new_form = bool(request_id and request_id != getattr(self, '_ui_form_id', ''))
+        self._ui_form_id: str = request_id
+        self._render_messages()
+        self._composer_visibility()
+        if new_form:
+            self._return_to_chat()
+            self.history_stack.setCurrentWidget(self.transcript)
+            self.transcript.reveal_interaction()
+
+    def _submit_ui_form(self, request_id: str, values: dict[str, Any], cancelled: bool) -> None:
+        if not self.controller.submit_ui_form(request_id, values, cancelled=cancelled):
+            self._render_messages()
+
     def _open_source(self, url: str) -> None:
         if public_url(url) and not QDesktopServices.openUrl(QUrl(url)):
             self._show_error('无法打开浏览器，可从来源按钮的提示中复制地址。')
 
     def _render_messages(self) -> None:
         live = {'tool_steps': self.controller.tool_steps, 'sources': self.controller.sources,
-                'diagrams': self.controller.diagrams} if self.controller.busy else None
+                'diagrams': self.controller.diagrams,
+                **({'ui': self.controller.ui_document} if getattr(self.controller, 'ui_document', None) else {}),
+                'active_form': getattr(self.controller, 'pending_ui_form', None)} if self.controller.busy else None
         self.transcript.set_messages(self.controller.messages, self._stream, identity=self._conversation_key, live=live)
         active = self.controller.messages or self._stream or self.controller.busy or self.controller.pending_question or self.controller.pending_approval
         self.history_stack.setCurrentWidget(self.transcript if active else self.welcome)

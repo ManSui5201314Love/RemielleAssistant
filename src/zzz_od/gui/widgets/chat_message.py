@@ -1,12 +1,12 @@
 """原生聊天消息、受限 Markdown 和固定输入区。"""
 from __future__ import annotations
 
-import math
 import re
+from copy import deepcopy
 from typing import Any
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QInputMethodEvent,
@@ -31,7 +31,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -44,7 +43,9 @@ from qfluentwidgets import (
 
 from one_dragon.utils.os_utils import get_resource_path
 from zzz_od.ai.web_tools import public_url
+from zzz_od.gui.generative_ui.renderer import UIContent
 from zzz_od.gui.widgets.chat_diagram import ChatDiagrams
+from zzz_od.gui.widgets.chat_markdown import ChatMarkdown
 from zzz_od.gui.widgets.chat_tool_card import ChatToolCard
 from zzz_od.gui.widgets.remielle_theme import skin_palette
 
@@ -134,36 +135,6 @@ class ChatActionButton(QAbstractButton):
             painter.drawEllipse(QRectF(0.5, 0.5, 33, 33))
 
 
-class ChatMarkdown(QTextBrowser):
-    """正文不加载任何资源，也不自动导航模型输出的链接。"""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setOpenExternalLinks(False)
-        self.setOpenLinks(False)
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.document().setDocumentMargin(0)
-        self.document().documentLayout().documentSizeChanged.connect(self._fit)
-        self.setStyleSheet('QTextBrowser { background: transparent; border: none; padding: 0; }')
-
-    def loadResource(self, resource_type: int, name: QUrl | str) -> None:
-        """包括 Markdown 图片在内的所有资源都拒绝读取。"""
-        return None
-
-    def _fit(self, size: QSize | None = None) -> None:
-        height = math.ceil(self.document().size().height()) + 4
-        if height != self.height():
-            self.setFixedHeight(max(24, height))
-
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event)
-        self.document().setTextWidth(max(40, self.viewport().width()))
-        self._fit()
-
-
 class ChatSources(QWidget):
     """答案内的可展开来源，只为工具验证过的公开地址创建按钮。"""
 
@@ -234,6 +205,8 @@ class ChatMessage(QWidget):
     """一条消息独立排版，更新流式正文时不重建其他历史。"""
 
     open_requested = Signal(str)
+    ui_state_changed = Signal(object, str, object)
+    form_submitted = Signal(str, object, bool)
 
     def __init__(self, role: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -243,6 +216,9 @@ class ChatMessage(QWidget):
         self._sources: list[dict[str, Any]] = []
         self._steps: list[dict[str, str]] = []
         self._diagrams: list[dict[str, Any]] = []
+        self._ui: dict[str, Any] | None = None
+        self._active_form: dict[str, str] | None = None
+        self._ui_identity: dict[str, Any] = {}
         self.setMinimumWidth(0)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -272,6 +248,11 @@ class ChatMessage(QWidget):
             inside.addLayout(top)
         self.tools: ChatToolCard = ChatToolCard(self.bubble)
         inside.addWidget(self.tools)
+        self.ui_content: UIContent = UIContent(self.bubble)
+        self.ui_content.state_changed.connect(self._ui_state)
+        self.ui_content.form_submitted.connect(self.form_submitted.emit)
+        self.ui_content.open_requested.connect(self._open)
+        inside.addWidget(self.ui_content)
         self.body: ChatMarkdown = ChatMarkdown(self.bubble)
         font = self.body.font()
         font.setPointSizeF(13)
@@ -304,18 +285,25 @@ class ChatMessage(QWidget):
         sources = message.get('sources', [])
         steps = message.get('tool_steps', [])
         diagrams = message.get('diagrams', [])
-        if (content, state, sources, steps, diagrams) == (self._content, self._state, self._sources, self._steps, self._diagrams):
+        ui, active_form = message.get('ui'), message.get('active_form')
+        self._ui_identity = message.get('ui_identity', {})
+        if (content, state, sources, steps, diagrams, ui, active_form) == (self._content, self._state, self._sources, self._steps, self._diagrams, self._ui, self._active_form):
             return
+        body_changed = content != self._content or sources != self._sources
         self._content, self._state = content, state
         self._sources = [dict(source) for source in sources]
         self._steps = [dict(step) for step in steps]
         self._diagrams = diagrams
+        if ui != self._ui or active_form != self._active_form:
+            self.ui_content.set_document(ui, active_form)
+        self._ui, self._active_form = deepcopy(ui), deepcopy(active_form)
         self.diagrams.set_diagrams(diagrams)
-        self.tools.set_steps(steps)
+        self.tools.set_steps([{key: value for key, value in step.items() if key != 'commentary'} for step in steps]
+                             if self.ui_content.text_content() else steps)
         self.copy_button.setVisible(bool(content) and state != 'streaming')
-        self.body.setVisible(bool(content))
+        self.body.setVisible(bool(content) and not self.ui_content.contains_tail(content))
         self.state_label.setText({'error': '未完成', 'cancelled': '已停止', 'streaming': '正在回应'}.get(state, ''))
-        if self.role == 'assistant':
+        if body_changed and self.role == 'assistant':
             safe = content
             # 来源编号变成可点引用，但只映射实际返回的来源。
             allowed = {source['id']: source['url'] for source in sources if public_url(source.get('url'))}
@@ -324,14 +312,20 @@ class ChatMessage(QWidget):
             self.body.document().setMarkdown(safe, QTextDocument.MarkdownFeature.MarkdownDialectGitHub
                                              | QTextDocument.MarkdownFeature.MarkdownNoHTML)
             self._color_links()
-        else:
+        elif body_changed:
             self.body.setPlainText(content)
         self.sources.set_sources(sources)
         self.body._fit()
 
     def _copy(self) -> None:
-        QApplication.clipboard().setText(self._content)
+        texts = self.ui_content.text_content()
+        if self._content and not self.ui_content.contains_tail(self._content):
+            texts.append(self._content)
+        QApplication.clipboard().setText('\n\n'.join(texts))
         self.copy_button.setToolTip('已复制')
+
+    def _ui_state(self, component_id: str, state: dict[str, Any]) -> None:
+        self.ui_state_changed.emit(dict(self._ui_identity), component_id, state)
 
     def _open(self, url: QUrl) -> None:
         if any(source['url'] == url.toString() and public_url(source['url']) for source in self._sources):
@@ -378,12 +372,15 @@ class ChatMessage(QWidget):
         self.sources.apply_theme()
         self.tools.apply_theme()
         self.diagrams.apply_theme()
+        self.ui_content.apply_theme()
 
 
 class ChatTranscript(QScrollArea):
     """只追加或更新受影响的消息，用户阅读旧消息时保持滚动位置。"""
 
     open_requested = Signal(str)
+    ui_state_changed = Signal(object, str, object)
+    form_submitted = Signal(str, object, bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -468,24 +465,44 @@ class ChatTranscript(QScrollArea):
                 old.deleteLater()
                 item = ChatMessage(message.get('role', 'system'), self.content)
                 item.open_requested.connect(self.open_requested.emit)
+                item.ui_state_changed.connect(self._ui_state_changed)
+                item.form_submitted.connect(self.form_submitted.emit)
                 self.items.insert(index, item)
                 self.messages_layout.insertWidget(index, item)
             if index == len(self.items):
                 item = ChatMessage(message.get('role', 'system'), self.content)
                 item.open_requested.connect(self.open_requested.emit)
+                item.ui_state_changed.connect(self._ui_state_changed)
+                item.form_submitted.connect(self.form_submitted.emit)
                 self.items.append(item)
                 self.messages_layout.addWidget(item)
-            self.items[index].set_message(message)
+            account, _, conversation_id = identity.partition(':')
+            ui = message.get('ui')
+            context = {'account': int(account) if account.isdecimal() else -1,
+                       'conversation_id': conversation_id,
+                       'response_id': ui.get('response_id') if isinstance(ui, dict) else None}
+            self.items[index].set_message({**message, 'ui_identity': context})
         self.older_button.setVisible(self._start > 0)
         self._updating = False
         self._restore_timer.start(0)
+
+    def _ui_state_changed(self, identity: dict[str, Any], component_id: str, state: dict[str, Any]) -> None:
+        """局部交互固定当前阅读锚点，即使原来正好停在底部也不自动下跳。"""
+        self._follow = False
+        self._anchor = self._capture_anchor()
+        self.ui_state_changed.emit(identity, component_id, state)
 
     def toPlainText(self) -> str:
         """供选择复制和辅助技术使用的完整可见会话文本。"""
         texts: list[str] = []
         for item in self.items:
-            texts.extend(step.get('commentary', '') for step in item._steps)
-            texts.append(item._content)
+            if isinstance(item._ui, dict):
+                texts.extend(item.ui_content.text_content())
+                if not item.ui_content.contains_tail(item._content):
+                    texts.append(item._content)
+            else:
+                texts.extend(step.get('commentary', '') for step in item._steps)
+                texts.append(item._content)
         return '\n\n'.join(text for text in texts if text)
 
     def _older(self) -> None:

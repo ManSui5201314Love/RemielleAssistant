@@ -13,6 +13,7 @@ TOOL_TITLES: dict[str, str] = {
     'get_miyoushe_account': '查看米游社绑定', 'get_miyoushe_notes': '查询米游社便笺',
     'get_miyoushe_dashboard': '查询米游社游戏档案',
     'show_diagram': '展示交互讲解',
+    'render_ui': '展示交互内容',
 }
 STEP_STATES: set[str] = {'running', 'waiting', 'complete', 'failed', 'declined', 'skipped', 'cancelled', 'accepted'}
 
@@ -39,6 +40,8 @@ def _result_summary(result: dict[str, Any], name: str) -> tuple[str, str]:
         return 'failed', str(detail)[:500]
     if name == 'show_diagram':
         return 'complete', '图示已展示；点选只切换讲解，不执行任务'
+    if name == 'render_ui':
+        return 'complete', '交互内容已展示；本地切换与计算不会执行游戏操作'
     if name in {'list_tasks', 'list_schedules', 'get_execution_history'} and isinstance(result.get('items'), list):
         total = result.get('total', len(result['items']))
         return 'complete', f'已读取 {len(result["items"])} / {total} 条本地记录'[:500]

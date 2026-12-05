@@ -23,6 +23,9 @@ from zzz_od.ai.game_tools import (
     GameTools,
     ToolRequest,
 )
+from zzz_od.ai.generative_ui.datasets import DataCatalog
+from zzz_od.ai.generative_ui.state import validate_form_values
+from zzz_od.ai.generative_ui.tools import UI_TOOL_DEFINITION, UIStateManager
 from zzz_od.ai.interaction_tools import QUESTION_TOOL_DEFINITION, Question
 from zzz_od.ai.persona import system_prompt
 from zzz_od.ai.provider import Cancelled, DeepSeekProvider, ProviderError
@@ -65,6 +68,21 @@ class Turn:
     save_warning: str = ''
     tool_steps: list[dict[str, str]] = field(default_factory=list)
     diagrams: list[dict[str, Any]] = field(default_factory=list)
+    ui: UIStateManager = field(default_factory=lambda: UIStateManager(uuid4().hex))
+    datasets: DataCatalog = field(default_factory=DataCatalog)
+    visible_size: int = 0
+    limit_message: str = ''
+
+
+@dataclass(frozen=True, slots=True)
+class UIFormQuestion:
+    """生成表单复用普通提问的等待身份与超时，不生成第二条 Agent。"""
+
+    component: dict[str, Any]
+
+    @property
+    def question(self) -> str:
+        return self.component['title']
 
 
 @dataclass(slots=True)
@@ -89,6 +107,7 @@ class ChatController(QObject):
     sources_changed = Signal()
     tool_steps_changed = Signal()
     diagrams_changed = Signal()
+    ui_changed = Signal()
     busy_changed = Signal(bool)
     error = Signal(str)
     _stream = Signal(object, str)
@@ -122,7 +141,7 @@ class ChatController(QObject):
         self._turn: Turn | None = None
         self._thread: Thread | None = None
         self._closed: Event = Event()
-        self._pending: tuple[str, Invocation, ToolRequest | Question, float] | None = None
+        self._pending: tuple[str, Invocation, ToolRequest | Question | UIFormQuestion, float] | None = None
         self.current_conversation_id: str = ''
         self.messages: list[dict[str, Any]] = []
         self.conversations: list[dict[str, Any]] = []
@@ -195,6 +214,23 @@ class ChatController(QObject):
         if pending is None or not isinstance(pending[2], Question):
             return None
         return {'id': pending[0], **pending[2].snapshot()}
+
+    @property
+    def ui_document(self) -> dict[str, Any] | None:
+        """完整组件可以边流式边操作，尚未校验的工具分片不会进入界面。"""
+        turn = self._turn
+        if turn is None or not self._active(turn):
+            return None
+        document = turn.ui.document()
+        return document if document['components'] else None
+
+    @property
+    def pending_ui_form(self) -> dict[str, str] | None:
+        pending = self._pending
+        if pending is None or not isinstance(pending[2], UIFormQuestion):
+            return None
+        return {'id': pending[0], 'response_id': pending[1].turn.ui.response_id,
+                'component_id': pending[2].component['component_id']}
 
     @property
     def pending_approval(self) -> dict[str, str] | None:
@@ -381,12 +417,12 @@ class ChatController(QObject):
         content, state, message = '', 'complete', ''
         exchange: list[dict[str, Any]] = []
         try:
-            definitions = [*TOOL_DEFINITIONS, *MIYOUSHE_TOOL_DEFINITIONS, QUESTION_TOOL_DEFINITION, DIAGRAM_TOOL_DEFINITION,
+            definitions = [*TOOL_DEFINITIONS, *MIYOUSHE_TOOL_DEFINITIONS, QUESTION_TOOL_DEFINITION, DIAGRAM_TOOL_DEFINITION, UI_TOOL_DEFINITION,
                            *(WEB_TOOL_DEFINITIONS if web is not None else [])]
 
             def execute(name: str, arguments: dict[str, Any], cancel: Event) -> dict[str, Any]:
                 step = {'id': uuid4().hex, 'name': name, 'title': TOOL_TITLES[name],
-                        'state': 'running' if name in READ_TOOL_NAMES or name in WEB_TOOL_NAMES or name in MIYOUSHE_TOOL_NAMES or name == 'show_diagram' else 'waiting',
+                        'state': 'running' if name in READ_TOOL_NAMES or name in WEB_TOOL_NAMES or name in MIYOUSHE_TOOL_NAMES or name in {'show_diagram', 'render_ui'} else 'waiting',
                         'detail': ''}
                 self._emit(self._tool_progress, turn, dict(step))
                 try:
@@ -411,12 +447,14 @@ class ChatController(QObject):
                     }.get(name, '正在查看米游社绑定…'))
                     result = self._miyoushe_service.query(turn.account, name, arguments, cancel)
                     self._emit(self._miyoushe_changed, turn.account)
-                    return dashboard_for_model(result) if name == 'get_miyoushe_dashboard' else result
+                    safe = dashboard_for_model(result) if name == 'get_miyoushe_dashboard' else result
+                    return self._with_ui_datasets(turn, name, safe)
                 if name in WEB_TOOL_NAMES:
                     if web is None:
                         return {'ok': False, 'error': '联网搜索已关闭，请由用户在聊天输入栏开启'}
                     self._emit(self._progress, turn, '正在搜索公开资料…' if name == 'web_search' else '正在读取网页正文…')
                     result = web.execute(name, arguments, cancel)
+                    turn.datasets.record_web_sources(web.sources)
                     self._emit(self._web_sources, turn, web.sources)
                     return result
                 return self._invoke(turn, name, arguments)
@@ -444,6 +482,12 @@ class ChatController(QObject):
         if not self._closed.is_set():
             signal.emit(*args)
 
+    @staticmethod
+    def _with_ui_datasets(turn: Turn, name: str, result: dict[str, Any]) -> dict[str, Any]:
+        """只在一次工具执行完成后登记；模型只能引用该轮白名单快照。"""
+        datasets = turn.datasets.record(name, result)
+        return {**result, 'ui_datasets': datasets} if datasets else result
+
     @Slot(int)
     def _on_miyoushe_changed(self, account: int) -> None:
         if not self._closed.is_set() and account == self._account == self.ctx.current_instance_idx:
@@ -464,9 +508,32 @@ class ChatController(QObject):
     def _on_stream(self, turn: Turn, text: str) -> None:
         if self._turn is not turn or turn.cancel.is_set():
             return
+        remaining = max(0, 120_000 - turn.visible_size)
+        overflow = len(text) > remaining
+        text = text[:remaining]
+        turn.visible_size += len(text)
         turn.partial += text
         if turn.account == self._account and turn.conversation_id == self.current_conversation_id:
             self.delta.emit(text)
+        if overflow:
+            turn.limit_message = '本轮可见内容超过 120000 字，已停止继续生成；此前正文和组件已保留。'
+            self.cancel()
+
+    @staticmethod
+    def _archive_ui_text(turn: Turn, text: str) -> None:
+        """混排文本到达边界时，末段仍保存在原 content 字段，不能阻断收尾。"""
+        try:
+            turn.ui.append_text(text)
+        except ValueError:
+            turn.save_warning = turn.save_warning or '正文较长，末段已单独保存在组件后；此前交互内容仍然保留。'
+            log.warning('对话混排文字达到上限，末段使用独立正文保存')
+
+    def _ui_for_save(self, turn: Turn, text: str) -> dict[str, Any] | None:
+        """普通聊天不被 UI 归档限制影响；已有组件始终有可保存的快照。"""
+        if not turn.ui.document()['components']:
+            return None
+        self._archive_ui_text(turn, text)
+        return turn.ui.document()
 
     @Slot(object)
     def _on_round_started(self, turn: Turn) -> None:
@@ -507,6 +574,7 @@ class ChatController(QObject):
                 return
             step = dict(step)
             if turn.partial:
+                self._archive_ui_text(turn, turn.partial)
                 step['commentary'] = turn.partial
                 turn.partial = ''
                 if turn.account == self._account and turn.conversation_id == self.current_conversation_id:
@@ -530,6 +598,29 @@ class ChatController(QObject):
             invocation.result.set_result({'ok': False, 'state': 'cancelled'})
             return
         try:
+            if invocation.name == 'render_ui':
+                if self._pending is not None:
+                    raise ValueError('已有一个待确认请求，请先处理后再展示新表单')
+                previous = {component['component_id'] for component in turn.ui.document()['components']}
+                identities = turn.ui.add(invocation.arguments, turn.datasets)
+                forms = [component for component in turn.ui.document()['components']
+                         if component['component_id'] in identities and component['component_id'] not in previous and component['type'] == 'form'
+                         and component['props']['mode'] == 'agent']
+                if forms:
+                    component = forms[0]
+                    self._pending = (uuid4().hex, invocation, UIFormQuestion(deepcopy(component)), time.monotonic() + 600)
+                    self.status_text = '这几项想听听你的决定。填好后提交，也可以取消。'
+                    self.activity.emit(self.status_text)
+                self.ui_changed.emit()
+                if not forms:
+                    document = turn.ui.document()
+                    reused_forms = {component['component_id']: document['states'][component['component_id']]
+                                    for component in document['components'] if component['component_id'] in identities
+                                    and component['component_id'] in previous and component['type'] == 'form'}
+                    invocation.result.set_result({'ok': True, 'state': 'displayed', 'component_ids': identities,
+                                                  'previous_forms': reused_forms,
+                                                  'message': '组件已展示，本地交互不会发起模型请求或执行任务'})
+                return
             if invocation.name == 'show_diagram':
                 diagram = parse_diagram(invocation.arguments)
                 if len(turn.diagrams) >= 3:
@@ -543,7 +634,8 @@ class ChatController(QObject):
             if invocation.name in READ_TOOL_NAMES:
                 self.status_text = '正在查看当前账号的本地记录…'
                 self.activity.emit(self.status_text)
-                invocation.result.set_result(self.tools.read(invocation.name, invocation.arguments, turn.account))
+                result = self.tools.read(invocation.name, invocation.arguments, turn.account)
+                invocation.result.set_result(self._with_ui_datasets(turn, invocation.name, result))
                 return
             if self._pending is not None:
                 raise ValueError('已有一个待确认请求，不能同时执行新的操作')
@@ -625,14 +717,71 @@ class ChatController(QObject):
         self._resolve_question(request_id, {'ok': False, 'state': 'skipped',
                                            'message': '用户跳过本次提问，不要猜测答案或重复提出同一个问题'})
 
+    def update_ui_state(self, identity: dict[str, Any], component_id: str, state: dict[str, Any]) -> bool:
+        """主窗口、桌宠与历史共用状态写入口，旧账号回调不能污染当前会话。"""
+        if (self._closed.is_set() or not isinstance(identity, dict)
+                or identity.get('account') != self._account or self._account != self.ctx.current_instance_idx
+                or identity.get('conversation_id') != self.current_conversation_id):
+            return False
+        response_id = identity.get('response_id')
+        try:
+            turn = self._turn
+            if turn is not None and turn.ui.response_id == response_id and self._active(turn):
+                component = next((item for item in turn.ui.document()['components'] if item['component_id'] == component_id), None)
+                if component is None:
+                    return False
+                if component['type'] == 'form' and component['props']['mode'] == 'agent':
+                    pending = self.pending_ui_form
+                    if pending is None or pending['component_id'] != component_id or state.get('status', 'editing') != 'editing':
+                        return False
+                turn.ui.update(component_id, state)
+            else:
+                message = next((item for item in self.messages if isinstance(item.get('ui'), dict)
+                                and item['ui'].get('response_id') == response_id), None)
+                component = next((item for item in message['ui'].get('components', []) if isinstance(item, dict)
+                                  and item.get('component_id') == component_id), None) if message else None
+                if component is None or component['type'] == 'form' and component['props']['mode'] == 'agent':
+                    return False
+                message['ui'] = self.store.update_ui_state(self._account, self.current_conversation_id,
+                                                           response_id, component_id, state)
+            self.ui_changed.emit()
+            return True
+        except (ValueError, OSError) as error:
+            self._fail(str(error))
+            self.ui_changed.emit()
+            return False
+
+    def submit_ui_form(self, request_id: str, values: dict[str, Any], *, cancelled: bool = False) -> bool:
+        """只接受当前等待表单；自动同意不自动填选项、不自动提交。"""
+        pending = self._pending
+        if pending is None or pending[0] != request_id or not isinstance(pending[2], UIFormQuestion):
+            return False
+        if not self._active(pending[1].turn) or time.monotonic() >= pending[3]:
+            self._resolve_question(request_id, {'ok': False, 'state': 'expired', 'message': '表单已失效，没有提交答案'})
+            return False
+        try:
+            answer = validate_form_values(pending[2].component, values, partial=cancelled)
+        except ValueError as error:
+            self._fail(str(error))
+            return False
+        self._resolve_question(request_id, {'ok': not cancelled, 'state': 'skipped' if cancelled else 'answered',
+                                           'answer': answer, 'message': '用户取消，没有授权执行任何操作' if cancelled else '用户已明确提交偏好，尚未授权操作'})
+        return True
+
     def _resolve_question(self, request_id: str, result: dict[str, Any]) -> None:
         """先解除唯一等待，再保存可见记录并唤醒工作线程。"""
         pending = self._pending
-        if pending is None or pending[0] != request_id or not isinstance(pending[2], Question):
+        if pending is None or pending[0] != request_id or not isinstance(pending[2], (Question, UIFormQuestion)):
             return
         _, invocation, question, _ = pending
         self._pending = None
         self.question_requested.emit(None)
+        if isinstance(question, UIFormQuestion):
+            component_id = question.component['component_id']
+            previous = invocation.turn.ui.document()['states'][component_id]
+            status = 'submitted' if result.get('ok') else 'expired' if result.get('state') == 'expired' else 'cancelled'
+            invocation.turn.ui.update(component_id, {**previous, 'values': result.get('answer', previous['values']), 'status': status})
+            self.ui_changed.emit()
         if invocation.result.done():
             return
         try:
@@ -652,7 +801,7 @@ class ChatController(QObject):
         """取消、超时与退出使用同一收尾路径。"""
         if self._pending is None:
             return
-        if isinstance(self._pending[2], Question):
+        if isinstance(self._pending[2], (Question, UIFormQuestion)):
             self._resolve_question(self._pending[0], {'ok': False, 'state': state,
                                                      'message': '提问已超时或取消，没有选择任何答案；不要自动重复提问'})
         else:
@@ -677,7 +826,9 @@ class ChatController(QObject):
                      exchange: list[dict[str, Any]]) -> None:
         if self._turn is not turn:
             return
-        if turn.cancel.is_set():
+        if turn.limit_message:
+            state, message = 'error', turn.limit_message
+        elif turn.cancel.is_set():
             state, message = 'cancelled', '本轮生成已停止；已确认启动的游戏任务继续运行。'
         self._dismiss_pending('cancelled')
         self._turn = None
@@ -685,14 +836,15 @@ class ChatController(QObject):
         for step in turn.tool_steps:
             if step['state'] in {'running', 'waiting'}:
                 step.update(state='cancelled' if state == 'cancelled' else 'failed', detail='本轮已结束，未取得结果')
+        ui = self._ui_for_save(turn, content if state == 'complete' else turn.partial or message)
         save_failed = False
         try:
             if state == 'complete':
                 self.store.complete(turn.account, turn.conversation_id, turn.user_index, content, exchange,
-                                    sources=turn.sources, tool_steps=turn.tool_steps, diagrams=turn.diagrams)
+                                    sources=turn.sources, tool_steps=turn.tool_steps, diagrams=turn.diagrams, ui=ui)
             else:
                 self.store.append(turn.account, turn.conversation_id, 'assistant', turn.partial or message, state,
-                                  tool_steps=turn.tool_steps, sources=turn.sources, diagrams=turn.diagrams)
+                                  tool_steps=turn.tool_steps, sources=turn.sources, diagrams=turn.diagrams, ui=ui)
             if message and turn.partial:
                 self.store.append(turn.account, turn.conversation_id, 'system', message, state)
         except (ValueError, OSError):
@@ -702,7 +854,8 @@ class ChatController(QObject):
             if turn.account == self._account:
                 self.messages.append({'role': 'assistant', 'content': content or turn.partial or message,
                                       'state': state, 'tool_steps': [dict(step) for step in turn.tool_steps],
-                                      'sources': [dict(source) for source in turn.sources], 'diagrams': deepcopy(turn.diagrams)})
+                                      'sources': [dict(source) for source in turn.sources], 'diagrams': deepcopy(turn.diagrams),
+                                      **({'ui': ui} if ui is not None else {})})
                 self.changed.emit()
         else:
             self.reload()
@@ -718,19 +871,22 @@ class ChatController(QObject):
         """退出不等待网络，也不让迟到的模型请求操作游戏或写入已关闭页面。"""
         if self._closed.is_set():
             return
-        self.cancel()
-        self.miyoushe.shutdown()
-        if self._turn is not None:
-            turn = self._turn
-            for step in turn.tool_steps:
-                if step['state'] in {'running', 'waiting'}:
-                    step.update(state='cancelled', detail='应用已退出，本次调用中断')
-            try:
+        try:
+            self.cancel()
+            self.miyoushe.shutdown()
+            if self._turn is not None:
+                turn = self._turn
+                for step in turn.tool_steps:
+                    if step['state'] in {'running', 'waiting'}:
+                        step.update(state='cancelled', detail='应用已退出，本次调用中断')
+                ui = self._ui_for_save(turn, turn.partial or '应用已退出，本轮生成中断。')
                 self.store.append(turn.account, turn.conversation_id, 'assistant',
                                   turn.partial or '应用已退出，本轮生成中断。', 'cancelled',
-                                  tool_steps=turn.tool_steps, sources=turn.sources, diagrams=turn.diagrams)
-            except (ValueError, OSError):
-                log.error('退出时无法保存被中断的对话')
-        self._closed.set()
-        self._timer.stop()
-        self._turn = None
+                                  tool_steps=turn.tool_steps, sources=turn.sources, diagrams=turn.diagrams,
+                                  ui=ui)
+        except (ValueError, OSError):
+            log.error('退出时无法保存被中断的对话')
+        finally:
+            self._closed.set()
+            self._timer.stop()
+            self._turn = None

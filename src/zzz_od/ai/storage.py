@@ -20,6 +20,9 @@ from one_dragon.utils.local_storage import atomic_write
 from one_dragon.utils.local_storage import protect as _protect
 from one_dragon.utils.local_storage import unprotect as _unprotect
 from zzz_od.ai.diagram_tools import validate_diagrams
+from zzz_od.ai.generative_ui.state import validate_state
+from zzz_od.ai.generative_ui.tools import validate_document
+from zzz_od.ai.generative_ui.validator import bounded, validate_component
 from zzz_od.ai.provider import INTENSITIES, MODELS
 from zzz_od.ai.tool_activity import validate_steps
 from zzz_od.ai.web_tools import validate_sources
@@ -203,7 +206,8 @@ class ConversationStore:
     def append(self, account: int, conversation_id: str, role: str, content: str,
                state: str = 'complete', *, tool_steps: list[dict[str, str]] | None = None,
                sources: list[dict[str, Any]] | None = None,
-               diagrams: list[dict[str, Any]] | None = None) -> int:
+               diagrams: list[dict[str, Any]] | None = None,
+               ui: dict[str, Any] | None = None) -> int:
         """消息先落盘再更新界面，防止两个写入者丢失历史。"""
         if role not in {'user', 'assistant', 'system'} or state not in {'complete', 'error', 'cancelled'} or not isinstance(content, str) or len(content) > 120_000:
             raise ValueError('消息内容或状态无效')
@@ -211,6 +215,8 @@ class ConversationStore:
         validate_steps([] if tool_steps is None else tool_steps)
         validate_sources([] if sources is None else sources)
         validate_diagrams([] if diagrams is None else diagrams)
+        if ui is not None:
+            validate_document(ui)
         with file_lock(path.with_suffix('.lock')):
             data = self.load(account, conversation_id)
             if len(data['messages']) >= 2000:
@@ -222,6 +228,8 @@ class ConversationStore:
                 data['messages'][-1]['sources'] = [dict(source) for source in sources]
             if diagrams:
                 data['messages'][-1]['diagrams'] = deepcopy(diagrams)
+            if ui is not None:
+                data['messages'][-1]['ui'] = deepcopy(ui)
             if role == 'user' and data['title'] == '新的对话':
                 data['title'] = content.replace('\n', ' ')[:28]
             self._write(path, data)
@@ -276,12 +284,15 @@ class ConversationStore:
     def complete(self, account: int, conversation_id: str, user_index: int, content: str,
                  exchange: list[dict[str, Any]], sources: list[dict[str, Any]] | None = None,
                  tool_steps: list[dict[str, str]] | None = None,
-                 diagrams: list[dict[str, Any]] | None = None) -> None:
+                 diagrams: list[dict[str, Any]] | None = None,
+                 ui: dict[str, Any] | None = None) -> None:
         """加密完整协议；推理不进入可见历史、YAML 或日志。"""
         self._validate_exchange(exchange)
         validate_sources([] if sources is None else sources)
         validate_steps([] if tool_steps is None else tool_steps)
         validate_diagrams([] if diagrams is None else diagrams)
+        if ui is not None:
+            validate_document(ui)
         if exchange[-1]['content'] != content or len(content) > 120_000:
             raise ValueError('对话答案与续接协议不一致')
         try:
@@ -306,10 +317,40 @@ class ConversationStore:
                 answer['tool_steps'] = [dict(step) for step in tool_steps]
             if diagrams:
                 answer['diagrams'] = deepcopy(diagrams)
+            if ui is not None:
+                answer['ui'] = deepcopy(ui)
             messages.append(answer)
             data.setdefault('protocol_turns', []).append(
                 {'start': user_index, 'through': len(messages) - 1, 'data': sealed})
             self._write(path, data)
+
+    def update_ui_state(self, account: int, conversation_id: str, response_id: str,
+                        component_id: str, state: dict[str, Any]) -> dict[str, Any]:
+        """只替换指定回复的组件状态，保留完整协议和其他损坏组件的原始数据。"""
+        path = self._path(account, conversation_id)
+        with file_lock(path.with_suffix('.lock')):
+            data = self.load(account, conversation_id)
+            matching = [message['ui'] for message in data['messages'] if isinstance(message.get('ui'), dict)
+                        and message['ui'].get('response_id') == response_id]
+            if len(matching) != 1:
+                raise ValueError('回复已变化，组件状态没有保存')
+            document = matching[0]
+            bounded(document, 640_000)
+            if document.get('schema_version') != 1 or not isinstance(document.get('states'), dict):
+                raise ValueError('此交互内容版本暂不支持修改')
+            matches = [component for component in document.get('components', []) if isinstance(component, dict)
+                       and component.get('component_id') == component_id]
+            if len(matches) != 1:
+                raise ValueError('组件已经不存在或编号重复')
+            component = matches[0]
+            validate_component(component)
+            updated = validate_state(component, state)
+            previous = document['states'].get(component_id, {})
+            if component['type'] == 'form' and previous.get('status') in {'submitted', 'cancelled', 'expired'} and previous != updated:
+                raise ValueError('此表单已结束，请新建表单')
+            document['states'][component_id] = updated
+            self._write(path, data)
+            return deepcopy(document)
 
     @staticmethod
     def _quoted(messages: list[dict[str, str]]) -> list[dict[str, str]]:
