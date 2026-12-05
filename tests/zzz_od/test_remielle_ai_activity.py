@@ -54,6 +54,13 @@ def test_accepted_is_distinct_from_completed_and_errors_are_visible():
     assert result_summary({'ok': False, 'state': 'declined'})[0] == 'declined'
 
 
+def test_dashboard_activity_survives_history_and_preserves_expired_error():
+    value = {**step(), 'name': 'get_miyoushe_dashboard'}
+    validate_steps([value])
+    assert result_summary({'ok': False, 'state': 'expired', 'error': '请重新扫码'},
+                          'get_miyoushe_dashboard') == ('failed', '请重新扫码')
+
+
 def test_persona_precedes_permissions_without_creating_fictitious_history():
     prompt = system_prompt()
     assert prompt.index('蕾米埃尔·丹') < prompt.index(SYSTEM_RULES)

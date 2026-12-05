@@ -29,6 +29,8 @@ class MiyousheController(QObject):
         self.status_text: str = ''
         self.qr_url: str = ''
         self.notes: dict[str, Any] = {}
+        self.dashboard: dict[str, Any] = {}
+        self._dashboard_attempts: dict[tuple[int, str], float] = {}
         self.action: str = ''
         self._job: str = ''
         self._cancel: Event = Event()
@@ -48,10 +50,15 @@ class MiyousheController(QObject):
             return
         self.snapshot = self.service.snapshot(self.account)
         self.notes = self.snapshot.get('notes', {})
+        self.dashboard = self.snapshot.get('dashboard', {})
+        if not self.notes and self.dashboard:
+            section = self.dashboard.get('sections', {}).get('notes', {})
+            if section.get('ok'):
+                self.notes = {**section['data'], 'observed_at': self.dashboard.get('observed_at')}
         if not self.busy:
             self.state = self.snapshot['state']
             self.status_text = self.snapshot.get('error') or {
-                'connected': '扫码绑定已保存。便笺按查询时的接口状态显示。',
+                'connected': '扫码绑定已保存。游戏数据按米游社查询时的快照显示。',
                 'no_roles': '已登录，但没有找到绝区零角色。请检查米游社 App 的游戏绑定。',
                 'role_required': '已登录。请选择与当前小助手账号对应的角色。',
             }.get(self.state, '')
@@ -63,6 +70,28 @@ class MiyousheController(QObject):
     def refresh_notes(self) -> bool:
         return self._start('notes')
 
+    def refresh_dashboard(self) -> bool:
+        """手动刷新所有战绩，共用现有工作线程和取消状态。"""
+        return self._start('dashboard')
+
+    def ensure_dashboard(self) -> bool:
+        """主页可见时自动同步；失败后至少一分钟才自动重试。"""
+        if self.busy or self._closed.is_set() or self.snapshot.get('state') != 'connected':
+            return False
+        if self.dashboard and not self.snapshot.get('dashboard_stale'):
+            observed = self.dashboard.get('observed_at')
+            # 服务快照重新计算过期状态，不向本机绑定写入游戏数据。
+            self.snapshot = self.service.snapshot(self.account)
+            if observed and not self.snapshot.get('dashboard_stale'):
+                return False
+        role = self.snapshot.get('selected_role') or {}
+        key = (self.account, role.get('uid', ''))
+        now = time.monotonic()
+        if now - self._dashboard_attempts.get(key, -60) < 60:
+            return False
+        self._dashboard_attempts[key] = now
+        return self.refresh_dashboard()
+
     def _start(self, action: str) -> bool:
         if self._closed.is_set() or self.busy:
             return False
@@ -70,7 +99,9 @@ class MiyousheController(QObject):
         self.action = action
         self._job = uuid4().hex
         self.qr_url = ''
-        self.state, self.status_text = 'loading', '正在获取二维码…' if action == 'login' else '正在查询游戏便笺…'
+        self.state, self.status_text = 'loading', ('正在获取二维码…' if action == 'login' else
+                                                '正在同步战绩、代理人、邦布和调频记录…' if action == 'dashboard'
+                                                else '正在查询游戏便笺…')
         self.changed.emit()
         self._thread = Thread(target=self._run, args=(self._job, self.account, action, self._cancel),
                               name='remielle-miyoushe', daemon=True)
@@ -80,8 +111,9 @@ class MiyousheController(QObject):
     def _run(self, job: str, account: int, action: str, cancel: Event) -> None:
         result: dict[str, Any]
         try:
-            if action == 'notes':
-                result = {'action': 'notes', 'result': self.service.query(account, 'get_miyoushe_notes', {}, cancel, force=True)}
+            if action in {'notes', 'dashboard'}:
+                name = 'get_miyoushe_dashboard' if action == 'dashboard' else 'get_miyoushe_notes'
+                result = {'action': action, 'result': self.service.query(account, name, {}, cancel, force=True)}
             else:
                 qr = self.service.client.create_qr(cancel)
                 if not self._closed.is_set() and not cancel.is_set():
@@ -163,7 +195,7 @@ class MiyousheController(QObject):
     def account_changed(self, account: int) -> None:
         self.cancel()
         self.account = account
-        self.snapshot, self.notes = {}, {}
+        self.snapshot, self.notes, self.dashboard = {}, {}, {}
         self.reload()
 
     def logout(self) -> bool:

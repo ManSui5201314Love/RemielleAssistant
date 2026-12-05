@@ -367,7 +367,7 @@ class ScheduleInterface(BaseInterface):
         layout = QVBoxLayout(content)
         layout.setContentsMargins(28, 24, 28, 28)
         layout.setSpacing(16)
-        heading = RemiellePageHeader('定时计划', '把时间安排好，剩下的交给我。', 'SCHEDULE', content)
+        heading = RemiellePageHeader('定时计划', content)
         self.new_button: PrimaryPushButton = PrimaryPushButton('新建计划', content, FluentIcon.ADD)
         apply_primary_skin(self.new_button)
         self.new_button.clicked.connect(lambda: self.open_editor())

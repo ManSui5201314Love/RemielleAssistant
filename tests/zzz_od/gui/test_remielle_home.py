@@ -66,6 +66,45 @@ def test_daily_count_excludes_weekly_and_disabled_and_unknown_charge(page):
     assert '每周任务' in page.last_text.text()
 
 
+def test_home_shows_real_miyoushe_energy_roster_and_gacha(page, tmp_path):
+    from threading import Event
+
+    from zzz_od.gui.services.miyoushe_controller import MiyousheController
+    from zzz_od.miyoushe.models import Credentials, Role
+    from zzz_od.miyoushe.service import MiyousheService
+    from zzz_od.miyoushe.store import MiyousheStore
+
+    api = Mock()
+    api.prepare_notes_credentials.side_effect = lambda auth, cancel, force=False: auth
+    api.dashboard.return_value = {'sections': {
+        'profile': {'ok': True, 'data': {'active_days': 123, 'achievements': 456, 'agent_count': 34, 'bangboo_count': 21}},
+        'agents': {'ok': True, 'data': [{'id': 1011, 'name': '安比', 'level': 60}]},
+        'notes': {'ok': True, 'data': {'energy': {'current': 180, 'maximum': 240},
+                                      'engagement': {'current': 400, 'maximum': 400}}},
+        'gacha': {'ok': True, 'data': {'pools': {'GACHA_TYPE_CHARACTER_UP': {'ok': True, 'data': {
+            'complete': False, 'records': [{'id': '123', 'name': '蕾米埃尔', 'rarity': 'S', 'time': '2026-12-05T10:00:00+08:00'}]}}}}}}}
+    svc = MiyousheService(MiyousheStore(tmp_path), api)
+    svc.bind(0, Credentials('123456', 'a' * 32, {'ltuid': '123456', 'ltoken': 'private'}),
+             [Role('100000001', 'prod_gf_cn', '测试角色', '官服', 60)])
+    assert svc.query(0, 'get_miyoushe_dashboard', {}, Event())['ok']
+    controller = MiyousheController(svc, 0)
+    try:
+        page.set_miyoushe_controller(controller)
+        page.refresh_status()
+        assert page.stats[2].value.text() == '180 / 240'
+        assert '米游社' in page.stats[2].note.text()
+        assert '测试角色' in page.miyoushe_card.profile.text()
+        assert page.stats[0].value.text() == '测试角色'
+        assert page.miyoushe_card.agent_gallery.tiles[0].picture.accessibleName() == '安比图片'
+        assert '蕾米埃尔' in page.miyoushe_card.gacha.text()
+        assert '400/400' in page.miyoushe_card.daily.text()
+        controller.account_changed(1)
+        assert '测试角色' not in page.miyoushe_card.profile.text()
+        assert page.stats[2].value.text() == '未知'
+    finally:
+        controller.shutdown()
+
+
 @pytest.mark.parametrize(('moment', 'expected'), [
     (datetime(2026, 1, 2, 12), '01 月 02 日'),
     (datetime(2026, 12, 31, 12), '12 月 31 日'),
@@ -145,8 +184,9 @@ def test_missing_run_page_clears_start_request(page, monkeypatch):
 
 def test_narrow_layout_reflows_and_timer_stops(page):
     page._apply_layout(700)
-    assert page.stats_grid.itemAtPosition(0, 0).widget() is page.stats[2]
-    assert page.stats_grid.itemAtPosition(1, 0).widget() is page.stats[0]
+    assert page.bottom.direction() == home.QBoxLayout.Direction.TopToBottom
+    assert page.bottom.itemAt(0).widget() is page.game_column
+    assert page.stats_grid.itemAtPosition(0, 0).widget() is page.stats[1]
     page.on_interface_shown()
     assert page.timer.isActive()
     page.on_interface_hidden()
@@ -163,8 +203,9 @@ def test_progress_uses_records_and_hides_unknown_or_failed_sources(page):
         SimpleNamespace(get_estimated_charge_power=lambda: 300) if app_id == 'charge_plan'
         else original(app_id, idx))
     page.refresh_status()
-    assert page.stats[2].progress.value() == 100
-    assert not page.stats[2].progress.isHidden()
+    # 本地估算即使有记录，也不填充为主页米游社实时数据。
+    assert page.stats[2].value.text() == '未知'
+    assert page.stats[2].progress.isHidden()
     page.ctx.run_context.get_run_record = Mock(side_effect=RuntimeError('无法读取记录'))
     page.refresh_status()
     assert page.stats[1].progress.isHidden()
@@ -200,7 +241,7 @@ def test_record_error_does_not_hide_charge_or_schedule(page):
 
     page.ctx.run_context.get_run_record = get_record
     page.refresh_status()
-    assert page.stats[2].value.text() == '约 123 / 240'
+    assert page.stats[2].value.text() == '未知'
     assert page.stats[3].note.text() == '早间计划'
     assert '不可用' in page.plan_text.text()
 

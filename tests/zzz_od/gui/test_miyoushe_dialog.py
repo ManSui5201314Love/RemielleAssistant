@@ -43,6 +43,38 @@ def panel(controller_context):
 
 
 @pytest.mark.parametrize('theme', [Theme.LIGHT, Theme.DARK])
+def test_records_switch_categories_and_show_partial_pool_without_html(controller_context, theme):
+    from zzz_od.gui.widgets.miyoushe_dashboard import MiyousheRecordsView
+
+    app, controller, _ = controller_context
+    setTheme(theme)
+    controller.dashboard = {'sections': {
+        'agents': {'ok': True, 'data': [{'name': '<b>安比</b>', 'level': 60, 'rarity': 'A', 'rank': 2,
+                                      'element': 203, 'specialty': 2}]},
+        'bangboos': {'ok': True, 'data': [{'name': '鲨牙布', 'level': 60, 'rarity': 'S', 'rank': 3}]},
+        'gacha': {'ok': True, 'data': {'pools': {
+            'GACHA_TYPE_PERMANENT': {'ok': True, 'data': {'complete': False, 'records': [{
+                'time': '2026-12-05T10:00:00+08:00', 'name': '莱卡恩', 'rarity': 'S', 'item_type': '代理人'}]}},
+            'GACHA_TYPE_CHARACTER_UP': {'ok': False, 'error': '需要安全验证'}}}}}}
+    view = MiyousheRecordsView(controller)
+    try:
+        assert view.table.item(0, 0).text() == '<b>安比</b>'
+        assert view.table.item(0, 4).text() == '电 / 击破'
+        view.category.setCurrentIndex(1)
+        assert view.table.item(0, 0).text() == '鲨牙布'
+        view.category.setCurrentIndex(2)
+        assert view.table.item(0, 1).text() == '莱卡恩'
+        assert '分页' in view.status.text()
+        view.pool.setCurrentIndex(1)
+        assert view.table.rowCount() == 0 and '安全验证' in view.status.text()
+        controller.account_changed(2)
+        view.category.setCurrentIndex(0)
+        assert view.table.rowCount() == 0
+    finally:
+        view.close()
+
+
+@pytest.mark.parametrize('theme', [Theme.LIGHT, Theme.DARK])
 def test_qr_is_decodable_and_expired_code_is_removed(panel, theme):
     app, controller, _, widget = panel
     setTheme(theme)
@@ -69,6 +101,76 @@ def test_qr_is_decodable_and_expired_code_is_removed(panel, theme):
     assert not widget.cancel_button.isVisible()
 
 
+def test_records_use_current_game_names_for_new_element_and_specialty(controller_context):
+    from zzz_od.gui.widgets.miyoushe_dashboard import MiyousheRecordsView
+
+    _, controller, _ = controller_context
+    controller.dashboard = {'sections': {'agents': {'ok': True, 'data': [{
+        'name': '演示代理人', 'level': 60, 'rarity': 'S', 'rank': 0,
+        'element': 300, 'specialty': 7}]}}}
+    view = MiyousheRecordsView(controller)
+    try:
+        assert view.table.item(0, 4).text() == '流明 / 锋御'
+    finally:
+        view.close()
+
+
+def test_gacha_portraits_keep_s_rank_results_and_expand_all_draws(controller_context):
+    from zzz_od.gui.widgets.miyoushe_dashboard import MiyousheRecordsView
+
+    _, controller, _ = controller_context
+    controller.dashboard = {'sections': {'gacha': {'ok': True, 'data': {'pools': {
+        'GACHA_TYPE_PERMANENT': {'ok': True, 'data': {'complete': False, 'records': [
+            {'id': str(4 - i), 'item_id': 9999, 'name': '演示记录', 'rarity': rank,
+             'time': '2026-12-05T10:00:00+08:00', 'item_type': '音擎'}
+            for i, rank in enumerate(['S', 'B', 'S', 'A'])]}}
+    }}}}}
+    view = MiyousheRecordsView(controller)
+    view.resize(620, 700)
+    view.show()
+    try:
+        view.category.setCurrentIndex(2)
+        assert len(view.gallery.tiles) == 2
+        assert view.table.rowCount() == 4 and view.table.isHidden()
+        assert 'S 级 2 条' in view.status.text()
+        view.details_button.click()
+        assert not view.table.isHidden()
+        assert '收起' in view.details_button.text()
+        controller.account_changed(2)
+        assert not view.gallery.tiles and view.table.rowCount() == 0
+    finally:
+        view.close()
+
+
+@pytest.mark.parametrize('theme', [Theme.LIGHT, Theme.DARK])
+def test_home_gacha_failed_channels_are_unknown_and_partial_scope_is_explicit(controller_context, theme):
+    from zzz_od.gui.widgets.miyoushe_dashboard import MiyousheOverviewCard
+    from zzz_od.miyoushe.record_models import GACHA_POOLS
+
+    _, controller, _ = controller_context
+    setTheme(theme)
+    pools = {key: {'ok': False, 'error': '请在米游社 App 完成安全验证'} for key in GACHA_POOLS}
+    controller.dashboard = {'sections': {
+        'profile': {'ok': True, 'data': {'active_days': 10}},
+        'gacha': {'ok': False, 'error': '调频频道均未能读取', 'data': {'pools': pools}}}}
+    widget = MiyousheOverviewCard()
+    try:
+        widget.set_controller(controller)
+        assert '未知' in widget.gacha.text()
+        assert '暂无 S 级' not in widget.gacha.text()
+        assert '安全验证' in widget.gacha.toolTip()
+        assert not widget.gacha_gallery.tiles
+        pools['GACHA_TYPE_PERMANENT'] = {'ok': True, 'data': {'records': [], 'complete': True}}
+        controller.dashboard['sections']['gacha']['ok'] = True
+        controller.changed.emit()
+        assert '已同步 0 条' in widget.gacha.text()
+        assert '1/6 个频道' in widget.gacha.text()
+        assert '可见记录中暂无 S 级' in widget.gacha.text()
+        assert '安全验证' in widget.gacha.toolTip()
+    finally:
+        widget.close()
+
+
 def test_role_selection_notes_error_and_logout(panel):
     _, controller, service, widget = panel
     auth = Credentials('123456', 'a' * 32, {'ltoken': 'private', 'ltuid': '123456'})
@@ -90,7 +192,7 @@ def test_role_selection_notes_error_and_logout(panel):
     assert widget.note_values['energy'].text() == '180 / 240'
     assert widget.note_bars['energy'].value() == 75
     assert not widget.notes_cards.isHidden()
-    assert widget.note_values['weekly_task'].text() == '暂无数据'
+    assert widget.note_values['weekly_task'].text() == '未知'
     assert widget.note_bars['weekly_task'].isHidden()
     controller.notes['energy'] = {'current': 300, 'maximum': 240}
     controller.changed.emit()
@@ -106,7 +208,22 @@ def test_role_selection_notes_error_and_logout(panel):
     assert widget.role_combo.isHidden()
     assert '180' not in widget.notes_label.text()
     assert widget.notes_cards.isHidden()
-    assert widget.note_values['energy'].text() == '暂无数据'
+    assert widget.note_values['energy'].text() == '未知'
+
+
+def test_connected_panel_puts_sync_before_records_and_hides_login_instruction(panel):
+    app, controller, service, widget = panel
+    service.bind(1, Credentials('123456', 'a' * 32, {'ltoken': 'private', 'ltuid': '123456'}),
+                 [Role('100000001', 'prod_gf_cn', '测试角色', '官服', 60)])
+    controller.reload()
+    controller.notes = {'energy': {'current': 180, 'maximum': 240},
+                        'observed_at': '2026-12-05T11:00:00.123456+08:00'}
+    controller.changed.emit()
+    app.processEvents()
+    assert widget.instruction.isHidden()
+    assert widget.qr_box.isHidden()
+    assert widget.refresh_button.y() < widget.notes_cards.y()
+    assert widget.notes_source.text() == '米游社接口快照 · 2026-12-05 11:00:00'
 
 
 def test_close_cancels_active_scan_and_account_change_clears_qr(panel):
@@ -122,7 +239,8 @@ def test_close_cancels_active_scan_and_account_change_clears_qr(panel):
     controller._job = ''
     controller.account_changed(2)
     app.processEvents()
-    assert '02' in dialog.panel.account_label.text()
+    assert dialog.panel.account_label.text() == '未知'
+    assert '02' in dialog.panel.account_label.toolTip()
     assert dialog.panel.qr_label.pixmap().isNull()
 
 

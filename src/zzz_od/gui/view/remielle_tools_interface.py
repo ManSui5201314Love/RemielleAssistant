@@ -80,8 +80,8 @@ class RemielleToolsInterface(BaseInterface):
         layout = QVBoxLayout(content)
         layout.setContentsMargins(28, 24, 28, 28)
         layout.setSpacing(18)
-        layout.addWidget(RemiellePageHeader('工具箱', '游戏辅助、运行配置与资源管理。', 'TOOLS', content))
-        assistant = RemielleCard(content)
+        layout.addWidget(RemiellePageHeader('工具箱', content))
+        assistant = QWidget(content)
         assistant_column = QVBoxLayout(assistant)
         assistant_column.setContentsMargins(18, 16, 18, 16)
         assistant_column.setSpacing(12)
@@ -101,9 +101,7 @@ class RemielleToolsInterface(BaseInterface):
             actions.addWidget(action)
         actions.addStretch(1)
         assistant_column.addLayout(actions)
-        pet_hint = CaptionLabel('也可以把首页的人物拖到窗口外；右键桌宠调整动作、大小与陪伴方式。', assistant)
-        pet_hint.setWordWrap(True)
-        assistant_column.addWidget(pet_hint)
+        self.desktop_pet_button.setToolTip('也可以把首页人物拖到窗口外；右键桌宠调整动作、大小与陪伴方式。')
         layout.addWidget(assistant)
         self.buttons: dict[str, ToolEntryButton] = {}
         self._grids: list[QGridLayout] = []

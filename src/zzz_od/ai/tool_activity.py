@@ -11,6 +11,7 @@ TOOL_TITLES: dict[str, str] = {
     'delete_schedule': '删除定时计划', 'ask_user_question': '向你提问',
     'web_search': '搜索公开资料', 'read_web_page': '阅读网页',
     'get_miyoushe_account': '查看米游社绑定', 'get_miyoushe_notes': '查询米游社便笺',
+    'get_miyoushe_dashboard': '查询米游社游戏档案',
 }
 STEP_STATES: set[str] = {'running', 'waiting', 'complete', 'failed', 'declined', 'skipped', 'cancelled', 'accepted'}
 
@@ -20,7 +21,8 @@ def result_summary(result: dict[str, Any], name: str = '') -> tuple[str, str]:
     state = result.get('state')
     if state == 'accepted':
         return 'accepted', '请求已受理，游戏任务尚未报告完成'
-    if state in {'declined', 'skipped', 'cancelled'} or (state == 'expired' and name not in {'get_miyoushe_account', 'get_miyoushe_notes'}):
+    if state in {'declined', 'skipped', 'cancelled'} or (state == 'expired' and name not in {
+            'get_miyoushe_account', 'get_miyoushe_notes', 'get_miyoushe_dashboard'}):
         return ('cancelled' if state == 'expired' else state), {
             'declined': '你未确认，此操作没有执行', 'skipped': '你跳过了这个问题',
             'cancelled': '本次调用已取消', 'expired': '等待已超时，没有执行操作',
@@ -47,6 +49,11 @@ def result_summary(result: dict[str, Any], name: str = '') -> tuple[str, str]:
     if name == 'get_miyoushe_notes' and isinstance(result.get('energy'), dict):
         energy = result['energy']
         return 'complete', f'米游社电量 {energy.get("current", "未知")} / {energy.get("maximum", "未知")} · {"60 秒内缓存" if result.get("cached") else "接口快照"}'[:500]
+    if name == 'get_miyoushe_dashboard':
+        sections = result.get('sections', {})
+        completed = sum(bool(section.get('ok')) for section in sections.values())
+        return 'complete', f'已读取 {completed} / {len(sections)} 类游戏档案' + (
+            '，部分数据查询失败' if result.get('partial') else '') + '；调频以本轮同步范围为准'
     if name == 'get_run_result' and state:
         return 'complete', {'running': '任务仍在运行，尚未完成', 'completed': '任务已完成',
                             'stopped': '任务已停止', 'interrupted': '任务已中断'}.get(state, '已核对运行状态')

@@ -26,7 +26,7 @@ from qfluentwidgets import (
 )
 
 from zzz_od.gui.services.miyoushe_controller import MiyousheController
-from zzz_od.gui.widgets.remielle_card import RemielleCard
+from zzz_od.gui.widgets.miyoushe_dashboard import MiyousheRecordsView
 from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
 from zzz_od.gui.widgets.remielle_theme import (
     apply_control_skin,
@@ -47,12 +47,13 @@ class MiyoushePanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(26, 22, 26, 22)
         layout.setSpacing(14)
-        layout.addWidget(RemiellePageHeader('连接米游社', '让蕾米埃尔帮你看看电量与今日便笺。', 'MIYOUSHE', self))
+        layout.addWidget(RemiellePageHeader('米游社游戏档案', self))
         self.account_label: CaptionLabel = CaptionLabel(self)
+        self.account_label.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.account_label)
-        instruction = BodyLabel('用米游社 App 扫码，在手机上确认登录。', self)
-        instruction.setWordWrap(True)
-        layout.addWidget(instruction)
+        self.instruction = BodyLabel('用米游社 App 扫码，在手机上确认登录。', self)
+        self.instruction.setWordWrap(True)
+        layout.addWidget(self.instruction)
         self.qr_box: QFrame = QFrame(self)
         self.qr_box.setObjectName('miyousheQR')
         qr_layout = QVBoxLayout(self.qr_box)
@@ -82,12 +83,12 @@ class MiyoushePanel(QWidget):
         for index, (key, title) in enumerate((('energy', '电量'), ('engagement', '今日活跃度'),
                                             ('bounty_commission', '悬赏委托'), ('weekly_task', '每周任务'),
                                             ('survey_points', '调查点数'), ('daily', '街区日常'))):
-            card = RemielleCard(self.notes_cards)
+            card = QWidget(self.notes_cards)
             column = QVBoxLayout(card)
             column.setContentsMargins(14, 12, 14, 12)
             column.setSpacing(6)
             column.addWidget(CaptionLabel(title, card))
-            value = SubtitleLabel('—', card)
+            value = SubtitleLabel('未知', card)
             value.setWordWrap(True)
             value.setTextFormat(Qt.TextFormat.PlainText)
             self.note_values[key] = value
@@ -108,25 +109,26 @@ class MiyoushePanel(QWidget):
         self.notes_label.setTextFormat(Qt.TextFormat.PlainText)
         self.notes_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.notes_label)
+        self.records = MiyousheRecordsView(controller, self)
+        layout.addWidget(self.records)
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         self.login_button: PrimaryPushButton = PrimaryPushButton('获取二维码', self)
         apply_primary_skin(self.login_button)
         self.cancel_button: PushButton = PushButton('取消', self)
-        self.refresh_button: PushButton = PushButton('刷新便笺', self)
+        self.refresh_button: PushButton = PushButton('同步游戏数据', self)
         self.logout_button: PushButton = PushButton('退出本机登录', self)
         for button in (self.login_button, self.cancel_button, self.refresh_button):
             buttons.addWidget(button)
         buttons.addStretch()
-        layout.addLayout(buttons)
+        layout.insertLayout(layout.indexOf(self.notes_cards), buttons)
         layout.addWidget(self.logout_button, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addStretch()
-        privacy = CaptionLabel('登录仅绑定当前小助手账号；切换账号需分别扫码。凭据由 Windows 加密保存在本机。AI 只读取角色与便笺摘要，便笺查询不代表自动任务已完成。', self)
-        privacy.setWordWrap(True)
-        layout.addWidget(privacy)
+        self.login_button.setToolTip('登录仅绑定当前小助手账号，切换账号需分别扫码。凭据由 Windows 加密保存在本机。')
+        self.refresh_button.setToolTip('AI 只读取验证过的游戏摘要。调频记录受接口范围限制，游戏快照不代表自动任务已完成。')
         self.login_button.clicked.connect(controller.start_login)
         self.cancel_button.clicked.connect(controller.cancel)
-        self.refresh_button.clicked.connect(controller.refresh_notes)
+        self.refresh_button.clicked.connect(controller.refresh_dashboard)
         self.logout_button.clicked.connect(controller.logout)
         controller.changed.connect(self.refresh)
         qconfig.themeChangedFinished.connect(self._apply_theme)
@@ -163,8 +165,10 @@ class MiyoushePanel(QWidget):
         controller = self.controller
         roles = controller.snapshot.get('roles', [])
         selected = controller.snapshot.get('selected_role') or {}
-        self.account_label.setText(f'当前小助手账号 {controller.account:02d} · 仅扫码登录')
+        self.account_label.setText(selected.get('nickname', '未知'))
+        self.account_label.setToolTip(f'本地配置编号 {controller.account:02d} · 仅扫码登录')
         self.status_label.setText(controller.status_text)
+        self.status_label.setVisible(controller.busy or controller.state != 'connected')
         self._set_qr(controller.qr_url)
         if not controller.qr_url:
             self.qr_label.setText('二维码已过期\n点击「重新扫码」继续' if controller.state == 'qr_expired'
@@ -172,6 +176,7 @@ class MiyoushePanel(QWidget):
                                   else '在这里连接你的米游社\n点击下方按钮获取二维码')
         self.qr_box.setVisible(not roles or bool(controller.qr_url) or controller.action == 'login'
                                or controller.state == 'qr_expired')
+        self.instruction.setVisible(not self.qr_box.isHidden())
         self.role_combo.blockSignals(True)
         self.role_combo.clear()
         self.role_combo.addItem('选择与当前账号对应的绝区零角色…', userData='')
@@ -192,7 +197,8 @@ class MiyoushePanel(QWidget):
         self.notes_label.setVisible(bool(roles) and not controller.notes)
         self.notes_cards.setVisible(bool(roles) and bool(controller.notes))
         self.notes_source.setVisible(bool(roles) and bool(controller.notes))
-        self.notes_source.setText(f'米游社接口快照 · {controller.notes.get("observed_at", "查询时间未知")}')
+        observed = controller.notes.get('observed_at', '查询时间未知')[:19].replace('T', ' ')
+        self.notes_source.setText(f'米游社接口快照 · {observed}')
         for key, label in self.note_values.items():
             value = controller.notes.get(key)
             bar = self.note_bars[key]
@@ -202,7 +208,7 @@ class MiyoushePanel(QWidget):
                 bar.setVisible(maximum > 0)
                 bar.setValue(max(0, min(100, round(value['current'] / maximum * 100))) if maximum else 0)
             else:
-                label.setText('暂无数据')
+                label.setText('未知')
                 bar.hide()
         if controller.notes:
             scratch = {'done': '刮刮卡已刮', 'pending': '刮刮卡未刮'}.get(controller.notes.get('scratch_card'), '刮刮卡未知')

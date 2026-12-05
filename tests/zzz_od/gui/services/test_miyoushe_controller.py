@@ -52,6 +52,43 @@ def prepare(api, multi=False):
     return auth, roles
 
 
+def test_home_sync_shares_snapshot_and_does_not_query_again_while_fresh(setup):
+    app, controller, service, api = setup
+    auth, roles = prepare(api)
+    service.bind(1, auth, roles)
+    api.dashboard.return_value = {'sections': {
+        'notes': {'ok': True, 'data': {'energy': {'current': 180, 'maximum': 240}}},
+        'agents': {'ok': False, 'state': 'verification', 'error': '需要验证'}}}
+    controller.reload()
+    assert controller.ensure_dashboard()
+    assert not controller.ensure_dashboard()
+    until(app, lambda: not controller.busy)
+    assert controller.notes['energy']['current'] == 180
+    assert controller.dashboard['sections']['agents']['error'] == '需要验证'
+    assert not controller.ensure_dashboard()
+    api.dashboard.assert_called_once()
+    assert service.query(1, 'get_miyoushe_notes', {}, Event())['cached']
+    api.notes.assert_not_called()
+    controller.account_changed(2)
+    assert not controller.dashboard and not controller.notes
+
+
+def test_failed_home_auto_sync_is_throttled_but_manual_retry_is_available(setup):
+    app, controller, service, api = setup
+    auth, roles = prepare(api)
+    service.bind(1, auth, roles)
+    api.dashboard.side_effect = MiyousheError('network', '网络暂不可用')
+    controller.reload()
+    assert controller.ensure_dashboard()
+    until(app, lambda: not controller.busy)
+    assert controller.state == 'network'
+    assert not controller.ensure_dashboard()
+    api.dashboard.assert_called_once()
+    assert controller.refresh_dashboard()
+    until(app, lambda: not controller.busy)
+    assert api.dashboard.call_count == 2
+
+
 def test_login_select_refresh_restart_and_logout(setup):
     app, controller, service, api = setup
     prepare(api, multi=True)

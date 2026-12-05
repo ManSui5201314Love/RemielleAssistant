@@ -15,6 +15,12 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 import requests
 
 from zzz_od.miyoushe.models import COOKIE_NAMES, Credentials, QRLogin, Role, notes_data
+from zzz_od.miyoushe.record_models import (
+    GACHA_POOLS,
+    gacha_records,
+    profile_data,
+    roster_data,
+)
 
 PASSPORT: str = 'https://passport-api.miyoushe.com/account/ma-cn-passport/web/'
 ROLES: str = 'https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie'
@@ -199,6 +205,15 @@ class MiyousheClient:
     def notes(self, auth: Credentials, role: Role, cancel: Event) -> dict[str, Any]:
         """便笺为米游社查询时的快照，不证明自动化任务已经完成。"""
         query = {'role_id': role.uid, 'server': role.region}
+        result = self._record_request(auth, cancel, 'note', query)
+        try:
+            return notes_data(result)
+        except (ValueError, TypeError):
+            raise MiyousheError('protocol', '米游社便笺格式已变化，未使用该结果') from None
+
+    def _record_request(self, auth: Credentials, cancel: Event, endpoint: str,
+                        query: dict[str, str]) -> dict[str, Any]:
+        """战绩查询复用便笺的签名与认证，不接受外部网络地址。"""
         headers = self._headers(auth.device_id)
         moment, nonce = int(time.time()), secrets.randbelow(100000) + 100001
         signature = f'salt=xV8v4Qu54lUKrEYFZkJhB8cuOh9Asafs&t={moment}&r={nonce}&b=&q={urlencode(sorted(query.items()))}'
@@ -212,8 +227,80 @@ class MiyousheClient:
                         'DS': f'{moment},{nonce},{hashlib.md5(signature.encode()).hexdigest()}'})
         if auth.device_fp:
             headers['x-rpc-device_fp'] = auth.device_fp
-        result, _ = self._call('GET', NOTES, headers, cancel, query=query)
+        result, _ = self._call('GET', NOTES.removesuffix('note') + endpoint, headers, cancel, query=query)
+        return result['data']
+
+    def record(self, auth: Credentials, role: Role, cancel: Event, section: str) -> Any:
+        """只读取白名单中的账号概况、代理人和邦布。"""
+        endpoints = {'profile': 'index', 'agents': 'avatar/basic', 'bangboos': 'buddy/info'}
+        if section not in endpoints:
+            raise MiyousheError('invalid_arguments', '不支持的米游社战绩查询')
+        data = self._record_request(auth, cancel, endpoints[section], {'role_id': role.uid, 'server': role.region})
         try:
-            return notes_data(result['data'])
-        except (ValueError, TypeError):
-            raise MiyousheError('protocol', '米游社便笺格式已变化，未使用该结果') from None
+            return profile_data(data) if section == 'profile' else roster_data(data, bangboo=section == 'bangboos')
+        except (ValueError, TypeError, KeyError, OverflowError):
+            raise MiyousheError('protocol', '米游社战绩数据格式已变化，未使用该结果') from None
+
+    def gacha(self, auth: Credentials, role: Role, cancel: Event, pool: str,
+              *, deadline: float | None = None) -> dict[str, Any]:
+        """每个频道最多五页；重复游标、取消和总时限都能终止分页。"""
+        if pool not in GACHA_POOLS:
+            raise MiyousheError('invalid_arguments', '不支持的调频频道')
+        records: dict[str, dict[str, Any]] = {}
+        cursor = '0'
+        complete = False
+        for _ in range(5):
+            if cancel.is_set():
+                raise MiyousheError('cancelled', '米游社请求已取消')
+            if deadline is not None and time.monotonic() >= deadline:
+                break
+            data = self._record_request(auth, cancel, 'gacha_record', {'uid': role.uid, 'region': role.region,
+                                        'gacha_type': pool, 'end_id': cursor})
+            try:
+                page = gacha_records(data)
+            except (ValueError, TypeError, KeyError, OverflowError):
+                raise MiyousheError('protocol', '米游社调频记录格式已变化，未使用该结果') from None
+            if not page:
+                complete = True
+                break
+            unseen = [item for item in page if item['id'] not in records]
+            records.update((item['id'], item) for item in page)
+            next_cursor = page[-1]['id']
+            if not unseen or next_cursor == cursor:
+                break
+            cursor = next_cursor
+        return {'records': sorted(records.values(), key=lambda item: int(item['id']), reverse=True),
+                'complete': complete, 'scope': '米游社接口当前可见记录；不代表账号全部历史'}
+
+    def dashboard(self, auth: Credentials, role: Role, cancel: Event) -> dict[str, Any]:
+        """单项查询失败不吞掉其他战绩；身份失效和取消立即向上传递。"""
+        sections: dict[str, Any] = {}
+        deadline = time.monotonic() + 90
+        for section in ('notes', 'profile', 'agents', 'bangboos', *GACHA_POOLS):
+            try:
+                if cancel.is_set():
+                    raise MiyousheError('cancelled', '米游社请求已取消')
+                if time.monotonic() >= deadline:
+                    raise MiyousheError('timeout', '本轮同步达到时限，请稍后刷新')
+                data = (self.notes(auth, role, cancel) if section == 'notes' else
+                        self.gacha(auth, role, cancel, section, deadline=deadline) if section in GACHA_POOLS else
+                        self.record(auth, role, cancel, section))
+                outcome = {'ok': True, 'data': data}
+            except MiyousheError as error:
+                if error.kind in {'cancelled', 'expired', 'device_auth'}:
+                    raise
+                outcome = {'ok': False, 'state': error.kind, 'error': str(error)}
+            if section in GACHA_POOLS:
+                sections.setdefault('gacha', {'ok': True, 'data': {'pools': {}}})['data']['pools'][section] = outcome
+            else:
+                sections[section] = outcome
+        gacha = sections['gacha']
+        pools = gacha['data']['pools']
+        gacha['ok'] = any(pool['ok'] for pool in pools.values())
+        if not gacha['ok']:
+            gacha['error'] = '各调频频道均未能同步，请在详情中查看原因'
+        if not any(section['ok'] for section in sections.values()):
+            failure = sections['notes']
+            raise MiyousheError(failure['state'], failure['error'])
+        return {'sections': sections, 'partial': (any(not item['ok'] for item in sections.values())
+                                                  or any(not item['ok'] for item in pools.values()))}

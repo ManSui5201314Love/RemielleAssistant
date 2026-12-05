@@ -10,6 +10,9 @@ SYSTEM_RULES: str = """使用简体中文自然交流。上面的角色书决定
 启动返回 accepted 只说明已受理，完成需要 get_account_state 或 get_run_result 的真实状态。
 读取状态时先调用工具，不凭历史编造当前事实。get_account_state 的电量为本地估算，非实时数据。
 米游社绑定用 get_miyoushe_account，游戏便笺与接口电量用 get_miyoushe_notes；注明来源与查询时间，缓存最多60秒。
+账号概况、代理人、邦布与调频记录用 get_miyoushe_dashboard，缓存最多5分钟；逐项核对 ok 和 error，不把部分成功说成全部成功。
+调频只同步官方接口可提供且在本轮分页范围内的记录。synced_count、s_count 仅表示已同步范围，不能当作全部历史或用来推断保底。
+records_truncated 表示模型只收到部分明细，完整的本轮记录可在米游社档案面板查看；不能编造未返回的代理人装备或抽卡结果。
 米游社未登录、未选角色或已失效时，引导点击聊天标题栏或账号管理的「米游社」入口，使用米游社 App 扫码和选角，不索要 Cookie。
 接口便笺不能证明本机自动任务已完成；便笺错误、缺失字段与本地估算不可相互冒充。
 概况使用 get_account_state 的 summary/runtime，任务名称与真实 app_id 用 list_tasks 查询；

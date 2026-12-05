@@ -33,6 +33,7 @@ from zzz_od.ai.web_tools import (
     validate_sources,
 )
 from zzz_od.gui.services.miyoushe_controller import MiyousheController
+from zzz_od.miyoushe.record_models import dashboard_for_model
 from zzz_od.miyoushe.service import (
     MIYOUSHE_TOOL_DEFINITIONS,
     MIYOUSHE_TOOL_NAMES,
@@ -375,10 +376,13 @@ class ChatController(QObject):
 
             def execute_tool(name: str, arguments: dict[str, Any], cancel: Event) -> dict[str, Any]:
                 if name in MIYOUSHE_TOOL_NAMES:
-                    self._emit(self._progress, turn, '正在查询米游社便笺…' if name == 'get_miyoushe_notes' else '正在查看米游社绑定…')
+                    self._emit(self._progress, turn, {
+                        'get_miyoushe_notes': '正在查询米游社便笺…',
+                        'get_miyoushe_dashboard': '正在同步米游社游戏档案…',
+                    }.get(name, '正在查看米游社绑定…'))
                     result = self._miyoushe_service.query(turn.account, name, arguments, cancel)
                     self._emit(self._miyoushe_changed, turn.account)
-                    return result
+                    return dashboard_for_model(result) if name == 'get_miyoushe_dashboard' else result
                 if name in WEB_TOOL_NAMES:
                     if web is None:
                         return {'ok': False, 'error': '联网搜索已关闭，请由用户在对话设置中开启'}

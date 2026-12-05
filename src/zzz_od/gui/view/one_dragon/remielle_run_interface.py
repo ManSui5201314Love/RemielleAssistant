@@ -46,7 +46,7 @@ class RemielleRunInterface(OneDragonRunInterface):
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 20, 28, 24)
         root.setSpacing(18)
-        heading = RemiellePageHeader('运行', '执行进度和实时日志，都在这里。', 'RUN', self)
+        heading = RemiellePageHeader('运行', self)
         self.options_button: PushButton = PushButton('运行选项', self, FluentIcon.SETTING)
         self.options_button.clicked.connect(self._toggle_options)
         heading.add_action(self.options_button)

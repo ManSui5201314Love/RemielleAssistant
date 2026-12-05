@@ -41,3 +41,13 @@ SOFTWARE.
 
 The Remiel-Agent character-book notice is preserved separately in
 [assets/ai/NOTICE.md](assets/ai/NOTICE.md).
+
+## Public W-Engine image directory
+
+The item ID and image-path mapping in
+[assets/game_data/gacha_weapon_images.json](assets/game_data/gacha_weapon_images.json)
+comes from the [Enka.Network API data directory](https://github.com/EnkaNetwork/API-docs/blob/master/store/zzz/weapons.json),
+retrieved on 2026-12-05. Game artwork belongs to HoYoverse; no game artwork is
+included in that JSON file. Images load from Enka.Network as public static assets.
+Requests contain no account UID, login credentials or gacha history. Missing
+items remain unknown; the directory is not evidence of account ownership.

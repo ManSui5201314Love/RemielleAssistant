@@ -47,6 +47,7 @@ from zzz_od.gui.widgets.remielle_theme import (
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
+    from zzz_od.gui.services.miyoushe_controller import MiyousheController
 
 
 NAVIGATION_WIDTH = 232
@@ -136,6 +137,7 @@ class RemielleNavigationInterface(NavigationInterface):
     def __init__(self, ctx: ZContext, parent: QWidget | None = None) -> None:
         super().__init__(parent=parent, showMenuButton=False, showReturnButton=False, collapsible=False)
         self.ctx: ZContext = ctx
+        self.miyoushe: MiyousheController | None = None
         self._labels: dict[str, str] = {}
         self._positions: dict[str, NavigationItemPosition] = {}
         self._search_visibility: dict[str, bool] = {}
@@ -269,10 +271,21 @@ class RemielleNavigationInterface(NavigationInterface):
 
     def refresh_account(self) -> None:
         instance = self.ctx.one_dragon_config.current_active_instance
-        name = instance.name if instance is not None else '尚未选择账号'
+        local_name = instance.name if instance is not None else ''
+        name = local_name if local_name and not local_name.isdecimal() else '未知'
+        if self.miyoushe is not None and self.miyoushe.account == self.ctx.current_instance_idx:
+            name = (self.miyoushe.snapshot.get('selected_role') or {}).get('nickname', name)
         metrics = self.header.account_button.fontMetrics()
         self.header.account_button.setText(metrics.elidedText(name, Qt.TextElideMode.ElideRight, 155))
         self.header.account_button.setToolTip(f'{name}\n点击管理账号')
+
+    def set_miyoushe_controller(self, controller: MiyousheController) -> None:
+        """导航读取与主页相同的账号昵称，切换和解绑即时刷新。"""
+        if self.miyoushe is not None:
+            self.miyoushe.changed.disconnect(self.refresh_account)
+        self.miyoushe = controller
+        controller.changed.connect(self.refresh_account)
+        self.refresh_account()
 
     def _open_accounts(self) -> None:
         window = self.window()

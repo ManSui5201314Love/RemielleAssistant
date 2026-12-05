@@ -195,6 +195,8 @@ try:
             from zzz_od.gui.view.ai.remielle_chat_interface import RemielleChatInterface
 
             self.chat_controller = ChatController(self.ctx, self.schedule_controller, self)
+            self.overview_interface.set_miyoushe_controller(self.chat_controller.miyoushe)
+            self.navigationInterface.set_miyoushe_controller(self.chat_controller.miyoushe)
             self.chat_interface = RemielleChatInterface(self.chat_controller, self)
 
             from zzz_od.gui.view.tasks.remielle_tasks_navigator import (

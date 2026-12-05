@@ -48,7 +48,6 @@ from one_dragon.base.operation.application_run_record import (
 from one_dragon.utils.log_utils import log
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.application.task_preparation import TaskPreparation
-from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
 from zzz_od.gui.widgets.remielle_theme import (
     apply_control_skin,
@@ -94,8 +93,9 @@ class RemielleTasksInterface(BaseInterface):
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 20, 28, 24)
         root.setSpacing(18)
-        page_heading = RemiellePageHeader('任务', '选择要做的事，查看记录、调整顺序和执行配置。', 'TASKS', self)
+        page_heading = RemiellePageHeader('任务', self)
         self.account_label: BodyLabel = BodyLabel('', self)
+        self.account_label.setTextFormat(Qt.TextFormat.PlainText)
         page_heading.add_action(self.account_label)
         self.report_button: PushButton = PushButton('运行报告', self)
         self.report_button.clicked.connect(self._show_report)
@@ -105,7 +105,7 @@ class RemielleTasksInterface(BaseInterface):
         self.content_layout.setSpacing(16)
         root.addLayout(self.content_layout, 1)
 
-        self.sidebar: RemielleCard = RemielleCard(self)
+        self.sidebar: QWidget = QWidget(self)
         self.sidebar.setFixedWidth(230)
         left = QVBoxLayout(self.sidebar)
         self.search: SearchLineEdit = SearchLineEdit(self.sidebar)
@@ -126,7 +126,7 @@ class RemielleTasksInterface(BaseInterface):
         left.addWidget(self.empty_label)
         self.content_layout.addWidget(self.sidebar)
 
-        self.detail: RemielleCard = RemielleCard(self)
+        self.detail: QWidget = QWidget(self)
         self.detail.setMinimumWidth(0)
         right = QVBoxLayout(self.detail)
         right.setContentsMargins(16, 16, 16, 12)
@@ -253,8 +253,12 @@ class RemielleTasksInterface(BaseInterface):
                 self._selected_id = None
                 self._instance_idx = idx
             instance = self.ctx.one_dragon_config.current_active_instance
+            name = instance.name if instance and not instance.name.isdecimal() else '未知'
+            miyoushe = getattr(getattr(self.window(), 'chat_controller', None), 'miyoushe', None)
+            if miyoushe is not None and miyoushe.account == idx:
+                name = (miyoushe.snapshot.get('selected_role') or {}).get('nickname', name)
             self.account_label.setText(
-                f'当前账号 · {instance.name}' if instance else '未选择账号'
+                f'当前账号 · {name}' if instance else '未选择账号'
             )
             self.config = (
                 self.ctx.app_group_manager.get_one_dragon_group_config(idx)

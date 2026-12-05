@@ -196,7 +196,9 @@ class RemielleChatInterface(BaseInterface):
         actions.addWidget(self.send_button)
         compose.addLayout(actions)
         column_layout.addWidget(self.composer)
-        self.input_hint: CaptionLabel = CaptionLabel('Enter 发送 · Shift+Enter 换行  /  AI 生成内容，任务操作会先向你确认。', self)
+        self.input_hint: CaptionLabel = CaptionLabel('', self)
+        self.input.setToolTip('Enter 发送 · Shift+Enter 换行')
+        self.send_button.setToolTip('发送消息（Enter）。任务操作会先向你确认。')
         self.input_hint.setWordWrap(True)
         self.input_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         column_layout.addWidget(self.input_hint)
@@ -450,8 +452,8 @@ class RemielleChatInterface(BaseInterface):
     def _composer_visibility(self) -> None:
         pending = self.controller.pending_question is not None or self.controller.pending_approval is not None
         self.input.setVisible(not pending)
-        self.input_hint.setText('请先处理上方的问题或操作' if pending else
-                                'Enter 发送 · Shift+Enter 换行  /  AI 生成内容，任务操作会先向你确认。')
+        self.input_hint.setText('请先处理上方的问题或操作' if pending else '')
+        self.input_hint.setVisible(pending)
         self._update_send()
 
     def _update_send(self) -> None:

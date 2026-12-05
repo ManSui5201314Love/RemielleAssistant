@@ -47,7 +47,7 @@ class AccountsInterface(PivotNavigatorInterface):
         self.v_box_layout.setContentsMargins(28, 24, 28, 20)
         self.v_box_layout.setSpacing(14)
         self.v_box_layout.insertWidget(0, RemiellePageHeader(
-            '账号与米游社', '本机配置、扫码绑定与游戏便笺，随账号分别保存。', 'ACCOUNT', self))
+            '账号与米游社', self))
 
     def on_interface_shown(self) -> None:
         super().on_interface_shown()

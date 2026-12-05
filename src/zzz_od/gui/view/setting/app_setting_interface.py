@@ -3,7 +3,6 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import (
-    BodyLabel,
     CaptionLabel,
     ExpandSettingCard,
     FluentIcon,
@@ -21,9 +20,8 @@ from zzz_od.gui.view.setting.remielle_appearance_interface import (
     RemielleAppearanceInterface,
 )
 from zzz_od.gui.view.setting.setting_game_interface import SettingGameInterface
-from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
-from zzz_od.gui.widgets.remielle_theme import apply_settings_skin, tone_colors
+from zzz_od.gui.widgets.remielle_theme import apply_settings_skin
 
 
 class AppSettingInterface(PivotNavigatorInterface):
@@ -38,7 +36,7 @@ class AppSettingInterface(PivotNavigatorInterface):
         self.v_box_layout.removeWidget(self.stacked_widget)
         self.v_box_layout.setContentsMargins(28, 24, 20, 16)
         self.v_box_layout.setSpacing(16)
-        heading = RemiellePageHeader('设置', '按照你的习惯，安排这个小小的会客室。', 'SETTINGS', self)
+        heading = RemiellePageHeader('设置', self)
         self.page_title = heading.title
         self.search: SearchLineEdit = SearchLineEdit(self)
         self.search.setPlaceholderText('搜索当前分类的设置')
@@ -46,17 +44,14 @@ class AppSettingInterface(PivotNavigatorInterface):
         self.search.setMinimumWidth(180)
         self.search.textChanged.connect(self._filter_settings)
         heading.add_action(self.search)
+        heading.add_action(CaptionLabel('修改后自动保存', self))
         self.v_box_layout.addWidget(heading)
-        self.description: BodyLabel = BodyLabel('', self)
-        self.description.setWordWrap(True)
-        self.description.setTextColor(*tone_colors('violet'))
-        self.v_box_layout.addWidget(self.description)
         self.empty_label: CaptionLabel = CaptionLabel('没有找到匹配项，试试其他关键词或分类。', self)
         self.empty_label.hide()
         self.v_box_layout.addWidget(self.empty_label)
         body = QHBoxLayout()
         body.setSpacing(12)
-        self.sidebar: RemielleCard = RemielleCard(self)
+        self.sidebar: QWidget = QWidget(self)
         self.sidebar.setFixedWidth(170)
         sidebar_layout = QVBoxLayout(self.sidebar)
         sidebar_layout.setContentsMargins(8, 14, 8, 12)
@@ -66,7 +61,6 @@ class AppSettingInterface(PivotNavigatorInterface):
         self.categories.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.categories.currentRowChanged.connect(self.stacked_widget.setCurrentIndex)
         sidebar_layout.addWidget(self.categories, 1)
-        sidebar_layout.addWidget(CaptionLabel('修改后自动保存', self.sidebar))
         body.addWidget(self.sidebar)
         body.addWidget(self.stacked_widget, 1)
         self.v_box_layout.addLayout(body, 1)
@@ -93,13 +87,6 @@ class AppSettingInterface(PivotNavigatorInterface):
         self.categories.blockSignals(True)
         self.categories.setCurrentRow(index)
         self.categories.blockSignals(False)
-        descriptions = (
-            '游戏基础、后台输入和按键映射。先检查游戏路径，再按实际输入方式调整。',
-            '截图方式、下载连接和全局快捷键。不了解的选项可以保持默认。',
-            '选择通知渠道并填写连接信息，使用测试按钮检查推送是否成功。',
-            '设置会自动保存。语言与主题调整后，可重启小助手查看完整效果。',
-        )
-        self.description.setText(descriptions[index])
         page = self.stacked_widget.currentWidget()
         apply_settings_skin(page)
         self._filter_settings(self.search.text())

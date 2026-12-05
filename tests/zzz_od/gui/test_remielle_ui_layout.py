@@ -30,15 +30,15 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def test_header_moves_actions_below_description_without_clipping(app):
-    header = RemiellePageHeader('定时计划', '安排小助手的工作时间。', 'SCHEDULE')
+def test_header_moves_actions_below_title_without_clipping(app):
+    header = RemiellePageHeader('定时计划')
     button = PushButton('新建计划', header)
     header.add_action(button)
     header.resize(480, 180)
     header.show()
     app.processEvents()
     assert header.row.direction() == QBoxLayout.Direction.TopToBottom
-    assert button.geometry().top() >= header.description.geometry().bottom()
+    assert button.geometry().top() >= header.title.geometry().bottom()
     assert header.rect().contains(button.geometry())
     header.resize(900, 100)
     app.processEvents()

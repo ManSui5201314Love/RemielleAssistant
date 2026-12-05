@@ -51,6 +51,29 @@ def test_fixed_expanded_width_and_refresh_account(nav):
     assert nav.header.account_button.text() == '第二个账号'
 
 
+def test_current_account_uses_bound_game_nickname_and_clears_on_switch(nav, tmp_path):
+    from zzz_od.gui.services.miyoushe_controller import MiyousheController
+    from zzz_od.miyoushe.models import Credentials, Role
+    from zzz_od.miyoushe.service import MiyousheService
+    from zzz_od.miyoushe.store import MiyousheStore
+
+    nav.ctx.current_instance_idx = 0
+    nav.ctx.one_dragon_config.current_active_instance.name = '01'
+    service = MiyousheService(MiyousheStore(tmp_path), Mock())
+    service.bind(0, Credentials('123456', 'a' * 32, {'ltuid': '123456', 'ltoken': 'test-only'}),
+                 [Role('100000001', 'prod_gf_cn', '柚子控', '官服', 60)])
+    controller = MiyousheController(service, 0)
+    try:
+        nav.set_miyoushe_controller(controller)
+        assert nav.header.account_button.text() == '柚子控'
+        nav.ctx.current_instance_idx = 1
+        controller.account_changed(1)
+        assert nav.header.account_button.text() == '未知'
+        assert '柚子控' not in nav.header.account_button.toolTip()
+    finally:
+        controller.shutdown()
+
+
 def test_search_filters_main_navigation_preserves_settings_and_hidden_developer(nav):
     nav.addItem('overview', FluentIcon.HOME, '总览', selectedIcon=FluentIcon.HOME_FILL)
     nav.addItem('tasks', FluentIcon.CHECKBOX, '任务')
