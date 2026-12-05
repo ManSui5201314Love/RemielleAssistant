@@ -81,8 +81,13 @@ class EngagementRewardApp(ZApplication):
     @operation_node(name='完成后返回大世界')
     def back_afterwards(self) -> OperationRoundResult:
         op = BackToNormalWorld(self.ctx)
-        op.execute()
-        return self.round_success() if self.previous_node.is_success else self.round_fail()
+        cleanup = op.execute()
+        if not cleanup.success:
+            return self.round_by_op_result(cleanup)
+        previous = self.previous_node
+        if previous.is_success:
+            return self.round_success(previous.status, previous.data)
+        return self.round_fail(previous.status, previous.data)
 
 
 def __debug():

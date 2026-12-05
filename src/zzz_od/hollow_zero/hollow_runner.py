@@ -156,6 +156,7 @@ class HollowRunner(ZOperation):
         """
         normal_event = self.ctx.withered_domain.data_service.get_normal_event_by_name(event_name=event_name)
         any_match = False
+        failure_status = None
         if normal_event is not None:
             any_match = True
             log.info('匹配普通事件 [%s]', event_name)
@@ -165,6 +166,7 @@ class HollowRunner(ZOperation):
             op_result = op.execute()
             if op_result.success:  # 失败的时候继续尝试特殊事件 防止错误匹配到普通事件上
                 return self.round_wait()
+            failure_status = op_result.status
 
         if event_name in self._special_event_handlers:
             any_match = True
@@ -177,12 +179,13 @@ class HollowRunner(ZOperation):
             op_result = op.execute()
             if op_result.success:
                 return self.round_wait()
+            failure_status = op_result.status or failure_status
 
         if event_name == HollowZeroSpecialEvent.MISSION_COMPLETE.value.event_name:
             return self.round_success(status='通关-完成')
 
         if any_match:
-            return self.round_retry('事件处理失败', wait=1)
+            return self.round_retry(f'{event_name}：{failure_status or "事件处理失败"}', wait=1)
         else:
             return self.round_retry('当前事件未有对应指令', wait=1)
 
@@ -205,7 +208,6 @@ class HollowRunner(ZOperation):
         # if target_node.entry.entry_name == '不宜久留':  # 测试代码 在特殊情况停下
         #     return self.round_fail('不宜久留')
         next_to_move = target_node.next_node_to_move
-        log.info(f"前往目标: [{target_node.entry.entry_name}] 当前移动: [{next_to_move.entry.entry_name}]")
 
         # 999 是寻路兜底策略的特殊标识 是在识别识别的情况下使用的
         pathfinding_success = next_to_move is not None and next_to_move.path_step_cnt != 999
@@ -214,6 +216,7 @@ class HollowRunner(ZOperation):
             if next_to_move is None:
                 return self.round_retry('自动寻路失败')
 
+        log.info('前往目标: [%s] 当前移动: [%s]', target_node.entry.entry_name, next_to_move.entry.entry_name)
         # 寻路失败的话 间隔1秒才尝试一次兜底策略的移动
         if not pathfinding_success and screen_time - self._last_move_time < 1:
             return self.round_retry('自动寻路失败')
@@ -251,7 +254,7 @@ class HollowRunner(ZOperation):
                     self._handled_events.add(e)
                 return self.round_wait()
             else:
-                return self.round_retry()
+                return self.round_retry(f'{entry_name}：{op_result.status or "事件处理失败"}')
 
         return self.round_wait()
 

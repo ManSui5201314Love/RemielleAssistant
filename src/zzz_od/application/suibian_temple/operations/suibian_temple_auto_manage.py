@@ -20,8 +20,11 @@ class SuibianTempleAutoManage(ZOperation):
         ZOperation.__init__(self, ctx,
                             op_name=f'{gt("随便观", "game")} {gt("自动托管", "game")}')
 
-    @operation_node(name='检查并停止托管', is_start_node=True)
+    @operation_node(name='检查并停止托管', is_start_node=True, timeout_seconds=45)
     def check_and_stop_hosting(self) -> OperationRoundResult:
+        words = self.ctx.ocr.run_ocr(self.last_screenshot)
+        if gt('经营日志', 'game') in words and any(word.strip().upper() == 'LOCKED' for word in words):
+            return self.round_fail('自动托管未解锁（需要随便观修复等级45）；请先解锁或切换手动经营')
         target_cn_list = [
             '停止托管',
             '开始托管',
