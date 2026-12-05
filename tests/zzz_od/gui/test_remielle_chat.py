@@ -21,6 +21,7 @@ class DummyController(QObject):
     question_requested = Signal(object)
     sources_changed = Signal()
     tool_steps_changed = Signal()
+    diagrams_changed = Signal()
     stream_reset = Signal()
     busy_changed = Signal(bool)
     error = Signal(str)
@@ -31,17 +32,24 @@ class DummyController(QObject):
         self.messages = []
         self.conversations = [{'id': 'one', 'title': '对话一'}]
         self.current_conversation_id = 'one'
-        self.settings = {'model': 'v4', 'intensity': 'high', 'has_key': False, 'web_search': True}
+        self.settings = {'model': 'v4', 'intensity': 'high', 'has_key': False, 'web_search': True, 'auto_approve': False}
         self.status_text = ''
         self.pending_approval = None
         self.pending_question = None
         self.sources = []
         self.streaming_text = ''
         self.tool_steps = []
+        self.diagrams = []
         self.account_id = 1
         for name in ('send', 'cancel', 'new_conversation', 'select_conversation',
-                     'delete_conversation', 'save_settings', 'delete_key', 'approve', 'reload', 'answer_question', 'skip_question'):
+                     'delete_conversation', 'save_settings', 'save_key', 'delete_key', 'approve', 'reload', 'answer_question', 'skip_question'):
             setattr(self, name, Mock(return_value=True))
+        self.save_settings.side_effect = self._save_settings
+
+    def _save_settings(self, model, intensity, key=None, **options):
+        self.settings.update(model=model, intensity=intensity, **options)
+        self.changed.emit()
+        return True
 
 
 @pytest.fixture
@@ -60,13 +68,17 @@ def page():
 def test_settings_and_send_cancel(page) -> None:
     widget, controller, _ = page
     assert widget.model_combo.count() == 2
+    assert widget.composer.isAncestorOf(widget.model_combo)
+    assert widget.composer.isAncestorOf(widget.intensity_combo)
+    assert widget.composer.isAncestorOf(widget.web_search_switch)
     for index, value in enumerate(('none', 'low', 'high', 'max')):
         widget.intensity_combo.setCurrentIndex(index)
         widget.model_combo.setCurrentIndex(1)
-        widget.key_input.setText('offline-test-key')
-        widget.save_button.click()
-        controller.save_settings.assert_called_with('v4-pro', value, 'offline-test-key', web_search=True)
-        assert not widget.key_input.text()
+        controller.save_settings.assert_called_with('v4-pro', value, web_search=True)
+    widget.key_input.setText('offline-test-key')
+    widget.save_key_button.click()
+    controller.save_key.assert_called_once_with('offline-test-key')
+    assert not widget.key_input.text()
     widget.input.setPlainText('查看任务')
     widget.send_button.click()
     controller.send.assert_called_once_with('查看任务')
@@ -76,8 +88,133 @@ def test_settings_and_send_cancel(page) -> None:
     assert not widget.send_button.isEnabled()
     assert not widget.history_panel.isEnabled()
     assert not widget.settings_panel.isEnabled()
+    assert not widget.api_panel.isEnabled()
+    assert not widget.model_combo.isEnabled()
+    assert not widget.intensity_combo.isEnabled()
+    assert not widget.web_search_switch.isEnabled()
     widget.stop_button.click()
     controller.cancel.assert_called_once()
+
+
+def test_composer_quick_controls_do_not_overlap(page):
+    widget, controller, app = page
+    for width in (640, 1040):
+        widget.resize(width, 800)
+        app.processEvents()
+        controls = (widget.model_combo, widget.intensity_combo, widget.web_search_switch)
+        for left, right in zip(controls, controls[1:], strict=False):
+            assert left.geometry().right() < right.geometry().left()
+
+
+def test_settings_are_separate_cancel_safe_and_key_does_not_save_options(page):
+    widget, controller, app = page
+    assert widget.settings_panel.isAncestorOf(widget.auto_approve_switch)
+    assert widget.api_panel.isAncestorOf(widget.key_input)
+    assert not widget.settings_panel.isAncestorOf(widget.key_input)
+    widget.settings_button.click()
+    widget.auto_approve_switch.setChecked(True)
+    widget.settings_panel.reject()
+    controller.save_settings.assert_not_called()
+    widget.settings_button.click()
+    assert not widget.auto_approve_switch.isChecked()
+    widget.auto_approve_switch.setChecked(True)
+    widget.save_button.click()
+    controller.save_settings.assert_called_once_with('v4', 'high', auto_approve=True)
+    assert widget.settings_panel.isHidden()
+    assert '自动同意' in widget.model_status.text()
+    widget.api_button.click()
+    widget.key_input.setText('do-not-retain-unsaved')
+    widget.api_panel.reject()
+    assert widget.key_input.text() == ''
+    controller.save_key.assert_not_called()
+
+
+def test_failed_save_restores_quick_controls_but_keeps_dialog_open(page):
+    widget, controller, _ = page
+    controller.save_settings.side_effect = lambda *args, **kwargs: False
+    widget.model_combo.setCurrentIndex(1)
+    assert widget.model_combo.currentData() == 'v4'
+    widget.web_search_switch.setChecked(False)
+    assert widget.web_search_switch.isChecked()
+    widget.settings_button.click()
+    widget.auto_approve_switch.setChecked(True)
+    widget.save_button.click()
+    assert not widget.settings_panel.isHidden()
+    assert controller.settings['auto_approve'] is False
+    widget.settings_panel.reject()
+    widget.api_button.click()
+    widget.key_input.setText('retry-key')
+    controller.save_key.return_value = False
+    widget.save_key_button.click()
+    assert not widget.api_panel.isHidden() and widget.key_input.text() == 'retry-key'
+
+
+def test_pet_and_main_share_settings_without_refresh_writing_them_back(page):
+    from zzz_od.gui.dialog.pet_chat_window import PetChatWindow
+    widget, controller, app = page
+    pet = PetChatWindow(controller)
+    try:
+        widget.model_combo.setCurrentIndex(1)
+        assert pet.page.model_combo.currentData() == 'v4-pro'
+        assert controller.save_settings.call_count == 1
+        widget.settings_button.click()
+        widget.auto_approve_switch.setChecked(True)
+        widget.save_button.click()
+        assert pet.page.auto_approve_switch.isChecked()
+        assert '自动同意' in pet.page.model_status.text()
+        assert controller.save_settings.call_count == 2
+    finally:
+        pet.close()
+        pet.deleteLater()
+
+
+@pytest.mark.parametrize('kind', ['team', 'flow'])
+def test_answer_diagram_is_clickable_plain_text_and_keeps_selection_on_stream(page, kind):
+    widget, controller, app = page
+    data = {'id': 'a' * 32, 'kind': kind, 'title': '队伍分工' if kind == 'team' else '任务流程',
+            'basis': '演示说明，不是实际账号或运行结果', 'items': [
+                {'label': '准备', 'detail': '先核对配置。'},
+                {'label': '<b>执行</b>', 'detail': '<script>只是普通文字</script>'}]}
+    controller.busy = True
+    controller.diagrams = [data]
+    controller.diagrams_changed.emit()
+    diagram = widget.transcript.items[-1].diagrams.cards[0]
+    diagram.buttons[1].click()
+    assert diagram.detail.text() == data['items'][1]['detail']
+    assert diagram.detail.textFormat() == Qt.TextFormat.PlainText
+    controller.delta.emit('点击步骤就能查看说明。')
+    widget._flush_stream()
+    assert widget.transcript.items[-1].diagrams.cards[0] is diagram
+    assert diagram.buttons[1].isChecked()
+    controller.send.assert_not_called()
+    controller.approve.assert_not_called()
+
+
+@pytest.mark.parametrize('kind', ['team', 'flow'])
+def test_long_diagrams_fit_small_pet_and_both_themes(page, kind):
+    from zzz_od.gui.dialog.pet_chat_window import PetChatWindow
+    _, controller, app = page
+    controller.messages = [{'role': 'assistant', 'content': '可点选讲解。', 'state': 'complete',
+        'diagrams': [{'id': 'long-demo', 'kind': kind, 'title': '标题' * 40, 'basis': '依据' * 150,
+                      'items': [{'label': f'{i}' + '长名称' * 19, 'detail': '详细说明' * 200}
+                                for i in range(3 if kind == 'team' else 8)]}]}]
+    pet = PetChatWindow(controller)
+    try:
+        pet.resize(640, 660)
+        pet.show()
+        for theme in (Theme.LIGHT, Theme.DARK):
+            setTheme(theme)
+            app.processEvents()
+            diagram = pet.page.transcript.items[-1].diagrams.cards[0]
+            diagram.buttons[-1].click()
+            app.processEvents()
+            assert pet.page.minimumSizeHint().width() <= pet.page.width()
+            assert diagram.width() <= pet.page.transcript.viewport().width()
+            assert diagram.buttons[-1].isChecked()
+            assert diagram.detail.text() == controller.messages[0]['diagrams'][0]['items'][-1]['detail']
+    finally:
+        pet.close()
+        pet.deleteLater()
 
 
 @pytest.mark.parametrize('message', ['请输入 1 到 8000 字的消息', '账户余额不足', '回答不能为空'])
@@ -308,7 +445,6 @@ def test_source_button_opens_only_actual_tool_results_and_search_toggle_is_saved
     controller.busy = False
     controller.busy_changed.emit(False)
     widget.web_search_switch.setChecked(False)
-    widget.save_button.click()
     assert controller.save_settings.call_args.kwargs['web_search'] is False
 
 

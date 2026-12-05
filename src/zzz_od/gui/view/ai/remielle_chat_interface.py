@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QResizeEvent
 from PySide6.QtWidgets import (
-    QDialog,
     QFrame,
     QHBoxLayout,
     QPlainTextEdit,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
-    ComboBox,
     FluentIcon,
     MessageBox,
     PasswordLineEdit,
@@ -31,6 +30,7 @@ from qfluentwidgets import (
 
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.ai.web_tools import public_url
+from zzz_od.gui.widgets.chat_combo_box import ChatComboBox
 from zzz_od.gui.widgets.chat_history import ChatHistory
 from zzz_od.gui.widgets.chat_message import (
     ChatActionButton,
@@ -40,6 +40,10 @@ from zzz_od.gui.widgets.chat_message import (
 )
 from zzz_od.gui.widgets.chat_prompt_card import ChatPromptDeck
 from zzz_od.gui.widgets.chat_question_card import ChatQuestionCard
+from zzz_od.gui.widgets.chat_settings_dialog import (
+    ChatApiConnectionDialog,
+    ChatSettingsDialog,
+)
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_theme import (
     apply_control_skin,
@@ -99,6 +103,7 @@ class RemielleChatInterface(BaseInterface):
         heading.setSpacing(2)
         heading.addWidget(BodyLabel('蕾米埃尔', self))
         self.model_status: CaptionLabel = CaptionLabel(self)
+        self.model_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         heading.addWidget(self.model_status)
         header.addLayout(heading, 1)
         self.new_button: TransparentToolButton = TransparentToolButton(FluentIcon.ADD, self)
@@ -117,6 +122,12 @@ class RemielleChatInterface(BaseInterface):
         self.miyoushe_button.setEnabled(getattr(controller, 'miyoushe', None) is not None)
         self.miyoushe_button.clicked.connect(self._show_miyoushe)
         header.addWidget(self.miyoushe_button)
+        self.api_button: TransparentToolButton = TransparentToolButton(FluentIcon.LINK, self)
+        self.api_button.setFixedSize(32, 32)
+        self.api_button.setToolTip('API 连接')
+        self.api_button.setAccessibleName('API 连接')
+        self.api_button.clicked.connect(self._show_api)
+        header.addWidget(self.api_button)
         header.addWidget(self.settings_button)
         self.delete_button: TransparentToolButton = TransparentToolButton(FluentIcon.DELETE, self)
         self.delete_button.setToolTip('删除当前对话')
@@ -182,13 +193,26 @@ class RemielleChatInterface(BaseInterface):
         self.input.setFixedHeight(60)
         compose.addWidget(self.input)
         actions = QHBoxLayout()
-        self.search_chip: PushButton = PushButton('联网已开启', self.composer)
-        self.intensity_chip: PushButton = PushButton('羽翼展开', self.composer)
-        for chip in (self.search_chip, self.intensity_chip):
-            chip.setFixedHeight(28)
-            chip.setMinimumWidth(88)
-            chip.clicked.connect(self._show_settings)
-            actions.addWidget(chip)
+        self.model_combo: ChatComboBox = ChatComboBox(self.composer)
+        self.model_combo.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.model_combo.setAccessibleName('DeepSeek 模型')
+        self.model_combo.setFixedWidth(104)
+        self.intensity_combo: ChatComboBox = ChatComboBox(self.composer)
+        self.intensity_combo.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.intensity_combo.setAccessibleName('结使化程度')
+        self.intensity_combo.setFixedWidth(130)
+        for title, value in self.MODELS:
+            self.model_combo.addItem(title, userData=value)
+        for title, value in self.INTENSITIES:
+            self.intensity_combo.addItem(title.split(' · ')[0], userData=value)
+        self.intensity_combo.setToolTip('结使化程度：从容应答、微光共鸣、羽翼展开、结使化')
+        self.web_search_switch: SwitchButton = SwitchButton(self.composer)
+        self.web_search_switch.setOnText('联网开启')
+        self.web_search_switch.setOffText('联网关闭')
+        self.web_search_switch.setAccessibleName('联网搜索')
+        self.web_search_switch.setToolTip('直接切换联网搜索；搜索与网页读取按 DeepSeek 规则计费。')
+        for control in (self.model_combo, self.intensity_combo, self.web_search_switch):
+            actions.addWidget(control)
         actions.addStretch(1)
         self.stop_button: ChatActionButton = ChatActionButton(self.composer, stop=True)
         self.send_button: ChatActionButton = ChatActionButton(self.composer)
@@ -198,12 +222,12 @@ class RemielleChatInterface(BaseInterface):
         column_layout.addWidget(self.composer)
         self.input_hint: CaptionLabel = CaptionLabel('', self)
         self.input.setToolTip('Enter 发送 · Shift+Enter 换行')
-        self.send_button.setToolTip('发送消息（Enter）。任务操作会先向你确认。')
+        self.send_button.setToolTip('发送消息（Enter）')
         self.input_hint.setWordWrap(True)
         self.input_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         column_layout.addWidget(self.input_hint)
         self.setup_button: PushButton = PushButton('连接 DeepSeek，开始对话', self.welcome)
-        self.setup_button.clicked.connect(self._show_settings)
+        self.setup_button.clicked.connect(self._show_api)
         welcome.insertWidget(welcome.count() - 1, self.setup_button, 0, Qt.AlignmentFlag.AlignHCenter)
         self.settings_button.clicked.connect(self._show_settings)
         self.new_button.clicked.connect(controller.new_conversation)
@@ -211,7 +235,11 @@ class RemielleChatInterface(BaseInterface):
         self.history_panel.selected.connect(self._select_conversation)
         self.history_panel.new_requested.connect(controller.new_conversation)
         self.save_button.clicked.connect(self._save_settings)
+        self.save_key_button.clicked.connect(self._save_key)
         self.delete_key_button.clicked.connect(self._delete_key)
+        self.model_combo.currentIndexChanged.connect(self._save_quick_settings)
+        self.intensity_combo.currentIndexChanged.connect(self._save_quick_settings)
+        self.web_search_switch.checkedChanged.connect(self._save_quick_settings)
         self.send_button.clicked.connect(self._send)
         self.input.submitted.connect(self._send)
         self.input.textChanged.connect(self._update_send)
@@ -228,6 +256,7 @@ class RemielleChatInterface(BaseInterface):
         controller.question_requested.connect(lambda _: self._question())
         controller.sources_changed.connect(self._sources)
         controller.tool_steps_changed.connect(self._tools)
+        controller.diagrams_changed.connect(self._tools)
         qconfig.themeChangedFinished.connect(self._apply_theme)
         apply_control_skin(self)
         self._apply_theme()
@@ -243,56 +272,17 @@ class RemielleChatInterface(BaseInterface):
             self.history_panel.setVisible(self.width() >= 920)
 
     def _build_settings(self) -> None:
-        self.settings_panel: QDialog = QDialog(self)
-        self.settings_panel.setWindowTitle('对话设置 · 蕾米埃尔')
-        self.settings_panel.setMinimumWidth(520)
-        self.settings_panel.resize(580, 430)
-        settings = QVBoxLayout(self.settings_panel)
-        settings.setContentsMargins(26, 24, 26, 24)
-        settings.setSpacing(14)
-        settings.addWidget(TitleLabel('对话设置', self.settings_panel))
-        self.model_combo: ComboBox = ComboBox(self.settings_panel)
-        self.intensity_combo: ComboBox = ComboBox(self.settings_panel)
-        for title, value in self.MODELS:
-            self.model_combo.addItem(title, userData=value)
-        for title, value in self.INTENSITIES:
-            self.intensity_combo.addItem(title, userData=value)
-        for label, control in (('DeepSeek 模型', self.model_combo), ('结使化程度', self.intensity_combo)):
-            row = QHBoxLayout()
-            row.addWidget(BodyLabel(label, self.settings_panel))
-            row.addWidget(control, 1)
-            settings.addLayout(row)
-        search = QHBoxLayout()
-        self.web_search_switch: SwitchButton = SwitchButton(self.settings_panel)
-        self.web_search_switch.setOnText('已开启')
-        self.web_search_switch.setOffText('已关闭')
-        search.addWidget(BodyLabel('联网搜索', self.settings_panel), 1)
-        search.addWidget(self.web_search_switch)
-        settings.addLayout(search)
-        search_note = CaptionLabel('搜索与网页读取使用 DeepSeek 服务，按供应商规则计费。', self.settings_panel)
-        search_note.setWordWrap(True)
-        settings.addWidget(search_note)
-        self.key_input: PasswordLineEdit = PasswordLineEdit(self.settings_panel)
-        self.key_input.setPlaceholderText('DeepSeek 密钥（留空保留已存密钥）')
-        settings.addWidget(self.key_input)
-        self.key_status: CaptionLabel = CaptionLabel(self.settings_panel)
-        settings.addWidget(self.key_status)
-        privacy = CaptionLabel('对话保存在本机。发送消息时，正文和必要的账号记录会交给 DeepSeek；密钥由 Windows 加密保存。', self.settings_panel)
-        privacy.setWordWrap(True)
-        settings.addWidget(privacy)
-        settings.addStretch()
-        buttons = QHBoxLayout()
-        self.delete_key_button: PushButton = PushButton('删除密钥', self.settings_panel)
-        self.save_button: PrimaryPushButton = PrimaryPushButton('保存设置', self.settings_panel)
-        apply_primary_skin(self.save_button)
-        buttons.addWidget(self.delete_key_button)
-        buttons.addStretch()
-        close = PushButton('关闭', self.settings_panel)
-        close.clicked.connect(self.settings_panel.hide)
-        buttons.addWidget(close)
-        buttons.addWidget(self.save_button)
-        settings.addLayout(buttons)
+        self.settings_panel: ChatSettingsDialog = ChatSettingsDialog(self)
+        self.auto_approve_switch: SwitchButton = self.settings_panel.auto_approve_switch
+        self.save_button: PrimaryPushButton = self.settings_panel.save_button
+        self.settings_panel.api_button.clicked.connect(self._settings_to_api)
+        self.api_panel: ChatApiConnectionDialog = ChatApiConnectionDialog(self)
+        self.key_input: PasswordLineEdit = self.api_panel.key_input
+        self.key_status: CaptionLabel = self.api_panel.key_status
+        self.delete_key_button: PushButton = self.api_panel.delete_key_button
+        self.save_key_button: PrimaryPushButton = self.api_panel.save_button
         self.settings_panel.hide()
+        self.api_panel.hide()
 
     def _build_approval(self) -> None:
         self.approval_card: RemielleCard = RemielleCard(self.transcript.tail, tone='gold')
@@ -328,15 +318,11 @@ class RemielleChatInterface(BaseInterface):
         self.composer.setStyleSheet('QFrame#chatComposer { '
                                    f'background: {palette.panel_top}; '
                                    f'border: 1px solid {palette.edge}; border-radius: 20px; }}')
-        for chip in (self.search_chip, self.intensity_chip):
-            chip.setStyleSheet(f'PushButton {{ color: {palette.muted}; background: {palette.panel_bottom}; '
-                              f'border: none; border-radius: 14px; padding: 2px 8px; }} '
-                              f'PushButton:hover {{ background: {palette.hover}; color: {palette.violet}; }} '
-                              f'PushButton:focus {{ border: 2px solid {palette.violet}; }}')
         self.send_button.update()
         self.stop_button.update()
         self.history_panel.apply_theme()
-        self.settings_panel.setStyleSheet(f'QDialog {{ background: {palette.panel_top}; }}')
+        self.settings_panel.apply_theme()
+        self.api_panel.apply_theme()
         self.approval_details.setStyleSheet(f'QPlainTextEdit {{ background: {palette.panel_top}; color: {palette.text}; '
                                            f'border: 1px solid {palette.edge}; border-radius: 8px; padding: 8px; }}')
         self.input.setStyleSheet(f'QTextEdit {{ background: transparent; color: {palette.text}; border: none; padding: 4px; }}')
@@ -357,11 +343,29 @@ class RemielleChatInterface(BaseInterface):
 
     def _show_error(self, text: str) -> None:
         self._activity(text, is_error=True)
+        if self.settings_panel.isVisible():
+            self.settings_panel.status.setText(text)
+            self.settings_panel.status.show()
+        if self.api_panel.isVisible():
+            self.key_status.setText(text)
 
     def _show_settings(self) -> None:
+        self.auto_approve_switch.setChecked(self.controller.settings['auto_approve'])
+        self.settings_panel.status.hide()
         self.settings_panel.show()
         self.settings_panel.raise_()
         self.settings_panel.activateWindow()
+
+    def _settings_to_api(self) -> None:
+        self.settings_panel.reject()
+        self._show_api()
+
+    def _show_api(self) -> None:
+        self.key_input.clear()
+        self.refresh()
+        self.api_panel.show()
+        self.api_panel.raise_()
+        self.api_panel.activateWindow()
 
     def _show_miyoushe(self) -> None:
         from zzz_od.gui.widgets.miyoushe_dialog import MiyousheDialog
@@ -382,12 +386,21 @@ class RemielleChatInterface(BaseInterface):
             self.input.clear()
 
     def _save_settings(self) -> None:
-        if self.controller.save_settings(self.model_combo.currentData(), self.intensity_combo.currentData(),
-                                         self.key_input.text().strip() or None,
-                                         web_search=self.web_search_switch.isChecked()):
-            self.key_input.clear()
-            self.key_status.setText('设置已保存')
+        settings = self.controller.settings
+        if self.controller.save_settings(settings['model'], settings['intensity'],
+                                         auto_approve=self.auto_approve_switch.isChecked()):
+            self.settings_panel.accept()
             self.refresh()
+
+    def _save_key(self) -> None:
+        if self.controller.save_key(self.key_input.text().strip()):
+            self.api_panel.accept()
+            self.refresh()
+
+    def _save_quick_settings(self) -> None:
+        self.controller.save_settings(self.model_combo.currentData(), self.intensity_combo.currentData(),
+                                      web_search=self.web_search_switch.isChecked())
+        self.refresh()
 
     def _delete_key(self) -> None:
         if MessageBox('删除密钥', '删除本机保存的 DeepSeek 密钥？', self.window()).exec():
@@ -425,10 +438,12 @@ class RemielleChatInterface(BaseInterface):
             self.transcript.reveal_interaction()
 
     def _busy(self, busy: bool) -> None:
-        for widget in (self.history_panel, self.new_button, self.settings_panel, self.settings_button):
+        for widget in (self.history_panel, self.new_button, self.settings_panel, self.settings_button,
+                       self.api_panel, self.api_button, self.model_combo, self.intensity_combo, self.web_search_switch):
             widget.setEnabled(not busy)
         if busy:
-            self.settings_panel.hide()
+            self.settings_panel.reject()
+            self.api_panel.reject()
         self.delete_button.setEnabled(not busy and bool(self.controller.conversations))
         self._update_send()
         self.send_button.setVisible(not busy)
@@ -471,7 +486,8 @@ class RemielleChatInterface(BaseInterface):
             self._show_error('无法打开浏览器，可从来源按钮的提示中复制地址。')
 
     def _render_messages(self) -> None:
-        live = {'tool_steps': self.controller.tool_steps, 'sources': self.controller.sources} if self.controller.busy else None
+        live = {'tool_steps': self.controller.tool_steps, 'sources': self.controller.sources,
+                'diagrams': self.controller.diagrams} if self.controller.busy else None
         self.transcript.set_messages(self.controller.messages, self._stream, identity=self._conversation_key, live=live)
         active = self.controller.messages or self._stream or self.controller.busy or self.controller.pending_question or self.controller.pending_approval
         self.history_stack.setCurrentWidget(self.transcript if active else self.welcome)
@@ -505,16 +521,18 @@ class RemielleChatInterface(BaseInterface):
         self._stream_timer.stop()
         self.history_panel.set_conversations(self.controller.conversations, self.controller.current_conversation_id)
         settings = self.controller.settings
-        self.model_combo.setCurrentIndex(self.model_combo.findData(settings['model']))
-        self.intensity_combo.setCurrentIndex(self.intensity_combo.findData(settings['intensity']))
-        self.web_search_switch.setChecked(settings['web_search'])
+        with QSignalBlocker(self.model_combo), QSignalBlocker(self.intensity_combo), QSignalBlocker(self.web_search_switch):
+            self.model_combo.setCurrentIndex(self.model_combo.findData(settings['model']))
+            self.intensity_combo.setCurrentIndex(self.intensity_combo.findData(settings['intensity']))
+            self.web_search_switch.setChecked(settings['web_search'])
+        self.auto_approve_switch.setChecked(settings['auto_approve'])
         self.key_status.setText('密钥已保存在本机' if settings['has_key'] else '先保存 DeepSeek 密钥，即可开始对话')
+        self.delete_key_button.setEnabled(settings['has_key'])
         self.setup_button.setVisible(not settings['has_key'])
         model = {value: title for title, value in self.MODELS}[settings['model']]
         intensity = next(title.split(' · ')[0] for title, value in self.INTENSITIES if value == settings['intensity'])
-        self.model_status.setText(f'{model}  ·  {intensity}  ·  联网{"已开启" if settings["web_search"] else "已关闭"}')
-        self.search_chip.setText(f'联网{"已开启" if settings["web_search"] else "已关闭"}')
-        self.intensity_chip.setText(intensity)
+        self.model_status.setText('DeepSeek  ·  ' + ('自动同意已开启' if settings['auto_approve'] else '操作前向你确认'))
+        self.model_status.setToolTip(f'{model} · {intensity} · 结使化程度可在输入栏切换')
         self._activity(self.controller.status_text)
         self._render_messages()
         self._approval()

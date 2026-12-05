@@ -52,7 +52,7 @@ class ChatQuestionCard(RemielleCard):
         self.custom_input.setMaxLength(2000)
         layout.addWidget(self.custom_input)
         footer = QHBoxLayout()
-        note = CaptionLabel('回答后继续；操作会另行确认', self)
+        note = CaptionLabel('回答后继续；回答不改变工具授权设置', self)
         note.setWordWrap(True)
         footer.addWidget(note, 1)
         self.skip_button: PushButton = PushButton('跳过', self)

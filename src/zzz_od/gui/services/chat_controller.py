@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 from concurrent.futures import Future, TimeoutError
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -15,6 +16,7 @@ from PySide6.QtCore import QCoreApplication, QObject, Qt, QThread, QTimer, Signa
 from one_dragon.utils.log_utils import log
 from one_dragon.utils.os_utils import get_work_dir
 from zzz_od.ai.agent import Agent
+from zzz_od.ai.diagram_tools import DIAGRAM_TOOL_DEFINITION, parse_diagram
 from zzz_od.ai.game_tools import (
     READ_TOOL_NAMES,
     TOOL_DEFINITIONS,
@@ -56,11 +58,13 @@ class Turn:
     account: int
     conversation_id: str
     user_index: int
+    auto_approve: bool = False
     cancel: Event = field(default_factory=Event)
     partial: str = ''
     sources: list[dict[str, Any]] = field(default_factory=list)
     save_warning: str = ''
     tool_steps: list[dict[str, str]] = field(default_factory=list)
+    diagrams: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -84,6 +88,7 @@ class ChatController(QObject):
     question_requested = Signal(object)
     sources_changed = Signal()
     tool_steps_changed = Signal()
+    diagrams_changed = Signal()
     busy_changed = Signal(bool)
     error = Signal(str)
     _stream = Signal(object, str)
@@ -166,7 +171,13 @@ class ChatController(QObject):
     def settings(self) -> dict[str, Any]:
         """只提供是否存在密钥，界面永远拿不到原值。"""
         return {'model': self.config.model, 'intensity': self.config.intensity,
-                'web_search': self.config.web_search, 'has_key': self.secrets.path.is_file()}
+                'web_search': self.config.web_search, 'auto_approve': self.config.auto_approve,
+                'has_key': self.secrets.path.is_file()}
+
+    @property
+    def diagrams(self) -> list[dict[str, Any]]:
+        """只返回当前轮讲解图；历史图示跟随其所属消息读取。"""
+        return deepcopy(self._turn.diagrams) if self._turn is not None and self._active(self._turn) else []
 
     @property
     def sources(self) -> list[dict[str, Any]]:
@@ -280,22 +291,38 @@ class ChatController(QObject):
         self.reload()
 
     def save_settings(self, model: str, intensity: str, key: str | None = None,
-                      web_search: bool | None = None) -> bool:
+                      web_search: bool | None = None, auto_approve: bool | None = None) -> bool:
         if not self._idle():
             return False
         try:
             self.config.validate(model, intensity)
             if web_search is not None and type(web_search) is not bool:
                 raise ValueError('联网搜索必须为开关值')
+            if auto_approve is not None and type(auto_approve) is not bool:
+                raise ValueError('自动同意必须为开关值')
             if self.config.load_error:
                 raise ValueError(self.config.load_error)
             if key is not None:
                 self.secrets.save(key)
-            self.config.save(model, intensity, web_search=web_search)
+            self.config.save(model, intensity, web_search=web_search, auto_approve=auto_approve)
         except (ValueError, OSError) as error:
             self._fail(str(error))
             return False
         self.status_text = '对话设置已保存。下一轮就按这个来。'
+        self.status_is_error = False
+        self.changed.emit()
+        return True
+
+    def save_key(self, key: str) -> bool:
+        """API 连接只写加密凭证，不附带保存其他页面的设置。"""
+        if not self._idle():
+            return False
+        try:
+            self.secrets.save(key)
+        except (ValueError, OSError) as error:
+            self._fail(str(error))
+            return False
+        self.status_text = 'DeepSeek 密钥已加密保存在本机，发送消息时建立连接。'
         self.status_is_error = False
         self.changed.emit()
         return True
@@ -329,7 +356,8 @@ class ChatController(QObject):
             provider = self._provider_factory(key, self.config.model, self.config.intensity)
             web = self._web_factory(key) if self.config.web_search else None
             prompt = system_prompt() + (f'\n当前电脑时间：{datetime.now().astimezone().isoformat()}。'
-                                        f'联网搜索：{"已开启" if web is not None else "已关闭，不能声称已联网核实"}。')
+                                        f'联网搜索：{"已开启" if web is not None else "已关闭，不能声称已联网核实"}。'
+                                        f'工具授权：{"用户已开启自动同意，应用校验后执行；提问仍须用户回答" if self.config.auto_approve else "逐次确认，等待应用返回授权结果"}。')
             if not self.current_conversation_id:
                 self.current_conversation_id = self.store.create(self._account)['id']
             user_index, history = self.store.begin(self._account, self.current_conversation_id, text.strip())
@@ -337,7 +365,8 @@ class ChatController(QObject):
         except (ValueError, OSError, ProviderError) as error:
             self._fail(str(error))
             return False
-        turn = Turn(uuid4().hex, self._account, self.current_conversation_id, user_index)
+        turn = Turn(uuid4().hex, self._account, self.current_conversation_id, user_index,
+                    auto_approve=self.config.auto_approve)
         self._turn = turn
         self.status_text = '蕾米埃尔正在想一想…'
         self.status_is_error = False
@@ -352,12 +381,12 @@ class ChatController(QObject):
         content, state, message = '', 'complete', ''
         exchange: list[dict[str, Any]] = []
         try:
-            definitions = [*TOOL_DEFINITIONS, *MIYOUSHE_TOOL_DEFINITIONS, QUESTION_TOOL_DEFINITION,
+            definitions = [*TOOL_DEFINITIONS, *MIYOUSHE_TOOL_DEFINITIONS, QUESTION_TOOL_DEFINITION, DIAGRAM_TOOL_DEFINITION,
                            *(WEB_TOOL_DEFINITIONS if web is not None else [])]
 
             def execute(name: str, arguments: dict[str, Any], cancel: Event) -> dict[str, Any]:
                 step = {'id': uuid4().hex, 'name': name, 'title': TOOL_TITLES[name],
-                        'state': 'running' if name in READ_TOOL_NAMES or name in WEB_TOOL_NAMES or name in MIYOUSHE_TOOL_NAMES else 'waiting',
+                        'state': 'running' if name in READ_TOOL_NAMES or name in WEB_TOOL_NAMES or name in MIYOUSHE_TOOL_NAMES or name == 'show_diagram' else 'waiting',
                         'detail': ''}
                 self._emit(self._tool_progress, turn, dict(step))
                 try:
@@ -385,7 +414,7 @@ class ChatController(QObject):
                     return dashboard_for_model(result) if name == 'get_miyoushe_dashboard' else result
                 if name in WEB_TOOL_NAMES:
                     if web is None:
-                        return {'ok': False, 'error': '联网搜索已关闭，请由用户在对话设置中开启'}
+                        return {'ok': False, 'error': '联网搜索已关闭，请由用户在聊天输入栏开启'}
                     self._emit(self._progress, turn, '正在搜索公开资料…' if name == 'web_search' else '正在读取网页正文…')
                     result = web.execute(name, arguments, cancel)
                     self._emit(self._web_sources, turn, web.sources)
@@ -501,6 +530,16 @@ class ChatController(QObject):
             invocation.result.set_result({'ok': False, 'state': 'cancelled'})
             return
         try:
+            if invocation.name == 'show_diagram':
+                diagram = parse_diagram(invocation.arguments)
+                if len(turn.diagrams) >= 3:
+                    raise ValueError('本轮已展示三张图示，请用已有图示继续讲解')
+                diagram['id'] = uuid4().hex
+                turn.diagrams.append(diagram)
+                self.diagrams_changed.emit()
+                invocation.result.set_result({'ok': True, 'state': 'displayed', 'diagram_id': diagram['id'],
+                                              'message': '图示已展示，点击只切换说明，不授权或执行任务'})
+                return
             if invocation.name in READ_TOOL_NAMES:
                 self.status_text = '正在查看当前账号的本地记录…'
                 self.activity.emit(self.status_text)
@@ -517,6 +556,9 @@ class ChatController(QObject):
                 return
             request = self.tools.prepare(invocation.name, invocation.arguments, turn.account)
             self._pending = (uuid4().hex, invocation, request, time.monotonic() + 300)
+            if turn.auto_approve:
+                self._resolve_approval(self._pending[0], True, automatic=True)
+                return
             self.status_text = '操作已准备好，等你确认。'
             self.activity.emit(self.status_text)
             self.approval_requested.emit(self.pending_approval)
@@ -528,6 +570,10 @@ class ChatController(QObject):
 
     def approve(self, request_id: str, accepted: bool) -> None:
         """明确确认具体操作；旧卡、双击和取消后的确认均不产生副作用。"""
+        self._resolve_approval(request_id, accepted)
+
+    def _resolve_approval(self, request_id: str, accepted: bool, *, automatic: bool = False) -> None:
+        """两种授权共用执行边界；自动同意不能绕过失效身份与真实结果。"""
         if self._pending is None or self._pending[0] != request_id or not isinstance(self._pending[2], ToolRequest):
             return
         _, invocation, request, deadline = self._pending
@@ -538,6 +584,8 @@ class ChatController(QObject):
         if not accepted or not self._active(invocation.turn) or time.monotonic() >= deadline:
             result = {'ok': False, 'state': 'declined', 'message': '用户未确认，此操作没有执行。不要自行重复请求此操作。'}
         else:
+            self.status_text = f'{"自动同意，正在" if automatic else "正在"}执行：{request.title}'
+            self.activity.emit(self.status_text)
             try:
                 result = self.tools.execute(request)
             except ValueError as error:
@@ -545,9 +593,11 @@ class ChatController(QObject):
             except Exception as error:
                 log.error('对话操作失败，类型：%s', type(error).__name__)
                 result = {'ok': False, 'state': 'failed', 'error': '操作失败，请查看对应功能页与日志，不要自动重复执行'}
+            if automatic:
+                result = {**result, 'approval': 'automatic'}
         try:
             self.store.append(invocation.turn.account, invocation.turn.conversation_id, 'system',
-                              f'{request.title}\n{request.details}\n结果：{self.tools.describe_result(result)}')
+                              f'{"自动同意 · " if automatic else ""}{request.title}\n{request.details}\n结果：{self.tools.describe_result(result)}')
         except (ValueError, OSError):
             # 操作已经产生真实结果，不能因为审计写失败而让模型再次执行。
             invocation.turn.save_warning = '操作结果已返回，但本地对话记录写入失败，请检查磁盘；不要重复执行此操作'
@@ -639,10 +689,10 @@ class ChatController(QObject):
         try:
             if state == 'complete':
                 self.store.complete(turn.account, turn.conversation_id, turn.user_index, content, exchange,
-                                    sources=turn.sources, tool_steps=turn.tool_steps)
+                                    sources=turn.sources, tool_steps=turn.tool_steps, diagrams=turn.diagrams)
             else:
                 self.store.append(turn.account, turn.conversation_id, 'assistant', turn.partial or message, state,
-                                  tool_steps=turn.tool_steps, sources=turn.sources)
+                                  tool_steps=turn.tool_steps, sources=turn.sources, diagrams=turn.diagrams)
             if message and turn.partial:
                 self.store.append(turn.account, turn.conversation_id, 'system', message, state)
         except (ValueError, OSError):
@@ -652,7 +702,7 @@ class ChatController(QObject):
             if turn.account == self._account:
                 self.messages.append({'role': 'assistant', 'content': content or turn.partial or message,
                                       'state': state, 'tool_steps': [dict(step) for step in turn.tool_steps],
-                                      'sources': [dict(source) for source in turn.sources]})
+                                      'sources': [dict(source) for source in turn.sources], 'diagrams': deepcopy(turn.diagrams)})
                 self.changed.emit()
         else:
             self.reload()
@@ -678,7 +728,7 @@ class ChatController(QObject):
             try:
                 self.store.append(turn.account, turn.conversation_id, 'assistant',
                                   turn.partial or '应用已退出，本轮生成中断。', 'cancelled',
-                                  tool_steps=turn.tool_steps, sources=turn.sources)
+                                  tool_steps=turn.tool_steps, sources=turn.sources, diagrams=turn.diagrams)
             except (ValueError, OSError):
                 log.error('退出时无法保存被中断的对话')
         self._closed.set()

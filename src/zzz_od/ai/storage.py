@@ -5,6 +5,7 @@ import base64
 import json
 import re
 from collections.abc import Callable
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from one_dragon.utils.file_lock import file_lock
 from one_dragon.utils.local_storage import atomic_write
 from one_dragon.utils.local_storage import protect as _protect
 from one_dragon.utils.local_storage import unprotect as _unprotect
+from zzz_od.ai.diagram_tools import validate_diagrams
 from zzz_od.ai.provider import INTENSITIES, MODELS
 from zzz_od.ai.tool_activity import validate_steps
 from zzz_od.ai.web_tools import validate_sources
@@ -32,19 +34,23 @@ class ChatSettings(YamlConfig):
         self.model: str = 'v4'
         self.intensity: str = 'high'
         self.web_search: bool = True
+        self.auto_approve: bool = False
         self.load_error: str = ''
         try:
             if path.exists():
                 data = yaml.safe_load(path.read_text(encoding='utf-8'))
                 if (not isinstance(data, dict) or type(data.get('version')) is not int
-                        or data['version'] not in {1, 2}
-                        or set(data) != ({'version', 'model', 'intensity'} if data['version'] == 1
-                                         else {'version', 'model', 'intensity', 'web_search'})
-                        or type(data.get('web_search', True)) is not bool):
+                        or data['version'] not in {1, 2, 3}
+                        or set(data) != ({'version', 'model', 'intensity'}
+                                         | ({'web_search'} if data['version'] >= 2 else set())
+                                         | ({'auto_approve'} if data['version'] >= 3 else set()))
+                        or type(data.get('web_search', True)) is not bool
+                        or type(data.get('auto_approve', False)) is not bool):
                     raise ValueError('对话配置格式无效')
                 self.validate(data['model'], data['intensity'])
                 self.model, self.intensity = data['model'], data['intensity']
                 self.web_search = data.get('web_search', True)
+                self.auto_approve = data.get('auto_approve', False)
         except (OSError, UnicodeError, ValueError, TypeError, yaml.YAMLError) as error:
             self.load_error = f'对话设置无法读取，原文件已保留：{error}'
 
@@ -54,19 +60,24 @@ class ChatSettings(YamlConfig):
         if not isinstance(model, str) or model not in MODELS or not isinstance(intensity, str) or intensity not in INTENSITIES:
             raise ValueError('请选择有效的模型与结使化程度')
 
-    def save(self, model: str, intensity: str, web_search: bool | None = None) -> None:
+    def save(self, model: str, intensity: str, web_search: bool | None = None,
+             auto_approve: bool | None = None) -> None:
         """整体保存选项，不把密钥混入 YAML。"""
         self.validate(model, intensity)
         search = self.web_search if web_search is None else web_search
+        approval = self.auto_approve if auto_approve is None else auto_approve
         if type(search) is not bool:
             raise ValueError('联网搜索必须为开关值')
+        if type(approval) is not bool:
+            raise ValueError('自动同意必须为开关值')
         if self.load_error:
             raise ValueError(self.load_error)
         with file_lock(self.path.with_suffix('.lock')):
-            atomic_write(self.path, yaml.safe_dump({'version': 2, 'model': model, 'intensity': intensity,
-                                                   'web_search': search}).encode('utf-8'))
+            atomic_write(self.path, yaml.safe_dump({'version': 3, 'model': model, 'intensity': intensity,
+                                                   'web_search': search, 'auto_approve': approval}).encode('utf-8'))
         self.model, self.intensity = model, intensity
         self.web_search = search
+        self.auto_approve = approval
         invalidate_cache(str(self.path))
 
 
@@ -156,6 +167,8 @@ class ConversationStore:
                     validate_sources(message['sources'])
                 if 'tool_steps' in message:
                     validate_steps(message['tool_steps'])
+                if 'diagrams' in message:
+                    validate_diagrams(message['diagrams'])
             turns = data.get('protocol_turns', [])
             if not isinstance(turns, list):
                 raise ValueError('会话续接格式无效')
@@ -189,13 +202,15 @@ class ConversationStore:
 
     def append(self, account: int, conversation_id: str, role: str, content: str,
                state: str = 'complete', *, tool_steps: list[dict[str, str]] | None = None,
-               sources: list[dict[str, Any]] | None = None) -> int:
+               sources: list[dict[str, Any]] | None = None,
+               diagrams: list[dict[str, Any]] | None = None) -> int:
         """消息先落盘再更新界面，防止两个写入者丢失历史。"""
         if role not in {'user', 'assistant', 'system'} or state not in {'complete', 'error', 'cancelled'} or not isinstance(content, str) or len(content) > 120_000:
             raise ValueError('消息内容或状态无效')
         path = self._path(account, conversation_id)
         validate_steps([] if tool_steps is None else tool_steps)
         validate_sources([] if sources is None else sources)
+        validate_diagrams([] if diagrams is None else diagrams)
         with file_lock(path.with_suffix('.lock')):
             data = self.load(account, conversation_id)
             if len(data['messages']) >= 2000:
@@ -205,6 +220,8 @@ class ConversationStore:
                 data['messages'][-1]['tool_steps'] = [dict(step) for step in tool_steps]
             if sources:
                 data['messages'][-1]['sources'] = [dict(source) for source in sources]
+            if diagrams:
+                data['messages'][-1]['diagrams'] = deepcopy(diagrams)
             if role == 'user' and data['title'] == '新的对话':
                 data['title'] = content.replace('\n', ' ')[:28]
             self._write(path, data)
@@ -258,11 +275,13 @@ class ConversationStore:
 
     def complete(self, account: int, conversation_id: str, user_index: int, content: str,
                  exchange: list[dict[str, Any]], sources: list[dict[str, Any]] | None = None,
-                 tool_steps: list[dict[str, str]] | None = None) -> None:
+                 tool_steps: list[dict[str, str]] | None = None,
+                 diagrams: list[dict[str, Any]] | None = None) -> None:
         """加密完整协议；推理不进入可见历史、YAML 或日志。"""
         self._validate_exchange(exchange)
         validate_sources([] if sources is None else sources)
         validate_steps([] if tool_steps is None else tool_steps)
+        validate_diagrams([] if diagrams is None else diagrams)
         if exchange[-1]['content'] != content or len(content) > 120_000:
             raise ValueError('对话答案与续接协议不一致')
         try:
@@ -285,6 +304,8 @@ class ConversationStore:
                 answer['sources'] = [dict(source) for source in sources]
             if tool_steps:
                 answer['tool_steps'] = [dict(step) for step in tool_steps]
+            if diagrams:
+                answer['diagrams'] = deepcopy(diagrams)
             messages.append(answer)
             data.setdefault('protocol_turns', []).append(
                 {'start': user_index, 'through': len(messages) - 1, 'data': sealed})

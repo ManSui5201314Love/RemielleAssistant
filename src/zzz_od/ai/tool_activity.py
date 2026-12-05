@@ -12,11 +12,18 @@ TOOL_TITLES: dict[str, str] = {
     'web_search': '搜索公开资料', 'read_web_page': '阅读网页',
     'get_miyoushe_account': '查看米游社绑定', 'get_miyoushe_notes': '查询米游社便笺',
     'get_miyoushe_dashboard': '查询米游社游戏档案',
+    'show_diagram': '展示交互讲解',
 }
 STEP_STATES: set[str] = {'running', 'waiting', 'complete', 'failed', 'declined', 'skipped', 'cancelled', 'accepted'}
 
 
 def result_summary(result: dict[str, Any], name: str = '') -> tuple[str, str]:
+    """自动授权只标记授权来源，不改变工具真实的完成或失败状态。"""
+    state, detail = _result_summary(result, name)
+    return state, (f'自动同意 · {detail}' if result.get('approval') == 'automatic' else detail)[:500]
+
+
+def _result_summary(result: dict[str, Any], name: str) -> tuple[str, str]:
     """受理与完成分开；拒绝、跳过和错误保留真实状态。"""
     state = result.get('state')
     if state == 'accepted':
@@ -30,6 +37,8 @@ def result_summary(result: dict[str, Any], name: str = '') -> tuple[str, str]:
     if result.get('ok') is False or state in {'failed', 'not_applied', 'error'}:
         detail = result.get('error') or result.get('message') or '调用失败，请检查对应功能页'
         return 'failed', str(detail)[:500]
+    if name == 'show_diagram':
+        return 'complete', '图示已展示；点选只切换讲解，不执行任务'
     if name in {'list_tasks', 'list_schedules', 'get_execution_history'} and isinstance(result.get('items'), list):
         total = result.get('total', len(result['items']))
         return 'complete', f'已读取 {len(result["items"])} / {total} 条本地记录'[:500]

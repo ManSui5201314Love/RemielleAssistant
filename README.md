@@ -9,7 +9,7 @@
 面向 Windows 的绝区零自动化助手 · 清晰的任务设置 · 可持久保存的定时计划
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows)
-![Version](https://img.shields.io/badge/Version-0.31.0-8B75BC)
+![Version](https://img.shields.io/badge/Version-0.32.0-8B75BC)
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![PySide6](https://img.shields.io/badge/UI-PySide6%20%2B%20Fluent-8B75BC)
 [![License](https://img.shields.io/badge/License-GPL--3.0-8B75BC)](LICENSE)
@@ -22,7 +22,7 @@
 
 ## 界面预览
 
-> **当前开发源码**：整套界面依据 [apple-design-skill](https://github.com/dickwu/apple-design-skill) 与 Apple HIG 重制，保留三月七小助手启发的任务排布，覆盖总览、任务、运行、计划、工具箱、设置、账号与对话。截图来自隔离配置下的原生 Qt 页面，账号、消息与计划均为演示数据；0.31.0 已发布安装包暂不包含本轮改版。后附的旧版流程图另有标注。
+> **0.32.0 界面**：整套界面依据 [apple-design-skill](https://github.com/dickwu/apple-design-skill) 与 Apple HIG 重制，保留三月七小助手启发的任务排布，覆盖总览、任务、运行、计划、工具箱、设置、账号与对话。截图来自隔离配置下的原生 Qt 页面，账号、消息与计划均为演示数据；发行状态以正式下载页为准。
 
 可交互 HTML 设计参考位于 [design/remielle](design/remielle/README.md)，克隆后用浏览器打开 `index.html`。原生页面在此基础上继续按实际反馈调整；最新的账号、角色与调频排布见 [本轮界面说明](docs/develop/zzz/remielle_ui_20261205.md)，继续复用现有配置和控制器。
 
@@ -56,7 +56,7 @@
   <img src=".github/image/remielle-installer-light.png" alt="蕾米埃尔小助手安装器">
 </picture>
 
-*安装器为现有发行版截图，本轮仅更新应用源码与界面。*
+*安装器沿用自有安装与升级流程，具体版本以下载页为准。*
 
 </details>
 
@@ -65,7 +65,7 @@
 | 页面 | 可以做什么 |
 | --- | --- |
 | **总览** | 查看账号、今日进度与下次定时；连接米游社后显示真实电量、绳网档案、代理人和调频摘要；一键开始已启用的任务 |
-| **蕾米埃尔** | 使用 DeepSeek 聊天、查看账号记录，经确认调用现有任务与定时计划 |
+| **蕾米埃尔** | DeepSeek 流式聊天、真实账号查询、联网来源、选项提问、可点选讲解图；按你的授权调用任务与定时计划 |
 | **任务** | 搜索与筛选任务，调整顺序、启用状态，在右侧编辑原有设置 |
 | **运行** | 开始、暂停、继续和停止；查看实时日志；展开运行范围与结束后操作 |
 | **定时计划** | 搜索与筛选计划，新建、编辑、复制、停用和删除；管理等待队列与冲突处理 |
@@ -93,18 +93,18 @@
 | :---: | :---: |
 | <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-pet-chat-dark.png"><img src=".github/image/remielle-pet-chat-light.png" alt="与主窗口共享会话的桌宠对话"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-tray-dark.png"><img src=".github/image/remielle-tray-light.png" alt="蕾米埃尔小助手托盘菜单"></picture> |
 
-*桌宠与托盘为现有发行版的流程截图；本轮重排的对话视图继续复用同一控制器。*
+主窗口和桌宠继续共用唯一控制器；工具授权、模型和联网选择同步生效。
 
 每次启动异步检查本仓 GitHub 正式版；工具箱也可手动检查或离线阅读更新信。安装版下载更新后校验大小与 SHA-256，安装前再次校验，任务与资源下载空闲后由独立安装器接手。源码运行请到发行页另行安装。
 
 ### 下载安装版
 
-前往 [0.31.0 正式版下载页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest)，选择：
+前往 [正式版下载页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest)，选择：
 
 | 文件 | 用途 |
 | --- | --- |
-| **RemielleAssistant-Setup-0.31.0.exe** | 自有安装向导，选择目录后校验并安装；包含 Python 运行环境 |
-| **RemielleAssistant-0.31.0-Windows-x64.zip** | 便携版，完整解压后运行 `RemielleAssistant.exe` |
+| **RemielleAssistant-Setup-0.32.0.exe** | 自有安装向导，选择目录后校验并安装；包含 Python 运行环境 |
+| **RemielleAssistant-0.32.0-Windows-x64.zip** | 便携版，完整解压后运行 `RemielleAssistant.exe` |
 | **SHA256SUMS.txt** | 核对下载文件的 SHA-256 |
 | **verify_release.ps1** | 对照本仓 Release 资产验证文件大小、SHA-256 和可用的签名信息，不启动文件 |
 
@@ -123,13 +123,13 @@
 
 ### 与蕾米埃尔对话
 
-侧栏「蕾米埃尔」或桌宠菜单「和蕾米埃尔聊聊」打开对话。「对话设置」只提供 DeepSeek **V4 / V4 Pro**；填写自己的 API 密钥，选择「结使化程度」后保存即可。
+侧栏「蕾米埃尔」或桌宠菜单「和蕾米埃尔聊聊」打开对话。在 **API 连接** 保存 DeepSeek 密钥后，输入栏可以直接选 **V4 / V4 Pro**、结使化程度和联网。**对话设置** 单独管理「自动同意工具调用」，默认关闭；开启后允许直接启动、控制任务和增删定时计划，提问仍由你回答。
 
 > **当前开发源码界面**：可搜索的历史侧栏、流式正文、可展开的工具过程与底部输入区。以下原生 Qt 截图展示新对话入口；工具交互示例见后图。截图使用隔离配置，不包含私人聊天；0.31.0 已发布安装包仍为旧界面。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-chat-redesign-dark.png">
-  <img src=".github/image/remielle-chat-redesign-light.png" alt="当前源码的新对话入口、历史侧栏与输入区，隔离配置预览">
+  <img src=".github/image/remielle-chat-redesign-light.png" alt="0.32.0 对话与可点选讲解图，隔离配置预览">
 </picture>
 
 | 结使化程度 | 适合怎样的交流 |
@@ -139,7 +139,13 @@
 | 羽翼展开（默认） | 梳理线索，认真推敲 |
 | 结使化 | 深入分析，解开难题 |
 
-这些名称是本助手的界面表达。聊天需要联网，API 用量按自己的 DeepSeek 账户计费；启动和切换页面不会调用模型。密钥与协议续接数据使用当前 Windows 用户加密，普通对话记录按账号保存在本机。启动任务、暂停或停止、修改或删除定时计划均需确认具体操作，使用现有调度入口。开发源码首页电量来自米游社，缺失显示未知；聊天仍可查询明确标记为估算的本地电量，以及米游社便笺、代理人、邦布与调频摘要，并说明来源、查询时间和数据范围。任务结果以程序返回为准。
+这些名称是本助手的界面表达。聊天需要联网，API 用量按自己的 DeepSeek 账户计费；启动和切换页面不会调用模型。密钥与协议续接数据使用当前 Windows 用户加密，普通对话记录按账号保存在本机。实际操作按你的授权设置进入现有调度器，任务结果以程序返回为准。首页电量来自米游社，缺失显示未知；聊天可查询明确标记为估算的本地电量，以及米游社便笺、代理人、邦布与调频摘要，并说明来源、查询时间和数据范围。
+
+讲队伍搭配或任务衔接时，回答可附带彩色讲解图，点选队员或步骤切换说明，图示随会话保存。图示只是讲解，不证明角色拥有情况、最优配队或任务完成，也不会因点击而运行游戏。设计参考 [ChatGPT Intelligent UI](https://help.openai.com/en/articles/20001598-intelligent-ui-in-chatgpt)，由本项目原生 Qt 组件呈现。
+
+| 对话设置 | API 连接 |
+| :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-chat-preferences-dark.png"><img src=".github/image/remielle-chat-preferences-light.png" alt="独立的自动同意工具调用设置"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-chat-api-dark.png"><img src=".github/image/remielle-chat-api-light.png" alt="独立的 DeepSeek 密钥连接设置"></picture> |
 
 使用与数据说明见 [对话指南](docs/USER_GUIDE.md#与蕾米埃尔对话)；角色书来源与边界见 [AI 模块设计](docs/develop/zzz/remielle_ai.md)。
 
@@ -243,7 +249,7 @@ $env:PYTHONPATH = 'src'
 
 ## 开发与致谢
 
-当前产品版本为 **0.31.0**，整合蕾米埃尔 AI 对话、角色书、账号状态感知与经确认的工具调用，可下载状态以 [正式发行页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest) 为准。当前开发源码已完成有限场景的真实 DeepSeek 调用与米游社扫码、便笺查询；游戏操作仍需用户环境实跑，范围见 [实测记录](docs/develop/zzz/remielle_ai_live_validation.md)。后续工作见 [后续计划](docs/ROADMAP.md)。版本递增、测试版渠道与未来四段版本的兼容要求见 [版本规范](docs/VERSIONING.md)。
+当前产品版本为 **0.32.0**，合入整套界面、米游社图文档案、流式对话、联网与提问，并加入独立设置、自动同意和可点选讲解图，可下载状态以 [正式发行页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest) 为准。已完成的有限真实服务测试和未验收范围见 [实测记录](docs/develop/zzz/remielle_ai_live_validation.md)，离线回归不代表真实游戏全流程通过。后续工作见 [后续计划](docs/ROADMAP.md)，版本与更新兼容见 [版本规范](docs/VERSIONING.md)。
 
 蕾米埃尔的界面与安装体验在本仓库继续开发，界面排布参考 [March7thAssistant](https://github.com/moesnow/March7thAssistant)。自动化框架与依赖的来源见 [开源致谢](docs/ACKNOWLEDGEMENTS.md)，感谢原作者与所有贡献者。
 

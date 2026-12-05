@@ -49,7 +49,9 @@ def isolated_runtime() -> Iterator[Path]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=ROOT / 'work/ui-preview/native')
-    output = parser.parse_args().output.resolve()
+    parser.add_argument('--chat-only', action='store_true', help='只渲染对话、设置、讲解图与桌宠')
+    options = parser.parse_args()
+    output = options.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     errors: list[str] = []
 
@@ -132,6 +134,8 @@ def main() -> None:
                     ('account', next(window.stackedWidget.widget(i) for i in range(window.stackedWidget.count())
                                      if window.stackedWidget.widget(i).objectName() == 'app_accounts_interface')),
                 ):
+                    if options.chat_only and name != 'chat-welcome':
+                        continue
                     window.switchTo(page)
                     if name == 'chat-welcome':
                         window.chat_controller.messages = []
@@ -142,7 +146,8 @@ def main() -> None:
                 window.switchTo(settings)
                 for index, name in enumerate(('game', 'environment', 'notification', 'appearance')):
                     settings.categories.setCurrentRow(index)
-                    capture(f'settings-{name}-{suffix}')
+                    if not options.chat_only:
+                        capture(f'settings-{name}-{suffix}')
                 window.switchTo(window.chat_interface)
                 window.chat_controller.messages = [
                     {'role': 'user', 'content': '看看今天的任务，再安排一个晚上运行的计划。', 'state': 'complete'},
@@ -153,6 +158,49 @@ def main() -> None:
                 ]
                 window.chat_controller.changed.emit()
                 capture(f'chat-conversation-{suffix}')
+                page = window.chat_interface
+                page._show_settings()
+                capture(f'chat-preferences-{suffix}', page.settings_panel)
+                page.settings_panel.reject()
+                page._show_api()
+                capture(f'chat-api-{suffix}', page.api_panel)
+                page.api_panel.reject()
+                # 讲解只展示职责与状态衔接，样例不冒充实际账号或实跑结果。
+                window.chat_controller.messages = [
+                    {'role': 'user', 'content': '队伍的三个位置怎么配合？每日任务又是怎么衔接的？', 'state': 'complete'},
+                    {'role': 'assistant', 'content': '共犯小姐，先把三个位置拆开看。点选下面的位置，就能看到它负责的事。',
+                     'state': 'complete', 'diagrams': [{
+                         'id': 'preview-team', 'kind': 'team', 'title': '三个位置，各自接住一环',
+                         'basis': '通用职责示意，实际搭配需核对角色机制与当前账号。',
+                         'items': [{'label': '主输出', 'detail': '利用队友创造的窗口集中输出。具体站场和出手时机取决于代理人机制。'},
+                                   {'label': '支援', 'detail': '为队伍提供增益或衔接能力，再将出手机会交给合适的队友。'},
+                                   {'label': '击破', 'detail': '围绕敌方失衡创造窗口，衔接输出；具体队伍未必需要固定这三个位置。'}]}]},
+                    {'role': 'assistant', 'content': '任务也按顺序交接。被受理，还要继续等到真实的执行结果。',
+                     'state': 'complete', 'diagrams': [{
+                         'id': 'preview-flow', 'kind': 'flow', 'title': '从配置到运行结果', 'basis': '程序流程讲解，未启动游戏任务。',
+                         'items': [{'label': '核对配置', 'detail': '检查当前账号的任务与前置设置，缺少配置时先处理。'},
+                                   {'label': '提交调度', 'detail': '复用同一调度器，忙碌时按既有策略处理。'},
+                                   {'label': '执行与收尾', 'detail': '保持运行权，等待任务和清理步骤结束。'},
+                                   {'label': '核对结果', 'detail': '查看真实报告中的完成、失败或停止，不将已受理当作完成。'}]}]},
+                ]
+                window.chat_controller.changed.emit()
+                window.chat_controller.current_conversation_id = 'preview-diagrams'
+                window.chat_controller.conversations = [{'id': 'preview-diagrams', 'title': '队伍与任务演示'}]
+                window.chat_controller.changed.emit()
+                page.transcript.items[1].diagrams.cards[0].buttons[1].click()
+                capture(f'chat-diagrams-{suffix}')
+                from zzz_od.gui.dialog.pet_chat_window import PetChatWindow
+                pet = PetChatWindow(window.chat_controller)
+                pet.resize(640, 660)
+                pet.show()
+                capture(f'pet-diagrams-{suffix}', pet)
+                pet.close()
+                window.chat_controller.messages = []
+                window.chat_controller.current_conversation_id = ''
+                window.chat_controller.conversations = []
+                window.chat_controller.changed.emit()
+                if options.chat_only:
+                    continue
                 window.switchTo(window.schedule_interface)
                 editor = ScheduleEditor(ctx, window.schedule_controller, parent=window)
                 editor.show()
@@ -168,7 +216,7 @@ def main() -> None:
                 miyoushe._job = 'ui-preview'
                 miyoushe.changed.emit()
                 capture(f'miyoushe-qr-{suffix}', dialog)
-                role = {'uid': '100000001', 'nickname': '绳匠 · 演示角色', 'region_name': '演示区服'}
+                role = {'uid': '100000001', 'nickname': '绳匠 · 演示角色', 'region_name': '演示区服', 'level': 60}
                 miyoushe._job, miyoushe.qr_url = '', ''
                 miyoushe.snapshot = {'state': 'connected', 'roles': [role], 'selected_role': role}
                 miyoushe.notes = {

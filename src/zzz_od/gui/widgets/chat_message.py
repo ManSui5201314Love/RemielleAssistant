@@ -44,6 +44,7 @@ from qfluentwidgets import (
 
 from one_dragon.utils.os_utils import get_resource_path
 from zzz_od.ai.web_tools import public_url
+from zzz_od.gui.widgets.chat_diagram import ChatDiagrams
 from zzz_od.gui.widgets.chat_tool_card import ChatToolCard
 from zzz_od.gui.widgets.remielle_theme import skin_palette
 
@@ -241,6 +242,7 @@ class ChatMessage(QWidget):
         self._state: str = ''
         self._sources: list[dict[str, Any]] = []
         self._steps: list[dict[str, str]] = []
+        self._diagrams: list[dict[str, Any]] = []
         self.setMinimumWidth(0)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -275,6 +277,8 @@ class ChatMessage(QWidget):
         font.setPointSizeF(13)
         self.body.setFont(font)
         inside.addWidget(self.body)
+        self.diagrams: ChatDiagrams = ChatDiagrams(self.bubble)
+        inside.addWidget(self.diagrams)
         self.sources: ChatSources = ChatSources(self.bubble)
         self.sources.open_requested.connect(self.open_requested.emit)
         inside.addWidget(self.sources)
@@ -299,11 +303,14 @@ class ChatMessage(QWidget):
         state = message.get('state', 'complete')
         sources = message.get('sources', [])
         steps = message.get('tool_steps', [])
-        if (content, state, sources, steps) == (self._content, self._state, self._sources, self._steps):
+        diagrams = message.get('diagrams', [])
+        if (content, state, sources, steps, diagrams) == (self._content, self._state, self._sources, self._steps, self._diagrams):
             return
         self._content, self._state = content, state
         self._sources = [dict(source) for source in sources]
         self._steps = [dict(step) for step in steps]
+        self._diagrams = diagrams
+        self.diagrams.set_diagrams(diagrams)
         self.tools.set_steps(steps)
         self.copy_button.setVisible(bool(content) and state != 'streaming')
         self.body.setVisible(bool(content))
@@ -370,6 +377,7 @@ class ChatMessage(QWidget):
             label.setStyleSheet(f'color: {palette.muted}; background: transparent;')
         self.sources.apply_theme()
         self.tools.apply_theme()
+        self.diagrams.apply_theme()
 
 
 class ChatTranscript(QScrollArea):

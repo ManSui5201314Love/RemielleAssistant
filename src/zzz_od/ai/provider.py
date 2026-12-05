@@ -49,7 +49,7 @@ class DeepSeekProvider:
         if model not in MODELS or intensity not in INTENSITIES:
             raise ValueError('请选择有效的模型与结使化程度')
         if not key.strip():
-            raise ProviderError('请先在对话设置中保存 DeepSeek 密钥')
+            raise ProviderError('请先在 API 连接中保存 DeepSeek 密钥')
         self._key: str = key.strip()
         self.model: str = model
         self.intensity: str = intensity

@@ -109,9 +109,28 @@ def check_release_ui(output: Path) -> dict:
                 window.switchTo(window.chat_interface)
                 window.chat_interface.on_interface_shown()
                 window.chat_interface.settings_panel.show()
-                window.chat_interface.intensity_combo.setCurrentIndex(3)
                 app.processEvents()
                 filename = f'packaged-chat-settings-{theme.value.lower()}.png'
+                window.chat_interface.settings_panel.grab().save(str(output / filename))
+                screenshots.append(filename)
+                window.chat_interface.settings_panel.reject()
+                window.chat_interface._show_api()
+                app.processEvents()
+                filename = f'packaged-chat-api-{theme.value.lower()}.png'
+                window.chat_interface.api_panel.grab().save(str(output / filename))
+                screenshots.append(filename)
+                window.chat_interface.api_panel.reject()
+                window.chat_controller.messages = [{'role': 'assistant', 'content': '离线讲解示意。',
+                    'state': 'complete', 'diagrams': [{'id': 'smoke-flow', 'kind': 'flow', 'title': '操作与结果',
+                    'basis': '离线示例，没有运行游戏。', 'items': [
+                        {'label': '提交', 'detail': '已受理不等于已完成。'},
+                        {'label': '核对', 'detail': '查询任务真实结果。'}]}]}]
+                window.chat_controller.changed.emit()
+                diagram = window.chat_interface.transcript.items[-1].diagrams.cards[0]
+                diagram.buttons[1].click()
+                assert diagram.detail.text() == '查询任务真实结果。'
+                app.processEvents()
+                filename = f'packaged-chat-diagram-{theme.value.lower()}.png'
                 window.grab().save(str(output / filename))
                 screenshots.append(filename)
                 # 确认卡使用静态离线样例；不创建模型轮次或执行真实工具。
@@ -131,7 +150,6 @@ def check_release_ui(output: Path) -> dict:
                 pet_chat = window.pet_chat_window
                 assert pet_chat is not None and pet_chat.page.controller is window.chat_controller
                 assert pet_chat.isVisible() and not window.isVisible()
-                pet_chat.page.settings_panel.show()
                 app.processEvents()
                 filename = f'packaged-pet-chat-{theme.value.lower()}.png'
                 pet_chat.grab().save(str(output / filename))

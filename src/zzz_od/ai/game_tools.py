@@ -44,10 +44,10 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     _definition('get_account_state', '读取当前账号的本地记录。只需运行概况时选 summary/runtime，查电量选 energy；不传 section 保留完整快照。任务、计划、历史优先使用对应分页查询工具。', {
         'section': {'type': 'string', 'enum': ['all', 'summary', 'runtime', 'energy']}}, []),
     _definition('get_run_result', '查询此前 start_task 返回的 request_id 的真实结果；accepted 不等于 completed。', {'request_id': {'type': 'string'}}, ['request_id']),
-    _definition('start_task', '为当前账号启动 app_id 对应的任务；one_dragon 表示整套每日流程。需用户确认，程序互斥忙碌时不会插队。', {'app_id': {'type': 'string'}}, ['app_id']),
-    _definition('control_task', '暂停、继续或停止指定 run_id 的当前账号任务。先读取最新运行身份。需用户确认，不能控制过期或其他账号的运行。', {
+    _definition('start_task', '为当前账号启动 app_id 对应的任务；one_dragon 表示整套每日流程。按用户的工具授权设置执行，程序互斥忙碌时不会插队。', {'app_id': {'type': 'string'}}, ['app_id']),
+    _definition('control_task', '暂停、继续或停止指定 run_id 的当前账号任务。先读取最新运行身份。按用户的工具授权设置执行，不能控制过期或其他账号的运行。', {
         'run_id': {'type': 'string'}, 'action': {'type': 'string', 'enum': ['pause', 'resume', 'stop']}}, ['run_id', 'action']),
-    _definition('save_schedule', '创建或编辑当前账号的计划（编辑需带已有 id）。时间是电脑本地时间，应用需保持运行。需用户确认。', {
+    _definition('save_schedule', '创建或编辑当前账号的计划（编辑需带已有 id）。时间是电脑本地时间，应用需保持运行。按用户的工具授权设置执行。', {
         'id': {'type': 'string'}, 'name': {'type': 'string'}, 'app_id': {'type': 'string'},
         'time': {'type': 'string', 'description': 'HH:mm，24 小时制'},
         'repeat': {'type': 'string', 'enum': ['daily', 'weekly', 'once']},
@@ -55,7 +55,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         'date': {'type': 'string', 'description': 'YYYY-MM-DD，一次性计划必填'},
         'enabled': {'type': 'boolean'},
     }, ['name', 'app_id', 'time']),
-    _definition('delete_schedule', '删除当前账号的指定计划，需用户确认。不会停止已经运行的任务。', {'id': {'type': 'string'}}, ['id']),
+    _definition('delete_schedule', '删除当前账号的指定计划，按用户的工具授权设置执行。不会停止已经运行的任务。', {'id': {'type': 'string'}}, ['id']),
 ]
 
 _PAGING: dict[str, Any] = {'offset': {'type': 'integer', 'minimum': 0, 'maximum': 2000},

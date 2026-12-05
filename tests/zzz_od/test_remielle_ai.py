@@ -258,6 +258,41 @@ def test_legacy_settings_enable_web_search_and_save_explicit_off(tmp_path):
     assert path.read_bytes() == before
 
 
+@pytest.mark.parametrize('version', [1, 2])
+def test_legacy_settings_never_enable_auto_approval_and_upgrade_without_losing_options(tmp_path, version):
+    path = tmp_path / 'ai.yml'
+    path.write_text(f'version: {version}\nmodel: v4-pro\nintensity: low\n' + (
+        'web_search: false\n' if version == 2 else ''), encoding='utf-8')
+    config = ChatSettings(path)
+    assert not config.load_error and config.auto_approve is False
+    config.save(config.model, config.intensity, auto_approve=True)
+    restored = ChatSettings(path)
+    assert not restored.load_error and restored.auto_approve is True
+    assert restored.model == 'v4-pro' and restored.intensity == 'low'
+    assert restored.web_search is (version == 1)
+    restored.save('v4', 'max', web_search=True)
+    assert ChatSettings(path).auto_approve is True
+
+
+@pytest.mark.parametrize('invalid', ['true', 1, None, [], {}])
+def test_auto_approval_requires_boolean_and_preserves_damaged_file(tmp_path, invalid):
+    import yaml
+    path = tmp_path / 'ai.yml'
+    config = ChatSettings(path)
+    if invalid is not None:
+        with pytest.raises(ValueError):
+            config.save('v4', 'high', auto_approve=invalid)
+    assert not path.exists()
+    path.write_text(yaml.safe_dump({'version': 3, 'model': 'v4', 'intensity': 'high',
+                                   'web_search': True, 'auto_approve': invalid}), encoding='utf-8')
+    damaged = ChatSettings(path)
+    before = path.read_bytes()
+    assert damaged.load_error and damaged.auto_approve is False
+    with pytest.raises(ValueError):
+        damaged.save('v4', 'high', auto_approve=False)
+    assert path.read_bytes() == before
+
+
 def test_agent_rejects_unknown_tools_and_deduplicates_changed_ids_for_writes():
     replies = iter([
         Reply('', [ToolCall('bad', 'run_shell', '{"cmd":"bad"}')]),

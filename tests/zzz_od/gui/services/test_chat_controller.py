@@ -236,6 +236,152 @@ def test_tools_and_approved_action_only_execute_on_qt_main_thread(controller, ap
     assert '还在运行' in controller.messages[-1]['content']
 
 
+def test_auto_approval_executes_once_on_main_thread_and_records_real_accepted_state(controller, app):
+    provider(controller, [Reply('', [ToolCall('a', 'start_task', '{"app_id":"daily"}')]),
+                          Reply('', [ToolCall('b', 'start_task', '{"app_id": "daily"}')]),
+                          Reply('请求已受理，任务尚未完成。')])
+    assert controller.save_settings('v4-pro', 'max', auto_approve=True)
+    assert controller.settings['auto_approve'] is True
+    restored = ChatController(controller.ctx, SimpleNamespace(), root=controller.root)
+    assert restored.settings['auto_approve'] is True
+    restored.shutdown()
+    controller.tools.prepare = Mock(return_value=ToolRequest('start_task', {}, 1, '启动日常', '当前账号'))
+    def execute(request):
+        assert QThread.currentThread() == app.thread()
+        return {'ok': True, 'state': 'accepted'}
+    controller.tools.execute = Mock(side_effect=execute)
+    visible_approvals = []
+    controller.approval_requested.connect(lambda pending: visible_approvals.append(pending) if pending else None)
+    assert controller.send('运行日常')
+    until(app, lambda: not controller.busy)
+    controller.tools.prepare.assert_called_once()
+    controller.tools.execute.assert_called_once()
+    assert visible_approvals == [] and controller.pending_approval is None
+    steps = controller.messages[-1]['tool_steps']
+    assert steps[0]['state'] == 'accepted' and '自动同意' in steps[0]['detail']
+    assert '尚未' in steps[0]['detail']
+    assert any('自动同意' in item['content'] for item in controller.messages if item['role'] == 'system')
+
+
+@pytest.mark.parametrize('failure', ['invalid', 'changed_account', 'cancelled', 'execute_error'])
+def test_auto_approval_keeps_validation_identity_cancel_and_error_boundaries(controller, app, failure):
+    provider(controller, [Reply('', [ToolCall('a', 'start_task', '{"app_id":"daily"}')]), Reply('没有成功执行。')])
+    assert controller.save_settings('v4', 'high', auto_approve=True)
+    def prepare(*args):
+        if failure == 'invalid':
+            raise ValueError('任务未设置')
+        if failure == 'changed_account':
+            controller.ctx.current_instance_idx = 2
+        if failure == 'cancelled':
+            controller.cancel()
+        return ToolRequest('start_task', {}, 1, '启动日常', '当前账号')
+    controller.tools.prepare = Mock(side_effect=prepare)
+    controller.tools.execute = Mock(side_effect=RuntimeError('private failure'))
+    assert controller.send('运行日常')
+    until(app, lambda: not controller.busy)
+    if failure == 'execute_error':
+        controller.tools.execute.assert_called_once()
+        assert controller.messages[-1]['tool_steps'][0]['state'] == 'failed'
+        assert 'private failure' not in str(controller.messages)
+    else:
+        controller.tools.execute.assert_not_called()
+    assert controller.pending_approval is None
+
+
+def test_auto_approval_never_answers_questions_or_changes_policy_mid_turn(controller, app):
+    import json
+    provider(controller, [Reply('', [ToolCall('q', 'ask_user_question', json.dumps(question()))]), Reply('收到选择。')])
+    assert controller.save_settings('v4', 'high', auto_approve=True)
+    assert controller.send('安排时间')
+    until(app, lambda: controller.pending_question is not None)
+    assert controller.busy and controller.pending_approval is None
+    assert not controller.save_settings('v4', 'high', auto_approve=False)
+    assert controller.settings['auto_approve'] is True
+    assert controller.answer_question(controller.pending_question['id'], 'morning')
+    until(app, lambda: not controller.busy)
+    assert controller.messages[-1]['state'] == 'complete'
+
+
+def test_api_key_save_does_not_overwrite_conversation_options(controller):
+    assert controller.save_settings('v4-pro', 'max', web_search=False, auto_approve=True)
+    before = controller.config.path.read_bytes()
+    assert controller.save_key('offline-test-key')
+    assert controller.secrets.read() == 'offline-test-key'
+    assert controller.config.path.read_bytes() == before
+    assert not controller.save_settings('v4', 'low', key='replaced', auto_approve='true')
+    assert controller.secrets.read() == 'offline-test-key'
+
+
+@pytest.mark.parametrize('finish', ['complete', 'cancelled', 'error'])
+def test_diagram_tool_streams_persists_and_restores_without_executing_game(controller, app, finish):
+    import json
+
+    from zzz_od.ai.provider import ProviderError
+    from zzz_od.ai.storage import ConversationStore
+    payload = {'kind': 'team', 'title': '队伍分工示意', 'basis': '根据当前讨论的假设队伍', 'items': [
+        {'label': '队员甲', 'detail': '先建立输出窗口。'}, {'label': '队员乙', 'detail': '在窗口中输出。'}]}
+    entered = Event()
+    def final(cancel, delta):
+        entered.set()
+        if finish == 'error':
+            raise ProviderError('模拟连接中断')
+        if finish == 'cancelled':
+            cancel.wait(3)
+            raise Cancelled()
+        return Reply('点击队员查看分工。')
+    provider(controller, [Reply('', [ToolCall('diagram', 'show_diagram', json.dumps(payload))]), final])
+    controller.tools.execute = Mock()
+    assert controller.send('讲一下这支队伍')
+    until(app, lambda: entered.is_set())
+    if finish == 'cancelled':
+        assert controller.diagrams[0]['title'] == payload['title']
+        controller.cancel()
+    until(app, lambda: not controller.busy)
+    controller.tools.execute.assert_not_called()
+    assert controller.pending_approval is None and controller.pending_question is None
+    saved = ConversationStore(controller.store.root).load(1, controller.current_conversation_id)['messages'][-1]
+    assert saved['diagrams'][0]['items'] == payload['items']
+    assert saved['state'] == ('error' if finish == 'error' else finish)
+
+
+def test_diagram_tool_rejects_unknown_actions_and_limits_each_turn(controller, app):
+    import json
+    payload = {'kind': 'flow', 'title': '流程', 'basis': '演示', 'items': [
+        {'label': '配置', 'detail': '核对配置'}, {'label': '运行', 'detail': '查看结果'}]}
+    provider(controller, [Reply('', [ToolCall('bad', 'show_diagram', json.dumps({**payload, 'action': 'start_task'}))]),
+                          Reply('', [ToolCall(str(i), 'show_diagram', json.dumps({**payload, 'title': str(i)})) for i in range(4)]),
+                          Reply('已保留三张图示。')])
+    assert controller.send('展示流程')
+    until(app, lambda: not controller.busy)
+    answer = controller.messages[-1]
+    assert len(answer['diagrams']) == 3
+    assert answer['tool_steps'][0]['state'] == answer['tool_steps'][-1]['state'] == 'failed'
+
+
+def test_diagram_survives_shutdown_and_late_old_account_cannot_add_one(controller, app):
+    import json
+
+    from zzz_od.gui.services.chat_controller import Invocation
+    payload = {'kind': 'flow', 'title': '流程', 'basis': '示意', 'items': [
+        {'label': '配置', 'detail': '检查'}, {'label': '运行', 'detail': '核对'}]}
+    entered = Event()
+    def waiting(cancel, delta):
+        entered.set()
+        cancel.wait(3)
+        raise Cancelled()
+    provider(controller, [Reply('', [ToolCall('d', 'show_diagram', json.dumps(payload))]), waiting])
+    assert controller.send('讲解')
+    until(app, entered.is_set)
+    old_turn = controller._turn
+    controller.shutdown()
+    saved = controller.store.load(1, old_turn.conversation_id)['messages'][-1]
+    assert saved['state'] == 'cancelled' and len(saved['diagrams']) == 1
+    late = Invocation(old_turn, 'show_diagram', payload)
+    controller._on_tool(late)
+    assert late.result.result()['state'] == 'cancelled'
+    assert len(old_turn.diagrams) == 1
+
+
 def test_cancel_pending_confirmation_and_account_change_do_not_execute(controller, app):
     provider(controller, [Reply('', [ToolCall('c1', 'start_task', '{"app_id":"daily"}')]), Reply('没有执行。')])
     controller.tools.prepare = Mock(return_value=ToolRequest('start_task', {}, 1, '启动', '原账号任务'))
