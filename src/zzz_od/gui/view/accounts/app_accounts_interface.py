@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from PySide6.QtWidgets import QFrame, QScrollArea, QVBoxLayout
 from qfluentwidgets import FluentIcon
 
@@ -11,6 +15,9 @@ from zzz_od.gui.view.setting.zzz_setting_instance_interface import (
 from zzz_od.gui.widgets.miyoushe_dialog import MiyoushePanel
 from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
 from zzz_od.gui.widgets.remielle_theme import apply_control_skin, apply_settings_skin
+
+if TYPE_CHECKING:
+    from zzz_od.gui.services.chat_controller import ChatController
 
 
 class MiyousheInterface(BaseInterface):
@@ -39,9 +46,10 @@ class AccountsInterface(PivotNavigatorInterface):
     def __init__(self,
                  ctx: ZContext,
                  parent=None,
-                 miyoushe: MiyousheController | None = None) -> None:
+                 miyoushe: MiyousheController | None = None, chat: ChatController | None = None) -> None:
         self.ctx: ZContext = ctx
         self.miyoushe: MiyousheController | None = miyoushe
+        self.chat: ChatController | None = chat
         PivotNavigatorInterface.__init__(self, object_name='app_accounts_interface', parent=parent,
                                          nav_text_cn='账号与米游社', nav_icon=FluentIcon.PEOPLE)
         self.v_box_layout.setContentsMargins(28, 24, 28, 20)
@@ -59,6 +67,6 @@ class AccountsInterface(PivotNavigatorInterface):
         创建下面的子页面
         :return:
         """
-        self.add_sub_interface(ZSettingInstanceInterface(ctx=self.ctx, miyoushe=self.miyoushe))
+        self.add_sub_interface(ZSettingInstanceInterface(ctx=self.ctx, miyoushe=self.miyoushe, chat=self.chat))
         if self.miyoushe is not None:
             self.add_sub_interface(MiyousheInterface(self.miyoushe))

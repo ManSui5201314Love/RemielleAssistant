@@ -277,7 +277,8 @@ try:
             from zzz_od.gui.view.accounts.app_accounts_interface import (
                 AccountsInterface,
             )
-            self.add_sub_interface(AccountsInterface(self.ctx, parent=self, miyoushe=self.chat_controller.miyoushe))
+            self.add_sub_interface(AccountsInterface(self.ctx, parent=self, miyoushe=self.chat_controller.miyoushe,
+                                                      chat=self.chat_controller))
 
             # 设置
             from zzz_od.gui.view.setting.app_setting_interface import (

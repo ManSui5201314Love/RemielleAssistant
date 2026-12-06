@@ -32,6 +32,7 @@ from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.ai.web_tools import public_url
 from zzz_od.gui.widgets.chat_combo_box import ChatComboBox
 from zzz_od.gui.widgets.chat_history import ChatHistory
+from zzz_od.gui.widgets.chat_memory_dialog import ChatMemoryDialog
 from zzz_od.gui.widgets.chat_message import (
     ChatActionButton,
     ChatAvatar,
@@ -263,6 +264,8 @@ class RemielleChatInterface(BaseInterface):
             controller.ui_changed.connect(self._ui_changed)
             self.transcript.ui_state_changed.connect(controller.update_ui_state)
             self.transcript.form_submitted.connect(self._submit_ui_form)
+        if hasattr(controller, 'account_data_removed'):
+            controller.account_data_removed.connect(self._removed_account)
         qconfig.themeChangedFinished.connect(self._apply_theme)
         apply_control_skin(self)
         self._apply_theme()
@@ -304,6 +307,9 @@ class RemielleChatInterface(BaseInterface):
         self.auto_approve_switch: SwitchButton = self.settings_panel.auto_approve_switch
         self.save_button: PrimaryPushButton = self.settings_panel.save_button
         self.settings_panel.api_button.clicked.connect(self._settings_to_api)
+        self.memory_panel: ChatMemoryDialog | None = ChatMemoryDialog(self.controller, self) if hasattr(self.controller, 'memory_snapshot') else None
+        self.settings_panel.memory_button.setEnabled(self.memory_panel is not None)
+        self.settings_panel.memory_button.clicked.connect(self._show_memory)
         self.api_panel: ChatApiConnectionDialog = ChatApiConnectionDialog(self)
         self.key_input: PasswordLineEdit = self.api_panel.key_input
         self.key_status: CaptionLabel = self.api_panel.key_status
@@ -384,6 +390,16 @@ class RemielleChatInterface(BaseInterface):
         self.settings_panel.raise_()
         self.settings_panel.activateWindow()
 
+    def _show_memory(self) -> None:
+        if self.memory_panel is not None:
+            self.settings_panel.reject()
+            self.memory_panel.open_memory()
+
+    def _removed_account(self, account: int) -> None:
+        self._drafts = {key: value for key, value in self._drafts.items() if not key.startswith(f'{account}:')}
+        if account == self._account:
+            self.input.clear()
+
     def _settings_to_api(self) -> None:
         self.settings_panel.reject()
         self._show_api()
@@ -437,7 +453,7 @@ class RemielleChatInterface(BaseInterface):
             self.refresh()
 
     def _delete_conversation(self) -> None:
-        if MessageBox('删除对话', '将永久删除当前对话的本地记录，是否继续？', self.window()).exec():
+        if MessageBox('删除对话', '将永久删除当前对话的本地记录。已保存的长期记忆可在「对话设置 → 长期记忆」另行整理，是否继续？', self.window()).exec():
             self.controller.delete_conversation()
 
     def _select_conversation(self, value: str) -> None:

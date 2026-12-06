@@ -58,7 +58,7 @@ class Agent:
         seen: dict[str, tuple[str, str, dict[str, Any]]] = {}
         registered = {item['function']['name'] for item in self.tools}
         once: dict[tuple[str, str], dict[str, Any]] = {}
-        once_names = {'start_task', 'control_task', 'save_schedule', 'delete_schedule', 'ask_user_question', 'render_ui'}
+        once_names = {'start_task', 'control_task', 'save_schedule', 'delete_schedule', 'ask_user_question', 'render_ui', 'remember_memory', 'forget_memory'}
         calls = 0
         for _ in range(8):
             if cancel.is_set():

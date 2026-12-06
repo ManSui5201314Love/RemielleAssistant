@@ -203,6 +203,20 @@ class ConversationStore:
                 values.append({'id': path.stem, 'title': '无法读取的会话（可删除）', 'updated_at': ''})
         return sorted(values, key=lambda item: item['updated_at'], reverse=True)
 
+    def delete_account(self, account: int) -> None:
+        """明确删除账号时清理其会话，编号复用不能继承旧聊天；不碰未知文件。"""
+        directory = self._directory(account)
+        if not directory.exists():
+            return
+        expected = self.root.resolve() / f'{account:02d}'
+        if directory.resolve() != expected:
+            raise ValueError('账号会话目录指向其他位置，已停止清理')
+        paths = [path for path in directory.glob('*.json') if re.fullmatch('[a-f0-9]{32}', path.stem)]
+        if any(path.is_symlink() or path.resolve().parent != expected for path in paths):
+            raise ValueError('账号会话文件指向其他位置，已停止清理')
+        for path in paths:
+            self.delete(account, path.stem)
+
     def append(self, account: int, conversation_id: str, role: str, content: str,
                state: str = 'complete', *, tool_steps: list[dict[str, str]] | None = None,
                sources: list[dict[str, Any]] | None = None,

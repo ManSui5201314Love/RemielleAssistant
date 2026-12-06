@@ -27,6 +27,12 @@ from zzz_od.ai.generative_ui.datasets import DataCatalog
 from zzz_od.ai.generative_ui.state import validate_form_values
 from zzz_od.ai.generative_ui.tools import UI_TOOL_DEFINITION, UIStateManager
 from zzz_od.ai.interaction_tools import QUESTION_TOOL_DEFINITION, Question
+from zzz_od.ai.memory import MemoryStore, memory_context
+from zzz_od.ai.memory_tools import (
+    MEMORY_TOOL_DEFINITIONS,
+    MEMORY_TOOL_NAMES,
+    MemoryTools,
+)
 from zzz_od.ai.persona import system_prompt
 from zzz_od.ai.provider import Cancelled, DeepSeekProvider, ProviderError
 from zzz_od.ai.storage import ChatSettings, ConversationStore, SecretStore
@@ -72,6 +78,7 @@ class Turn:
     datasets: DataCatalog = field(default_factory=DataCatalog)
     visible_size: int = 0
     limit_message: str = ''
+    memory_tools: MemoryTools | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +115,8 @@ class ChatController(QObject):
     tool_steps_changed = Signal()
     diagrams_changed = Signal()
     ui_changed = Signal()
+    memory_changed = Signal()
+    account_data_removed = Signal(int)
     busy_changed = Signal(bool)
     error = Signal(str)
     _stream = Signal(object, str)
@@ -132,6 +141,7 @@ class ChatController(QObject):
         self.config: ChatSettings = ChatSettings(self.root / 'remielle_ai.yml')
         self.secrets: SecretStore = SecretStore(self.root / 'ai' / 'deepseek.bin')
         self.store: ConversationStore = ConversationStore(self.root / 'ai' / 'conversations')
+        self.memory_store: MemoryStore = MemoryStore(self.root / 'ai' / 'memory')
         self.tools: GameTools = GameTools(ctx, schedules)
         self._provider_factory: Callable[..., Any] = provider_factory or DeepSeekProvider
         self._web_factory: Callable[..., WebTools] = web_factory or WebTools
@@ -170,6 +180,59 @@ class ChatController(QObject):
     def account_id(self) -> int:
         """界面用账号身份隔离草稿，不需要读取完整上下文。"""
         return self._account
+
+    def memory_snapshot(self) -> dict[str, Any]:
+        """只读取当前账号；损坏状态明确返回，不能用空值自动覆盖。"""
+        try:
+            return self.memory_store.snapshot(self._account)
+        except (ValueError, OSError) as error:
+            return {'account': self._account, 'revision': None, 'enabled': False, 'entries': [], 'error': str(error)}
+
+    def _change_memory(self, account: int, action: Callable[[], object]) -> bool:
+        if not self._idle() or account != self._account or account != self.ctx.current_instance_idx:
+            return False
+        try:
+            action()
+        except (ValueError, OSError) as error:
+            self._fail(str(error) if isinstance(error, ValueError) else '记忆保存失败，请检查磁盘权限与空间')
+            return False
+        self.memory_changed.emit()
+        return True
+
+    def set_memory_enabled(self, account: int, revision: str, enabled: bool) -> bool:
+        return self._change_memory(account, lambda: self.memory_store.set_enabled(account, enabled, expected_revision=revision))
+
+    def edit_memory(self, account: int, revision: str, identity: str, topic: str, text: str,
+                    expires_on: str | None = None) -> bool:
+        return self._change_memory(account, lambda: self.memory_store.edit(account, identity, topic=topic, text=text,
+                                   expected_revision=revision, expires_on=expires_on))
+
+    def delete_memory(self, account: int, revision: str, identity: str) -> bool:
+        return self._change_memory(account, lambda: self.memory_store.delete(account, [identity], expected_revision=revision))
+
+    def clear_memories(self, account: int, revision: str | None) -> bool:
+        return self._change_memory(account, lambda: self.memory_store.clear(account, expected_revision=revision))
+
+    def remove_account_data(self, account: int) -> bool:
+        """账号删除入口调用；先等待对话结束，防止旧回调重建已清理的会话。"""
+        if not self._idle():
+            return False
+        try:
+            try:
+                revision = self.memory_store.snapshot(account)['revision']
+            except ValueError:
+                revision = None
+            self.memory_store.clear(account, expected_revision=revision, preserve_enabled=False)
+            self.store.delete_account(account)
+        except (ValueError, OSError):
+            self._fail('账号关联的 AI 数据未能全部清理，账号条目已保留；已清理的条目不会恢复，请检查目录权限后重试')
+            return False
+        if account == self._account:
+            self.current_conversation_id, self.messages, self.conversations = '', [], []
+        self.account_data_removed.emit(account)
+        self.memory_changed.emit()
+        self.changed.emit()
+        return True
 
     @property
     def tool_steps(self) -> list[dict[str, str]]:
@@ -284,6 +347,7 @@ class ChatController(QObject):
         self.messages = []
         self.conversations = []
         self.reload()
+        self.memory_changed.emit()
 
     def new_conversation(self) -> None:
         if not self._idle():
@@ -385,6 +449,8 @@ class ChatController(QObject):
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
             self._fail('请输入 1 到 8000 字的消息')
             return False
+        memory_tools: MemoryTools | None = None
+        memory_warning = ''
         try:
             if self.config.load_error:
                 raise ValueError(self.config.load_error)
@@ -397,12 +463,21 @@ class ChatController(QObject):
             if not self.current_conversation_id:
                 self.current_conversation_id = self.store.create(self._account)['id']
             user_index, history = self.store.begin(self._account, self.current_conversation_id, text.strip())
+            try:
+                memories = self.memory_store.start_turn(self._account)
+                prompt += memory_context(memories, self.memory_store.retrieve(self._account, text.strip()))
+                if memories['enabled']:
+                    memory_tools = MemoryTools(self.memory_store, self._account, self.current_conversation_id,
+                                               user_index, text.strip(), memories['revision'])
+            except (ValueError, OSError):
+                memory_warning = '长期记忆暂不可用，原文件已保留；本轮按当前对话继续。'
+                prompt += '\n' + memory_warning + '不可声称已保存或检索长期记忆。'
             context: list[dict[str, Any]] = [{'role': 'system', 'content': prompt}, *history]
         except (ValueError, OSError, ProviderError) as error:
             self._fail(str(error))
             return False
         turn = Turn(uuid4().hex, self._account, self.current_conversation_id, user_index,
-                    auto_approve=self.config.auto_approve)
+                    auto_approve=self.config.auto_approve, memory_tools=memory_tools, save_warning=memory_warning)
         self._turn = turn
         self.status_text = '蕾米埃尔正在想一想…'
         self.status_is_error = False
@@ -418,11 +493,12 @@ class ChatController(QObject):
         exchange: list[dict[str, Any]] = []
         try:
             definitions = [*TOOL_DEFINITIONS, *MIYOUSHE_TOOL_DEFINITIONS, QUESTION_TOOL_DEFINITION, DIAGRAM_TOOL_DEFINITION, UI_TOOL_DEFINITION,
+                           *(MEMORY_TOOL_DEFINITIONS if turn.memory_tools is not None else []),
                            *(WEB_TOOL_DEFINITIONS if web is not None else [])]
 
             def execute(name: str, arguments: dict[str, Any], cancel: Event) -> dict[str, Any]:
                 step = {'id': uuid4().hex, 'name': name, 'title': TOOL_TITLES[name],
-                        'state': 'running' if name in READ_TOOL_NAMES or name in WEB_TOOL_NAMES or name in MIYOUSHE_TOOL_NAMES or name in {'show_diagram', 'render_ui'} else 'waiting',
+                        'state': 'running' if name in READ_TOOL_NAMES or name in WEB_TOOL_NAMES or name in MIYOUSHE_TOOL_NAMES or name in MEMORY_TOOL_NAMES or name in {'show_diagram', 'render_ui'} else 'waiting',
                         'detail': ''}
                 self._emit(self._tool_progress, turn, dict(step))
                 try:
@@ -598,6 +674,13 @@ class ChatController(QObject):
             invocation.result.set_result({'ok': False, 'state': 'cancelled'})
             return
         try:
+            if invocation.name in MEMORY_TOOL_NAMES:
+                result = turn.memory_tools.execute(invocation.name, invocation.arguments) if turn.memory_tools is not None else {
+                    'ok': False, 'error': '本轮长期记忆未启用或暂不可用'}
+                invocation.result.set_result(result)
+                if result.get('ok') and invocation.name != 'search_memories':
+                    self.memory_changed.emit()
+                return
             if invocation.name == 'render_ui':
                 if self._pending is not None:
                     raise ValueError('已有一个待确认请求，请先处理后再展示新表单')

@@ -115,7 +115,7 @@ class InstanceSettingCard(MultiPushSettingCard):
         self.login.emit(self.instance.idx)
 
     def _on_delete_clicked(self) -> None:
-        dialog = Dialog(gt('警告'), gt('确定要删除吗'), self.parent())
+        dialog = Dialog(gt('删除账号'), gt('将删除该账号及其关联的本地数据，是否继续？'), self.parent())
         dialog.setTitleBarVisible(False)
         dialog.yesButton.setText(gt("确定"))
         dialog.cancelButton.setText(gt("取消"))

@@ -14,6 +14,7 @@ TOOL_TITLES: dict[str, str] = {
     'get_miyoushe_dashboard': '查询米游社游戏档案',
     'show_diagram': '展示交互讲解',
     'render_ui': '展示交互内容',
+    'search_memories': '回想长期记忆', 'remember_memory': '记住你的偏好', 'forget_memory': '整理需要遗忘的记忆',
 }
 STEP_STATES: set[str] = {'running', 'waiting', 'complete', 'failed', 'declined', 'skipped', 'cancelled', 'accepted'}
 

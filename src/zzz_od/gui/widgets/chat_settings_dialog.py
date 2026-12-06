@@ -54,6 +54,8 @@ class ChatSettingsDialog(QDialog):
         footer = QHBoxLayout()
         self.api_button: PushButton = PushButton('API 连接', self)
         footer.addWidget(self.api_button)
+        self.memory_button: PushButton = PushButton('长期记忆', self)
+        footer.addWidget(self.memory_button)
         footer.addStretch()
         cancel = PushButton('取消', self)
         cancel.clicked.connect(self.reject)
