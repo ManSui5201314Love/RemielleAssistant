@@ -2,4 +2,7 @@ blank_issues_enabled: false
 contact_links:
   - name: 使用指南
     url: https://github.com/ManSui5201314Love/RemielleAssistant/blob/main/docs/USER_GUIDE.md
-    about: 配置、运行、定时计划与问题排查
+    about: 配置、对话、米游社、运行与问题排查
+  - name: 后续计划与验收范围
+    url: https://github.com/ManSui5201314Love/RemielleAssistant/blob/main/docs/ROADMAP.md
+    about: 已发行、开发源码与待验收内容分别说明

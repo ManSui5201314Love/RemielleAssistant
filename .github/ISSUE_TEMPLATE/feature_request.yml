@@ -1,0 +1,54 @@
+name: 提出改进
+description: 从你的实际使用场景说明希望改善什么
+title: "[建议] "
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先看[路线图](https://github.com/ManSui5201314Love/RemielleAssistant/blob/main/docs/ROADMAP.md)中是否已有相关方向。
+        请描述真实使用场景；API Key、Cookie、私人聊天和账号凭据不要放进公开反馈。
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 想改进哪里
+      options:
+        - "界面或设置"
+        - "AI 对话、人设或长期记忆"
+        - "工具调用、联网或交互式回答"
+        - "米游社与账号数据"
+        - "桌宠或托盘"
+        - "任务、调度或战斗"
+        - "安装、更新或文档"
+        - "其他"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 当前版本与启动方式
+      placeholder: "例如：0.32.0 安装版；或开发源码 + start.bat"
+
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 现在有什么不方便
+      description: 你在什么情况下做什么事情，遇到了什么阻碍？
+    validations:
+      required: true
+
+  - type: textarea
+    id: desired
+    attributes:
+      label: 希望怎样操作或得到什么结果
+      description: 可以写操作过程、附参考图或说明替代方式，不需要先设计技术方案。
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充信息
+      description: 界面建议可说明深浅主题、窗口大小和显示缩放；其他内容按需要补充。

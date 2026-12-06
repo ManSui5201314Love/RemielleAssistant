@@ -1,115 +1,96 @@
-name: 问题反馈-通用
-description: 请记得填写你的标题
-labels: ["Triage | 待检查"]
+name: 报告 Bug
+description: 反馈启动、界面、AI、账号或自动化中实际遇到的问题
+title: "[Bug] "
 
 body:
-  - type: checkboxes
-    id: check
+  - type: markdown
     attributes:
-      label: 请确认您已完成以下几件事并勾选项目，未按要求勾选可能被认作无效反馈直接关闭
-      options:
-        - label: 正在使用最新的蕾米埃尔小助手
-          required: true
-        - label: 已搜索过 issue 中无人提出相似问题或无解决方案
-          required: true
-        - label: 已为所有模型以及战斗脚本更新至最新版
-          required: true
-        - label: 已经依照 [使用指南](https://github.com/ManSui5201314Love/RemielleAssistant/blob/main/docs/USER_GUIDE.md) 进行过问题自查
-          required: true
-        - label: 运行时无任何帧率显示或其他覆盖层窗口遮盖游戏
-          required: true
-        - label: 未认真阅读此处选项随意勾选
-        - label: 未安装任何修改游戏UI和贴图的模组
-          required: true
-        - label: 了解反馈时应携带日志和问题截图，且明白应该使用F11截图
-          required: true
-        - label: 已经修改了此issue的标题为想要反馈的问题简述
-          required: true
-        - label: 此 issue 由我本人亲自提交，所描述的问题是我自己实际遇到并确认过的
-          required: true
+      value: |
+        请说明实际版本和复现步骤。安装版与开发源码能力不同，不要求先升级才能反馈。
+        **请先脱敏：不要上传 API Key、Cookie、扫码凭据、完整私人聊天或 config 目录。**
 
   - type: input
+    id: version
     attributes:
-      label: 代码版本
-      description: "窗口上方显示 点击可复制到粘贴板 不填入大概率不受理"
+      label: 版本或源码提交
+      description: 安装版填写窗口显示的版本；源码运行可填写 git rev-parse --short HEAD 的结果，不知道时说明。
+      placeholder: "例如：0.32.0 安装版，或 f6f203ab 开发源码"
     validations:
       required: true
 
   - type: dropdown
-    id: launcher-type
+    id: launch-method
     attributes:
-      label: 启动器类型
-      description: |
-        不确定的话，看你运行的是哪个文件：
-        - 集成启动器：解压 WithRuntime 压缩包后，运行 RemielleAssistant-RuntimeLauncher.exe
-        - 源码启动器：运行安装器安装后，运行 RemielleAssistant-Launcher.exe；或者克隆源码，用 uv run 运行
+      label: 启动方式
       options:
-        - "集成启动器（RemielleAssistant-RuntimeLauncher.exe）"
-        - "源码启动器（安装器安装 / 克隆源码运行）"
+        - "自有安装器安装后运行 RemielleAssistant.exe"
+        - "便携包解压后运行 RemielleAssistant.exe"
+        - "源码运行 start.bat"
+        - "源码运行 Python / uv"
+        - "其他或不确定（在下面说明）"
     validations:
       required: true
 
   - type: dropdown
-    id: code-branch
+    id: area
     attributes:
-      label: 代码分支
-      description: 在主程序的代码同步设置里可以查看当前分支。
+      label: 出问题的模块
       options:
-        - "主分支"
-        - "其他开发分支"
-    validations:
-      required: true
-
-  - type: dropdown # 新增的下拉选择框
-    id: issue-type
-    attributes:
-      label: 问题类型
-      description: 请选择你反馈的问题类型，这将帮助我们更快处理。
-      options:
-        - "Bug"
-        - "更新建议"
-        - "新版本修改"
-    validations:
-      required: true
-
-  - type: dropdown
-    attributes:
-      label: 问题范围
-      description: 问题出现在哪个功能？
-      options:
-        - "自动战斗"
-        - "蕾米埃尔小助手日常"
-        - "迷失之地"
-        - "游戏助手"
+        - "安装、启动或更新"
+        - "首页、设置或深浅主题"
+        - "AI 对话、流式输出或工具调用"
+        - "联网查询或生成式交互界面"
+        - "长期记忆或历史会话"
+        - "桌宠或托盘"
+        - "米游社扫码、账号档案或调频记录"
+        - "任务调度或定时计划"
+        - "游戏任务、识别或自动战斗"
         - "其他"
     validations:
       required: true
 
   - type: textarea
+    id: reproduce
     attributes:
-      label: "问题描述"
-      description: "请理解每个人的运行环境都不一样，为了知道如何修复问题，需要你详细描述重现这个问题的步骤，请当作者是没玩过游戏的人来讲解问题，如果作者无法重现，则大概率不受理。"
-      placeholder:
-        1. 运行 闪避助手
-        2. 画面出现黄光未自动闪避
+      label: 怎样出现问题
+      description: 从打开程序或进入页面开始，按顺序写出操作；如果偶发，请说明频率和大致时间。
+      placeholder: |
+        1. 打开……
+        2. 点击或输入……
+        3. 出现……
     validations:
       required: true
 
   - type: textarea
+    id: expected-actual
     attributes:
-      label: "游戏截图"
+      label: 预期结果与实际结果
+      description: 分别说明希望发生什么，以及实际看到的错误或状态。
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: 环境与相关设置
       description: |
-        - 请使用 __脚本F11__ 进行截图上传，图片保存在 .debug/images/ 文件夹中，其他截图方式大概率不受理。
-      placeholder: "游戏截图"
+        填写与本次问题有关的内容即可。
+        AI：模型、结使化、联网/自动同意是否开启、是否切换过账号或会话；可附脱敏后的输入。
+        界面：Windows 版本、深浅主题、窗口尺寸、显示缩放。
+        游戏：游戏版本、分辨率、区服、任务或战斗配置，以及是否有覆盖游戏画面的窗口。
+      placeholder: "例如：Windows 11，深色，125% 缩放；Pro，羽翼展开，联网开启，自动同意关闭"
 
   - type: textarea
+    id: evidence
     attributes:
-      label: "运行日志"
-      description: "日志保存在 .log/log.txt 中"
-      placeholder: "运行日志"
+      label: 截图、错误信息或日志片段
+      description: |
+        可拖入截图，或粘贴问题发生前后的脱敏日志。缺少日志也可以先说明现象。
+        日志通常在安装/源码目录 .log/log.txt；游戏识别问题可附 F11 截图（.debug/images/）。
+        不要上传 config/ai/、config/miyoushe/、私人记忆或完整聊天数据。
 
   - type: textarea
+    id: workaround
     attributes:
-      label: "你的建议"
-      description: "针对这个场景，你觉得合适的解决方案是"
-      placeholder: "你的建议"
+      label: 已尝试的办法或相关问题
+      description: 可补充是否重启后恢复、能否取消、是否已有相同问题链接；没有可以留空。
