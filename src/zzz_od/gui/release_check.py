@@ -295,9 +295,12 @@ def check_release_ui(output: Path) -> dict:
 
 def _check_new_ai_features(window: AppWindow, output: Path, screenshots: list[str], theme: str) -> None:
     """通过发行包的真实控件与存储检查新功能，使用独立账号数据。"""
+    from PySide6.QtGui import QColor, QPalette
+
     from zzz_od.ai.generative_ui.tools import UIStateManager
     from zzz_od.ai.memory import MemoryStore
     from zzz_od.gui.generative_ui.renderer import create_component
+    from zzz_od.gui.widgets.remielle_theme import skin_palette
 
     app = QApplication.instance()
     controller = window.chat_controller
@@ -345,6 +348,10 @@ def _check_new_ai_features(window: AppWindow, output: Path, screenshots: list[st
         data = {'component_id': kind, 'type': kind, 'title': '离线验收', 'props': values,
                 'source': {'kind': 'example', 'label': '离线测试', 'scope': '仅验收布局'}}
         widget = create_component(data, {})
+        widget.setAutoFillBackground(True)
+        colors = widget.palette()
+        colors.setColor(QPalette.ColorRole.Window, QColor(skin_palette().canvas))
+        widget.setPalette(colors)
         widget.resize(620, 650)
         widget.show()
         app.processEvents()
