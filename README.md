@@ -9,7 +9,7 @@
 面向 Windows 的开源《绝区零》AI 游戏助手 · 原生对话 · 真实账号感知 · 日常自动化
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows)
-![Version](https://img.shields.io/badge/Version-0.32.0-8B75BC)
+![Version](https://img.shields.io/badge/Version-0.33.0-8B75BC)
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![PySide6](https://img.shields.io/badge/UI-PySide6%20%2B%20Fluent-8B75BC)
 [![License](https://img.shields.io/badge/License-GPL--3.0-8B75BC)](LICENSE)
@@ -24,17 +24,17 @@
 
 | 你可以做什么 | 当前交付状态 |
 | --- | --- |
-| 与蕾米埃尔流式对话、联网查资料、回答她的提问，经授权调用任务与计划工具 | **0.32.0 安装版**，见[对话指南](docs/USER_GUIDE.md#与蕾米埃尔对话) |
-| 扫码绑定米游社，在首页查看账号、代理人、邦布与调频记录 | **0.32.0 安装版**；数据受接口与分页范围限制，见[账号服务说明](docs/develop/zzz/remielle_miyoushe.md) |
-| 日常任务、定时计划、安装更新、桌宠与整个助手的托盘 | **0.32.0 安装版**，见[使用指南](docs/USER_GUIDE.md) |
-| 在回答中点选方案、拖动计算器、查看图表，本地交互不额外调用模型 | **开发源码**，尚未进入 0.32.0 安装包，见[生成式界面](docs/develop/zzz/remielle_generative_ui.md) |
-| 跨会话保留称呼、偏好和明确约定，在「对话设置 → 长期记忆」管理 | **开发源码**，尚未进入 0.32.0 安装包，见[长期记忆](docs/develop/zzz/remielle_memory.md) |
+| 与蕾米埃尔流式对话、联网查资料、回答她的提问，经授权调用任务与计划工具 | **0.33.0 安装版**，见[对话指南](docs/USER_GUIDE.md#与蕾米埃尔对话) |
+| 扫码绑定米游社，在首页查看账号、代理人、邦布与调频记录 | **0.33.0 安装版**；数据受接口与分页范围限制，见[账号服务说明](docs/develop/zzz/remielle_miyoushe.md) |
+| 日常任务、定时计划、安装更新、桌宠与整个助手的托盘 | **0.33.0 安装版**，见[使用指南](docs/USER_GUIDE.md) |
+| 在回答中点选方案、拖动计算器、查看图表，本地交互不额外调用模型 | **0.33.0 安装版**，见[生成式界面](docs/develop/zzz/remielle_generative_ui.md) |
+| 跨会话保留称呼、偏好和明确约定，在「对话设置 → 长期记忆」管理 | **0.33.0 安装版**，见[长期记忆](docs/develop/zzz/remielle_memory.md) |
 
-**下载版与开发源码分别说明。** 当前正式版仍为 **0.32.0**；源码新功能已有离线与部分真实模型验证，仍需继续打磨调用效率、人设表达及真实游戏流程。验证范围见[人设实测报告](docs/develop/zzz/remielle_persona_validation_20261206.md)，下一步见[路线图](docs/ROADMAP.md#接下来的验收顺序)。
+当前产品版本为 **0.33.0**；本版加入生成式交互界面与长期记忆，继续打磨调用效率、人设表达及真实游戏流程。验证范围见[人设实测报告](docs/develop/zzz/remielle_persona_validation_20261206.md)，下一步见[路线图](docs/ROADMAP.md#接下来的验收顺序)。
 
 ## 界面预览
 
-> **0.32.0 界面**：整套界面依据 [apple-design-skill](https://github.com/dickwu/apple-design-skill) 与 Apple HIG 重制，保留三月七小助手启发的任务排布，覆盖总览、任务、运行、计划、工具箱、设置、账号与对话。截图来自隔离配置下的原生 Qt 页面，账号、消息与计划均为演示数据；发行状态以正式下载页为准。
+> **0.33.0 界面**：整套界面依据 [apple-design-skill](https://github.com/dickwu/apple-design-skill) 与 Apple HIG 重制，保留三月七小助手启发的任务排布，覆盖总览、任务、运行、计划、工具箱、设置、账号与对话。截图来自隔离配置下的原生 Qt 页面，账号、消息与计划均为演示数据；发行状态以正式下载页为准。
 
 可交互 HTML 设计参考位于 [design/remielle](design/remielle/README.md)，克隆后用浏览器打开 `index.html`。原生页面在此基础上继续按实际反馈调整；最新的账号、角色与调频排布见 [本轮界面说明](docs/develop/zzz/remielle_ui_20261205.md)，继续复用现有配置和控制器。
 
@@ -115,8 +115,8 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| **RemielleAssistant-Setup-0.32.0.exe** | 自有安装向导，选择目录后校验并安装；包含 Python 运行环境 |
-| **RemielleAssistant-0.32.0-Windows-x64.zip** | 便携版，完整解压后运行 `RemielleAssistant.exe` |
+| **RemielleAssistant-Setup-0.33.0.exe** | 自有安装向导，选择目录后校验并安装；包含 Python 运行环境 |
+| **RemielleAssistant-0.33.0-Windows-x64.zip** | 便携版，完整解压后运行 `RemielleAssistant.exe` |
 | **SHA256SUMS.txt** | 核对下载文件的 SHA-256 |
 | **verify_release.ps1** | 对照本仓 Release 资产验证文件大小、SHA-256 和可用的签名信息，不启动文件 |
 
@@ -137,11 +137,11 @@
 
 侧栏「蕾米埃尔」或桌宠菜单「和蕾米埃尔聊聊」打开对话。在 **API 连接** 保存 DeepSeek 密钥后，输入栏可以直接选 **V4 / V4 Pro**、结使化程度和联网。**对话设置** 单独管理「自动同意工具调用」，默认关闭；开启后允许直接启动、控制任务和增删定时计划，提问仍由你回答。
 
-> **0.32.0 对话界面**：可搜索的历史侧栏、流式正文、可展开的工具过程与底部输入区。截图使用隔离配置，不包含私人聊天；后续源码功能在下方单独标注，已发布安装附件保持原样。
+> **0.33.0 对话界面**：可搜索的历史侧栏、流式正文、可展开的工具过程与底部输入区。截图使用隔离配置，不包含私人聊天；本版新增的交互组件和长期记忆入口见下方。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-chat-redesign-dark.png">
-  <img src=".github/image/remielle-chat-redesign-light.png" alt="0.32.0 对话与可点选讲解图，隔离配置预览">
+  <img src=".github/image/remielle-chat-redesign-light.png" alt="0.33.0 对话与可点选讲解图，隔离配置预览">
 </picture>
 
 | 结使化程度 | 适合怎样的交流 |
@@ -170,7 +170,7 @@
 | :---: | :---: |
 | ![浅色运行前检查，隔离演示](.github/image/remielle-preflight-light.png) | ![深色运行前检查，隔离演示](.github/image/remielle-preflight-dark.png) |
 
-截图使用隔离的演示会话与配置缺项。**这部分只在当前源码提供，已发布的 0.32.0 安装附件保持原样。** 实现与验证见 [对话状态优化](docs/develop/zzz/remielle_chat_state_20261205.md)。
+截图使用隔离的演示会话与配置缺项。**这部分随 0.33.0 交付。** 实现与验证见 [对话状态优化](docs/develop/zzz/remielle_chat_state_20261205.md)。
 
 任务日志与跳过规则见[运行前检查与配置缺项跳过](docs/develop/zzz/remielle_run_preparation_20261205.md)。
 
@@ -199,9 +199,9 @@
 
 真实账号图表引用本轮米游社或本地工具快照，示例数据另行标识。两款模型的四档结使化、九类组件和真实便笺看板已做实际调用；后续实测补通 Flash 的搜索、原文读取、来源引用到原生切换组件链路，Pro 的较长网页场景仍有工具循环上限待改善。
 
-**这部分为下一功能版的源码候选，尚未打包进已发布的 0.32.0。** [协议、组件开发与验证边界](docs/develop/zzz/remielle_generative_ui.md)记录实际结果，截图均为隔离演示，不包含真实账号或私人聊天。
+**这部分随 0.33.0 交付。** [协议、组件开发与验证边界](docs/develop/zzz/remielle_generative_ui.md)记录实际结果，截图均为隔离演示，不包含真实账号或私人聊天。
 
-> **已交付与源码候选分开**：流式对话、选项提问、精确查询、联网搜索与网页读取已进入 0.32.0；生成式交互、历史状态等后续优化先在源码验证。使用入口、检索计费和取消行为见 [对话指南](docs/USER_GUIDE.md#与蕾米埃尔对话)。
+> **0.33.0 对话能力**：流式对话、选项提问、精确查询、联网搜索、网页读取、生成式交互和历史状态恢复一起交付。使用入口、检索计费和取消行为见 [对话指南](docs/USER_GUIDE.md#与蕾米埃尔对话)。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-ai-tools-dark.png">
@@ -221,13 +221,13 @@
 
 记忆按账号使用 Windows 加密保存。密码与凭据不写入记忆，删除会话和清理长期记忆分别操作；删除本地账号会清理其聊天和记忆，防止编号复用继承旧数据。普通编辑与检索不调用模型，模型使用记忆工具时仍按现有对话续接计费。
 
-已做真实日常聊天、跨会话、纠正、遗忘、重启与模型切换测试，并根据实际回复修正过度揣测、劝睡和记忆缺口表达。[实现与使用边界](docs/develop/zzz/remielle_memory.md)、[人设实测与仍需观察的问题](docs/develop/zzz/remielle_persona_validation_20261206.md)保留失败与复测结论。这是源码候选，正式版本与安装附件保持 0.32.0。
+已做真实日常聊天、跨会话、纠正、遗忘、重启与模型切换测试，并根据实际回复修正过度揣测、劝睡和记忆缺口表达。[实现与使用边界](docs/develop/zzz/remielle_memory.md)、[人设实测与仍需观察的问题](docs/develop/zzz/remielle_persona_validation_20261206.md)保留失败与复测结论。长期记忆随 0.33.0 交付。
 
 ### 米游社扫码与便笺
 
 在总览「我的绳网档案」连接米游社，也可通过对话页头或「账号与米游社」进入，用手机扫码并确认。单个角色自动选中，多个角色由你选择。首页与账号入口使用游戏昵称；详情可切换代理人、邦布及六个调频频道。S 级优先展示大图、名称、类型、日期和两次 S 级之间的抽数，兼顾代理人、音擎和邦布；全部逐抽记录可展开。每频道每轮最多五页，缺少前一次 S 级时显示抽数未知，不据此推断完整历史或当前保底。主窗口、桌宠和对话工具共用绑定与缓存。
 
-凭据由 Windows 当前用户加密保存在本机，重启后保留；不会提交到仓库。账号切换、取消和退出会使在途扫码失效；只有退出本机登录或删除对应本地账号时才清理绑定。便笺是米游社接口快照，不能作为自动任务已完成的证明。具体行为见 [扫码使用说明](docs/USER_GUIDE.md#米游社扫码与游戏档案)。这项能力已在 0.32.0 交付。
+凭据由 Windows 当前用户加密保存在本机，重启后保留；不会提交到仓库。账号切换、取消和退出会使在途扫码失效；只有退出本机登录或删除对应本地账号时才清理绑定。便笺是米游社接口快照，不能作为自动任务已完成的证明。具体行为见 [扫码使用说明](docs/USER_GUIDE.md#米游社扫码与游戏档案)。这项能力已在 0.33.0 交付。
 
 <details>
 <summary>查看深浅色游戏档案、调频与扫码流程</summary>
@@ -306,7 +306,7 @@ $env:PYTHONPATH = 'src'
 - **看板娘**：保留原来的六套官方透明 GIF；连点三次轮换表情，每次点击都有弹跳反馈。
 - **欢迎区**：一张连续 CG 配合原有 Q 版形象；主窗口使用随深浅主题切换的官方 CG 背景。
 - **应用图标**：参考官方蕾米埃尔形象生成粉发、羽饰与紫色缎带图标，用于窗口、启动器与安装器。
-- **产品版本**：当前为 `0.32.0`，名称旁直接显示；启动器与源码诊断信息可悬停查看、点击复制。
+- **产品版本**：当前为 `0.33.0`，名称旁直接显示；启动器与源码诊断信息可悬停查看、点击复制。
 
 发行安装器由本项目独立实现，提供路径选择、深浅主题、文件校验、取消、升级保留配置与失败回退；不调用旧安装器。
 
@@ -314,7 +314,7 @@ $env:PYTHONPATH = 'src'
 
 ## 开发与致谢
 
-当前产品版本为 **0.32.0**，合入整套界面、米游社图文档案、流式对话、联网与提问，并加入独立设置、自动同意和可点选讲解图，可下载状态以 [正式发行页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest) 为准。已完成的有限真实服务测试和未验收范围见 [实测记录](docs/develop/zzz/remielle_ai_live_validation.md)，离线回归不代表真实游戏全流程通过。后续工作见 [后续计划](docs/ROADMAP.md)，版本与更新兼容见 [版本规范](docs/VERSIONING.md)。
+当前产品版本为 **0.33.0**，合入整套界面、米游社图文档案、流式对话、联网与提问，并加入独立设置、自动同意和可点选讲解图，可下载状态以 [正式发行页](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest) 为准。已完成的有限真实服务测试和未验收范围见 [实测记录](docs/develop/zzz/remielle_ai_live_validation.md)，离线回归不代表真实游戏全流程通过。后续工作见 [后续计划](docs/ROADMAP.md)，版本与更新兼容见 [版本规范](docs/VERSIONING.md)。
 
 蕾米埃尔的界面与安装体验在本仓库继续开发，界面排布参考 [March7thAssistant](https://github.com/moesnow/March7thAssistant)。自动化框架与依赖的来源见 [开源致谢](docs/ACKNOWLEDGEMENTS.md)，感谢原作者与所有贡献者。
 

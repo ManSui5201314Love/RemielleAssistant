@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPropertyAnimation
@@ -9,6 +10,9 @@ from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication
 from qfluentwidgets import Theme, setTheme
 from shiboken6 import isValid
+
+if TYPE_CHECKING:
+    from zzz_od.gui.app import AppWindow
 
 
 def check_release_ui(output: Path) -> dict:
@@ -134,6 +138,7 @@ def check_release_ui(output: Path) -> dict:
                 window.grab().save(str(output / filename))
                 screenshots.append(filename)
                 # 确认卡使用静态离线样例；不创建模型轮次或执行真实工具。
+                _check_new_ai_features(window, output, screenshots, theme.value.lower())
                 window.chat_interface.approval_title.setText('创建定时计划 · 离线界面样例')
                 window.chat_interface.approval_details.setPlainText(
                     '账号：当前账号\n任务：每日流程\n时间：每天 09:00（电脑本地时间）\n'
@@ -269,6 +274,9 @@ def check_release_ui(output: Path) -> dict:
                           pet_configuration_isolated=True, startup_network_skipped=True,
                           ai_views_checked=True, ai_configuration_isolated=True, ai_network_skipped=True,
                           ai_dpapi_roundtrip_checked=True, pet_chat_checked=True, application_tray_checked=True)
+            result.update(generative_ui_checked=True, generative_ui_component_count=9,
+                          memory_management_checked=True, memory_dpapi_roundtrip_checked=True,
+                          main_pet_component_sync_checked=True, component_history_restore_checked=True)
             assert result['factory_count'] >= 20
             assert result['default_task_count'] == 20 and result['factory_scan_failures'] == 0
             assert not result['controller_initialized'] and not result['keyboard_listener_started']
@@ -283,3 +291,86 @@ def check_release_ui(output: Path) -> dict:
         result['window_destroyed'] = not isValid(window)
         assert result['window_destroyed']
     return result
+
+
+def _check_new_ai_features(window: AppWindow, output: Path, screenshots: list[str], theme: str) -> None:
+    """通过发行包的真实控件与存储检查新功能，使用独立账号数据。"""
+    from zzz_od.ai.generative_ui.tools import UIStateManager
+    from zzz_od.ai.memory import MemoryStore
+    from zzz_od.gui.generative_ui.renderer import create_component
+
+    app = QApplication.instance()
+    controller = window.chat_controller
+    account = controller.account_id
+    store = controller.memory_store
+    entry = store.remember(account, kind='preference', topic='离线验收', text='偏好简洁回答',
+                           source={'origin': 'manual', 'conversation_id': None,
+                                   'message_index': None, 'quote': ''},
+                           expected_revision=store.snapshot(account)['revision'])
+    assert MemoryStore(store.root).snapshot(account)['entries'][0]['text'] == '偏好简洁回答'
+    assert '偏好简洁回答'.encode() not in (store.root / f'{account:02d}.bin').read_bytes()
+    page = window.chat_interface
+    page._show_memory()
+    panel = page.memory_panel
+    assert panel.entries.count() == 1
+    panel.body.setPlainText('偏好直接而简洁的回答')
+    panel.save_button.click()
+    assert controller.memory_snapshot()['entries'][0]['text'] == '偏好直接而简洁的回答'
+    app.processEvents()
+    filename = f'packaged-memory-{theme}.png'
+    assert panel.grab().save(str(output / filename))
+    screenshots.append(filename)
+    panel.reject()
+    assert controller.delete_memory(account, store.snapshot(account)['revision'], entry['id'])
+    assert not MemoryStore(store.root).snapshot(account)['entries']
+
+    props = {
+        'tabs': {'items': [{'id': 'a', 'label': '击破', 'content': '创造输出窗口'},
+                           {'id': 'b', 'label': '支援', 'content': '提供增益'}]},
+        'calculator': {'template': 'pull_budget', 'values': {'currency': 1600, 'cost_per_pull': 160, 'tickets': 2}},
+        'chart': {'kind': 'bar', 'labels': ['示例'], 'series': [{'name': '资源', 'values': [10]}], 'unit': '个', 'scope': '离线示例'},
+        'form': {'mode': 'local', 'fields': [{'id': 'goal', 'type': 'text', 'label': '目标', 'required': False}]},
+        'checklist': {'origin': 'planning', 'items': [{'id': 'check', 'label': '核对配置', 'done': False}]},
+        'flowchart': {'direction': 'horizontal', 'nodes': [
+            {'id': 'check', 'label': '核对', 'content': '核对配置'},
+            {'id': 'ready', 'label': '就绪', 'content': '等待确认'}],
+            'edges': [{'from': 'check', 'to': 'ready'}]},
+        'timeline': {'events': [{'id': 'later', 'time': '04:00', 'title': '计划', 'content': '离线安排示例', 'status': 'planned'}]},
+        'comparison': {'objects': [{'id': 'a', 'label': '方案一'}, {'id': 'b', 'label': '方案二'}],
+                       'rows': [{'label': '耗时', 'values': [None, None]}]},
+        'dashboard': {'metrics': [{'id': 'energy', 'label': '电量', 'value': None, 'unit': '点'}]},
+    }
+    components = []
+    for kind, values in props.items():
+        data = {'component_id': kind, 'type': kind, 'title': '离线验收', 'props': values,
+                'source': {'kind': 'example', 'label': '离线测试', 'scope': '仅验收布局'}}
+        widget = create_component(data, {})
+        widget.resize(620, 650)
+        widget.show()
+        app.processEvents()
+        filename = f'packaged-component-{kind}-{theme}.png'
+        assert widget.grab().save(str(output / filename))
+        screenshots.append(filename)
+        widget.close()
+        widget.deleteLater()
+        components.append(data)
+    manager = UIStateManager('a' * 32)
+    for offset in range(0, len(components), 3):
+        manager.add({'schema_version': 1, 'layout': 'vertical', 'components': components[offset:offset + 3]})
+    controller.new_conversation()
+    controller.store.append(account, controller.current_conversation_id, 'assistant', '离线交互验收', ui=manager.document())
+    controller.reload()
+    window.desktop_pet_manager.talk_requested.emit()
+    pet = window.pet_chat_window
+    card = page.transcript.items[-1].ui_content.cards['tabs']
+    card.buttons[1].click()
+    app.processEvents()
+    assert pet.page.transcript.items[-1].ui_content.cards['tabs'].state['selected'] == 'b'
+    calculator = page.transcript.items[-1].ui_content.cards['calculator']
+    calculator.inputs['currency'].setValue(3200)
+    assert '22' in calculator.result.text()
+    controller.reload()
+    assert page.transcript.items[-1].ui_content.cards['tabs'].state['selected'] == 'b'
+    assert page.transcript.items[-1].ui_content.cards['calculator'].state['values']['currency'] == 3200
+    pet.hide()
+    window.show()

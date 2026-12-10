@@ -21,6 +21,7 @@ from one_dragon.base.operation.context_event_bus import (
 from one_dragon.base.operation.one_dragon_context import ContextKeyboardEventEnum
 from one_dragon_qt.view import app_run_interface as base
 from one_dragon_qt.view.one_dragon.one_dragon_run_interface import OneDragonRunInterface
+from zzz_od.gui.view.battle_assistant import battle_assistant_interface as battle
 
 
 class FakeLog(QWidget):
@@ -53,16 +54,39 @@ class OneDragonPage(OneDragonRunInterface):
         pass
 
 
+class FakeBattleDisplay(QWidget):
+    """保留分栏布局，替换需要真实战斗状态的数据面板。"""
+
+    def __init__(self, ctx: object) -> None:
+        super().__init__()
+        self.set_update_display = Mock()
+
+
+class BattlePage(battle.BattleAssistantInterface):
+    """测试真实战斗页构造与运行生命周期，不读取个人战斗配置。"""
+
+    def get_widget_at_top(self) -> QWidget:
+        return QWidget()
+
+    def _init_config_cards(self) -> None:
+        pass
+
+    def _on_background_mode_changed(self, value: bool) -> None:
+        pass
+
+
 @pytest.fixture(scope='module')
 def app() -> QApplication:
     return QApplication.instance() or QApplication([])
 
 
-@pytest.fixture(params=[base.AppRunInterface, OneDragonPage])
+@pytest.fixture(params=[base.AppRunInterface, OneDragonPage, BattlePage])
 def page(
     app: QApplication, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
 ):
     monkeypatch.setattr(base, 'LogDisplayCard', FakeLog)
+    monkeypatch.setattr(battle, 'TaskDisplay', FakeBattleDisplay)
+    monkeypatch.setattr(battle, 'BattleStateDisplay', FakeBattleDisplay)
     bus = ContextEventBus()
     keyboard_bus = ContextEventBus()
     run = SimpleNamespace(
@@ -84,10 +108,11 @@ def page(
         notify_config=SimpleNamespace(get_prop_adapter=Mock()),
         one_dragon_config=SimpleNamespace(instance_run='current', after_done='none'),
         signal=SimpleNamespace(start_onedragon=False),
+        battle_assistant_config=SimpleNamespace(background_mode=False),
     )
     widget = (
         request.param(ctx)
-        if request.param is OneDragonPage
+        if request.param is not base.AppRunInterface
         else request.param(ctx, 'test', 'run', '运行')
     )
     widget.on_interface_shown()

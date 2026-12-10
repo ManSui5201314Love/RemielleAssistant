@@ -24,13 +24,13 @@ uv run python deploy/build_release.py
 程序发现工厂时仍读取原目录，账号、任务和 YAML 格式保持不变。
 
 输出位于 `deploy/dist/`：`RemielleAssistant-0.32.0-Windows-x64.zip`、
-`RemielleAssistant-Setup-0.32.0.exe`、`SHA256SUMS.txt`。
+`RemielleAssistant-Setup-0.33.0.exe`、`SHA256SUMS.txt`。
 安装器内部每个文件也有 SHA-256 和大小清单。包清单验证失败不会切换安装目录。
 
 ## 隔离检查
 
 ```powershell
-& .\deploy\dist\RemielleAssistant-Setup-0.32.0.exe --install-to "$PWD\work\isolated-app" --report "$PWD\work\install-report.json"
+& .\deploy\dist\RemielleAssistant-Setup-0.33.0.exe --install-to "$PWD\work\isolated-app" --report "$PWD\work\install-report.json"
 $env:__COMPAT_LAYER = 'RunAsInvoker'
 & "$PWD\work\isolated-app\RemielleAssistant.exe" --ui-smoke "$PWD\work\ui-report.json"
 Remove-Item Env:\__COMPAT_LAYER
@@ -59,7 +59,7 @@ Remove-Item Env:\__COMPAT_LAYER
 
 另外修正艾莲七处状态写入参数：`state` 使用 `自定义-艾莲-快速蓄力`，仅 `states` 条件表达式使用方括号。离线回归加载全部内置战斗配置，校验状态名和新角色头像，不启动战斗或输入设备。
 
-当前产品版本与发布标签分别使用 `0.32.0`、`v0.32.0`，安装包与便携包文件名统一使用 `0.32.0`。旧发行包保留，下载入口指向最新版本，便于区分和回退。安装目录与配置格式不变。
+当前产品版本与发布标签分别使用 `0.33.0`、`v0.33.0`，安装包与便携包文件名统一使用 `0.33.0`。旧发行包保留，下载入口指向最新版本，便于区分和回退。安装目录与配置格式不变。
 
 ## 0.30.1 更新与桌宠
 
@@ -72,7 +72,7 @@ Remove-Item Env:\__COMPAT_LAYER
 下载本仓发行附件后，运行：
 
 ```powershell
-powershell -NoProfile -File .\deploy\verify_release.ps1 -File .\RemielleAssistant-Setup-0.32.0.exe -Tag v0.32.0
+powershell -NoProfile -File .\deploy\verify_release.ps1 -File .\RemielleAssistant-Setup-0.33.0.exe -Tag v0.33.0
 ```
 
 也支持便携 zip。工具从本仓 GitHub Release API 获取同名资产的 SHA256 digest 和大小，缺失或非法元数据会拒绝通过。exe 有签名时必须有效，未签名会明确警告；校验不会启动文件。此校验需要网络，API 无法访问时不能得出通过结论。
@@ -94,3 +94,9 @@ powershell -NoProfile -File .\deploy\verify_release.ps1 -File .\RemielleAssistan
 冻结包检查增加深浅对话页、确认卡与 DPAPI 密钥 / 对话协议往返验证。离线模拟服务覆盖流式返回、取消、错误、连续工具对话和重启恢复；这些检查不等于真实 DeepSeek 或游戏实跑。本版未提供长期记忆、语音、Live2D 或任意命令执行。架构与隐私边界见 [AI 对话与工具](remielle_ai.md)。
 
 0.32.0 额外包含米游社扫码、首页图文档案和六频道调频，任务失败传播修正，以及聊天输入栏参数、独立对话设置/API 连接、自动同意和可点选队伍/流程讲解。图示只切换讲解，不会调用业务操作；旧配置自动同意默认关闭。冻结检查分别渲染设置、API 连接和图示，并验证同一控制器与密钥/历史往返。源码与原生截图验证见 [AI 模块设计](remielle_ai.md)。
+
+## 0.33.0 生成式交互与长期记忆
+
+集中交付九类原生交互组件、按账号加密的长期记忆、桌宠历史及生成状态恢复。组件在本地更新，沿用同一聊天控制器和授权入口。旧会话与配置兼容，安装升级保留个人数据。运行前允许跳过未配置任务，战斗助手通过公共运行页构造函数初始化忙碌轮询和跨线程信号，避免切页出现 `_busy_timer` 缺失。
+
+发行验收检查全新安装、0.32.0 升级、便携包、主程序 PE 版本、深浅色组件和记忆管理，以及最终提交的 CI。实际结果放在发行附件验证报告中。

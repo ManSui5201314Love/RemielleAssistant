@@ -23,7 +23,6 @@ from one_dragon.base.operation.context_event_bus import ContextEventItem
 from one_dragon.utils.i18_utils import gt
 from one_dragon_qt.utils.config_utils import get_prop_adapter
 from one_dragon_qt.view.app_run_interface import AppRunInterface
-from one_dragon_qt.widgets.base_interface import BaseInterface
 from one_dragon_qt.widgets.column import Column
 from one_dragon_qt.widgets.setting_card.combo_box_setting_card import (
     ComboBoxSettingCard,
@@ -60,17 +59,16 @@ class BattleAssistantInterface(AppRunInterface):
     MODE_DODGE_ASSISTANT = '闪避助手'
 
     def __init__(self, ctx: ZContext, parent=None):
-        # 只调 BaseInterface.__init__，跳过 VerticalScrollInterface / AppRunInterface 的 init
-        BaseInterface.__init__(
+        # 保留本页的分栏布局，同时初始化公共运行状态、信号与忙碌轮询。
+        AppRunInterface.__init__(
             self,
+            ctx=ctx,
+            app_id=auto_battle_const.APP_ID,
             object_name='battle_assistant_interface',
             nav_text_cn='战斗助手',
             nav_icon=FluentIcon.GAME,
             parent=parent,
         )
-        self.ctx: ZContext = ctx
-        self.app_id: str = auto_battle_const.APP_ID
-        self._init = False  # VerticalScrollInterface 的 guard
         self.auto_op_loaded_signal.connect(self._on_auto_op_loaded_signal)
 
     # ------------------------------------------------------------------
