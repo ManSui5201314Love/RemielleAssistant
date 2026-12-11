@@ -1,11 +1,25 @@
-from typing import Tuple
+from collections.abc import Sequence
 
 import cv2
 import numpy as np
 from cv2.typing import MatLike
 
 
-def scale_input_image_u(image: MatLike, onnx_input_width: int, onnx_input_height: int) -> Tuple[np.ndarray, int, int]:
+def single_batch_output(outputs: Sequence[np.ndarray], expected_rank: int) -> np.ndarray:
+    """验证单帧模型输出，只移除批次轴，保留类别与候选轴。"""
+    if not outputs or not isinstance(outputs[0], np.ndarray):
+        raise ValueError('模型输出缺少数值张量')
+    values = outputs[0]
+    if values.ndim != expected_rank or values.shape[0] != 1:
+        raise ValueError('模型输出维数或批次数不符合单帧识别要求')
+    if not (np.issubdtype(values.dtype, np.floating) or np.issubdtype(values.dtype, np.integer)):
+        raise ValueError('模型输出必须是实数张量')
+    if not np.isfinite(values).all():
+        raise ValueError('模型输出包含非有限数值')
+    return values[0]
+
+
+def scale_input_image_u(image: MatLike, onnx_input_width: int, onnx_input_height: int) -> tuple[np.ndarray, int, int]:
     """
     按照 ultralytics 的方式，将图片缩放至模型使用的大小
     参考 https://github.com/orgs/ultralytics/discussions/6994?sort=new#discussioncomment-8382661
@@ -14,6 +28,10 @@ def scale_input_image_u(image: MatLike, onnx_input_width: int, onnx_input_height
     :param onnx_input_height: 模型需要的图片高度
     :return: 缩放后的图片 RGB通道
     """
+    if not isinstance(image, np.ndarray) or image.ndim != 3 or image.shape[2] != 3 or min(image.shape[:2]) <= 0:
+        raise ValueError('输入图片必须是非空 RGB 三通道数组')
+    if onnx_input_width <= 0 or onnx_input_height <= 0:
+        raise ValueError('模型输入尺寸必须为正数')
     img_height, img_width = image.shape[:2]
 
     # 将图像缩放到模型的输入尺寸中较短的一边
@@ -32,9 +50,8 @@ def scale_input_image_u(image: MatLike, onnx_input_width: int, onnx_input_height
     else:
         input_img = image
 
-    # 缩放后最后的处理
-    input_img = input_img / 255.0
-    input_img = input_img.transpose(2, 0, 1)
-    input_tensor = input_img[np.newaxis, :, :, :].astype(np.float32)
+    # 直接写入连续 float32 输出，避免 float64 临时数组和后端再次复制。
+    input_tensor = np.empty((1, 3, onnx_input_height, onnx_input_width), dtype=np.float32)
+    np.divide(input_img.transpose(2, 0, 1), np.float32(255.0), out=input_tensor[0])
 
     return input_tensor, scale_height, scale_width

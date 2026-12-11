@@ -2,7 +2,6 @@ import time
 
 import numpy as np
 from cv2.typing import MatLike
-from typing import Optional, List
 
 from one_dragon.yolo import onnx_utils
 from one_dragon.yolo.onnx_model_loader import OnnxModelLoader
@@ -10,7 +9,7 @@ from one_dragon.yolo.onnx_model_loader import OnnxModelLoader
 
 class RunContext:
 
-    def __init__(self, raw_image: MatLike, run_time: Optional[float] = None):
+    def __init__(self, raw_image: MatLike, run_time: float | None = None):
         """
         推理过程的上下文
         用于保存临时变量
@@ -42,7 +41,7 @@ class ClassificationResult:
     def __init__(self,
                  raw_image: MatLike,
                  class_idx: int,
-                 run_time: Optional[float] = None,):
+                 run_time: float | None = None,):
         self.run_time: float = time.time() if run_time is None else run_time  # 识别时间
         self.raw_image: MatLike = raw_image  # 识别的原始图片
         self.class_idx: int = class_idx  # 分类的下标 -1代表无法识别（不满足阈值）
@@ -55,10 +54,10 @@ class Yolov8Classifier(OnnxModelLoader):
                  model_parent_dir_path: str,  # 默认使用本文件的目录
                  model_download_url: str,
                  gh_proxy: bool = True,
-                 gh_proxy_url: Optional[str] = None,
-                 personal_proxy: Optional[str] = None,
+                 gh_proxy_url: str | None = None,
+                 personal_proxy: str | None = None,
                  gpu: bool = False,
-                 backup_model_name: Optional[str] = None,
+                 backup_model_name: str | None = None,
                  keep_result_seconds: float = 2,
                  ):
         """
@@ -80,29 +79,23 @@ class Yolov8Classifier(OnnxModelLoader):
         )
 
         self.keep_result_seconds: float = keep_result_seconds  # 保留识别结果的秒数
-        self.run_result_history: List[ClassificationResult] = []  # 历史识别结果
+        self.run_result_history: list[ClassificationResult] = []  # 历史识别结果
 
-    def run(self, image: MatLike, conf: float = 0.9, run_time: Optional[float] = None) -> ClassificationResult:
+    def run(self, image: MatLike, conf: float = 0.9, run_time: float | None = None) -> ClassificationResult:
         """
         对图片进行识别
         :param image: 使用 opencv 读取的图片 RGB通道
         :param conf: 置信度阈值
         :return: 识别结果
         """
-        t1 = time.time()
         context = RunContext(image, run_time)
         context.conf = conf
 
         input_tensor = self.prepare_input(context)
-        t2 = time.time()
 
         outputs = self.inference(input_tensor)
-        t3 = time.time()
 
         result = self.process_output(outputs, context)
-        t4 = time.time()
-
-        # log.info(f'识别完毕 预处理耗时 {t2 - t1:.3f}s, 推理耗时 {t3 - t2:.3f}s, 后处理耗时 {t4 - t3:.3f}s')
 
         self.record_result(context, result)
         return result
@@ -125,14 +118,16 @@ class Yolov8Classifier(OnnxModelLoader):
         outputs = self.run_session(self.output_names, {self.input_names[0]: input_tensor})
         return outputs
 
-    def process_output(self, output, context: RunContext) -> ClassificationResult:
+    def process_output(self, output: list[np.ndarray], context: RunContext) -> ClassificationResult:
         """
         :param output: 推理结果
         :param context: 上下文
         :return: 最终得到的识别结果
         """
-        scores = np.squeeze(output[0]).T
-        idx = np.argmax(scores)
+        scores = onnx_utils.single_batch_output(output, expected_rank=2)
+        if scores.size == 0:
+            raise ValueError('模型输出缺少分类得分')
+        idx = int(np.argmax(scores))
         conf = scores[idx]
         result = ClassificationResult(
             raw_image=context.img,
@@ -150,10 +145,10 @@ class Yolov8Classifier(OnnxModelLoader):
         """
         self.run_result_history.append(result)
         self.run_result_history = [i for i in self.run_result_history
-                                   if context.run_time - i.run_time > self.keep_result_seconds]
+                                   if context.run_time - i.run_time <= self.keep_result_seconds]
 
     @property
-    def last_run_result(self) -> Optional[ClassificationResult]:
+    def last_run_result(self) -> ClassificationResult | None:
         if len(self.run_result_history) > 0:
             return self.run_result_history[len(self.run_result_history) - 1]
         else:

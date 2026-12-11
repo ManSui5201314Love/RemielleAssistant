@@ -136,17 +136,19 @@ class Yolov8Detector(OnnxModelLoader):
         outputs = self.run_session(self.output_names, {self.input_names[0]: input_tensor})
         return outputs
 
-    def process_output(self, output, context: DetectContext) -> list[DetectObjectResult]:
+    def process_output(self, output: list[np.ndarray], context: DetectContext) -> list[DetectObjectResult]:
         """
         :param output: 推理结果
         :param context: 上下文
         :return: 最终得到的识别结果
         """
-        predictions = np.squeeze(output[0]).T
-
-        keep = np.ones(shape=(predictions.shape[1]), dtype=bool)
+        predictions = onnx_utils.single_batch_output(output, expected_rank=3).T
+        if predictions.shape[1] <= 4:
+            raise ValueError('模型输出缺少检测类别得分')
 
         if context.label_list is not None or context.category_list is not None:
+            predictions = predictions.copy()
+            keep = np.ones(shape=(predictions.shape[1]), dtype=bool)
             keep[4:] = False  # 前4位是坐标 先把所有标签都设置为False
             if context.label_list is not None:
                 for label in context.label_list:
@@ -159,7 +161,7 @@ class Yolov8Detector(OnnxModelLoader):
                     for idx in self.category_2_idx.get(category, []):
                         keep[idx + 4] = True
 
-        predictions[:, ~keep] = 0
+            predictions[:, ~keep] = 0
 
         # 按置信度阈值进行基本的过滤
         scores = np.max(predictions[:, 4:], axis=1)
