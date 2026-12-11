@@ -243,6 +243,11 @@ class ExecutionHistory:
             with self._transaction():
                 return
 
+    def cached_snapshot(self) -> list[dict[str, Any]]:
+        """只复制内存中的最近结果，不刷新磁盘或重试待保存内容。"""
+        with self._lock:
+            return copy.deepcopy(list(reversed(self._runs)))
+
     def snapshot(self) -> list[dict[str, Any]]:
         """刷新共享报告并返回独立副本，失败时仍可查看最后已知结果。"""
         with self._lock:

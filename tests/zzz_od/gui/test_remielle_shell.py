@@ -141,6 +141,32 @@ def test_common_missing_prerequisite_cannot_be_bypassed_by_skip_choice(run_page,
     run_page.app_runner.start.assert_not_called()
 
 
+@pytest.mark.parametrize('change', ['none', 'account', 'stop', 'busy'])
+def test_configure_uses_selected_issue_and_guards_state(run_page, monkeypatch, change):
+    first = ApplicationIssue('missing_plan', '缺计划', 'charge_plan')
+    second = ApplicationIssue('missing_model', '缺模型', 'weekly', 'resource_manager_interface')
+    run = run_page.ctx.run_context
+    run.get_group_issues.return_value = [first, second]
+    def decide():
+        if change == 'account':
+            run_page.ctx.current_instance_idx = 2
+        elif change == 'stop':
+            run.stop_generation += 1
+        elif change == 'busy':
+            run.is_busy = True
+        return 1
+    monkeypatch.setattr(run_view, 'PreFlightCheckDialog', lambda *a, **kw: SimpleNamespace(
+        selected_issue_index=1, exec=decide,
+    ))
+    run_page._open_preparation_issue = Mock()
+    run_page.run_app()
+    if change == 'none':
+        run_page._open_preparation_issue.assert_called_once_with(second)
+    else:
+        run_page._open_preparation_issue.assert_not_called()
+    run_page.app_runner.start.assert_not_called()
+
+
 def test_run_result_shows_skipped_configuration_instead_of_unqualified_completion(run_page):
     run = run_page.ctx.run_context
     run.last_run_result = SimpleNamespace(finish_reason=RunFinishReason.COMPLETED)
@@ -164,13 +190,13 @@ def test_preparation_configure_selects_task_and_opens_existing_setting(run_page)
     window.stackedWidget = QStackedWidget(window)
     target = QWidget()
     target.setObjectName('tasks_interface')
-    target.tasks_page = SimpleNamespace(select_task=Mock(return_value=True), prepare_button=Mock())
+    target.tasks_page = SimpleNamespace(select_task=Mock(return_value=True), _show_setting=Mock())
     window.stackedWidget.addWidget(target)
     window.switchTo = Mock()
     run_page._open_preparation_issue(ApplicationIssue('missing_plan', '尚未添加计划', 'charge_plan'))
     window.switchTo.assert_called_once_with(target)
     target.tasks_page.select_task.assert_called_once_with('charge_plan')
-    target.tasks_page.prepare_button.click.assert_called_once()
+    target.tasks_page._show_setting.assert_called_once()
     run_page.app_runner.start.assert_not_called()
 
 

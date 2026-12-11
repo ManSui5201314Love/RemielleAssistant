@@ -2,6 +2,7 @@
 
 import os
 from concurrent.futures import Future
+from datetime import datetime
 from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -30,7 +31,7 @@ def test_inline_settings_keep_task_list_and_release_old_page(page):
     assert page.settings_content is content
     assert page.task_list.parent() is page.sidebar
     page.clear_setting_content()
-    content.on_interface_hidden.assert_called_once()
+    content.on_interface_hidden.assert_not_called()
     assert content.parent() is None
     assert page.settings_content is None
 
@@ -187,6 +188,7 @@ def page(app: QApplication):
         ),
         run_context=SimpleNamespace(
             is_busy=False,
+            stop_generation=0,
             get_run_record=lambda key, idx: records.get(key),
             submit_application=Mock(return_value=Future()),
         ),
@@ -381,7 +383,7 @@ def test_background_result_is_queued_and_preserved(
     assert page.result_label.text() == ''
     QApplication.processEvents()
     assert text in page.result_label.text()
-    assert '账号 1' in page.result_label.text()
+    assert '测试账号' in page.result_label.text()
     page.show_info_bar.assert_not_called()
     page.on_interface_shown()
     page.show_info_bar.assert_called_once()
@@ -467,3 +469,141 @@ def test_select_task_clears_filter_without_changing_configuration(
     assert not page.select_task('missing')
     page.config.set_app_order.assert_not_called()
     page.ctx.app_group_manager.set_one_dragon_app_enable.assert_not_called()
+
+
+def test_fixed_configuration_keeps_open_editor_until_filter_changes(page):
+    from one_dragon.base.operation.application.application_preparation import (
+        ApplicationIssue,
+    )
+    checker = Mock(side_effect=lambda app_id, *args: [ApplicationIssue('missing_plan', '缺少计划', app_id)] if app_id == 'weekly' else [])
+    page.ctx.run_context.get_application_issues = checker
+    page.refresh_status()
+    page.category.setCurrentText('待配置')
+    content = QWidget()
+    page.show_setting_content('每周设置', content)
+    checker.side_effect = lambda *args: []
+    page.refresh_status()
+    assert page._selected_id == 'weekly'
+    assert page.settings_content is content
+    assert page.category.currentText() == '待配置'
+    assert '待配置' not in page.status_label.text()
+    page.search.setText('每日')
+    assert page.task_list.count() == 0
+
+
+def test_empty_search_restores_selection_and_editor(page):
+    page.select_task('weekly')
+    content = QWidget()
+    page.show_setting_content('每周设置', content)
+    page.search.setText('找不到的任务')
+    assert page.task_list.count() == 0
+    assert not page.run_button.isEnabled()
+    page.search.clear()
+    assert page._selected_id == 'weekly'
+    assert page.settings_content is content
+
+
+def test_completed_notice_does_not_erase_reason_on_refresh(page):
+    page._run_selected()
+    page.ctx.run_context.submit_application.return_value.set_result(
+        ApplicationRunResult(RunFinishReason.NOT_STARTED, 'daily', 1, DEFAULT_GROUP_ID, status='初始化失败细节')
+    )
+    QApplication.processEvents()
+    page._show_pending_result()
+    page.refresh_status()
+    assert '初始化失败细节' in page.result_label.text()
+
+
+def test_late_result_cannot_fill_another_task_or_account(page):
+    page._run_selected()
+    future = page.ctx.run_context.submit_application.return_value
+    page.select_task('weekly')
+    future.set_result(ApplicationRunResult(RunFinishReason.FAILED, 'daily', 1, DEFAULT_GROUP_ID, status='每日任务失败'))
+    QApplication.processEvents()
+    assert '每日任务失败' not in page.result_label.text()
+    page.ctx.current_instance_idx = 2
+    page.refresh_status()
+    assert '每日任务失败' not in page.result_label.text()
+    page.show_info_bar.reset_mock()
+    page._show_pending_result()
+    page.show_info_bar.assert_not_called()
+
+
+def test_auto_refresh_uses_shared_memory_history(page):
+    page.ctx.execution_history = SimpleNamespace(
+        cached_snapshot=Mock(return_value=[]), snapshot=Mock(side_effect=AssertionError('不能轮询磁盘')),
+    )
+    page.refresh_status()
+    page.ctx.execution_history.cached_snapshot.assert_called_once()
+    page.ctx.execution_history.snapshot.assert_not_called()
+
+
+def test_newer_persisted_result_replaces_old_manual_feedback(page):
+    page._run_selected()
+    page.ctx.run_context.submit_application.return_value.set_result(
+        ApplicationRunResult(RunFinishReason.FAILED, 'daily', 1, DEFAULT_GROUP_ID, status='旧失败')
+    )
+    QApplication.processEvents()
+    page.ctx.execution_history = SimpleNamespace(cached_snapshot=lambda: [{'id': 'later', 'tasks': [{
+        'app_id': 'daily', 'instance_idx': 1, 'state': 'succeeded', 'status': '新的真实成功',
+        'updated_at': '2099-01-01T12:00:00',
+    }]}])
+    page.refresh_status()
+    assert '新的真实成功' in page.result_label.text()
+    assert '旧失败' not in page.result_label.text()
+
+
+def test_hidden_filtered_setting_has_balanced_lifecycle(page):
+    content = BaseInterface('setting', '设置', '', page)
+    content.on_interface_shown = Mock()
+    content.on_interface_hidden = Mock()
+    page.show_setting_content('设置', content)
+    page.on_interface_shown()
+    assert content.on_interface_shown.call_count == 1
+    page.search.setText('无结果')
+    assert content.on_interface_hidden.call_count == 1
+    page.on_interface_hidden()
+    page.on_interface_shown()
+    assert content.on_interface_shown.call_count == 1
+    page.search.clear()
+    assert content.on_interface_shown.call_count == 2
+    assert page.settings_content is content
+
+
+def test_fixed_external_configuration_keeps_task_without_editor(page):
+    from one_dragon.base.operation.application.application_preparation import (
+        ApplicationIssue,
+    )
+    checker = Mock(side_effect=lambda app_id, *args: [ApplicationIssue('missing_plan', '缺少路径', app_id)] if app_id == 'weekly' else [])
+    page.ctx.run_context.get_application_issues = checker
+    page.refresh_status()
+    page.category.setCurrentText('待配置')
+    page.on_interface_hidden()
+    assert page.settings_content is None
+    checker.side_effect = lambda *args: []
+    page.on_interface_shown()
+    assert page._selected_id == 'weekly'
+    assert page.category.currentText() == '待配置'
+    page.category.setCurrentText('全部')
+    page.category.setCurrentText('待配置')
+    page.refresh_status()
+    assert page.task_list.count() == 0
+
+
+def test_same_second_newer_report_replaces_feedback_without_reversing_order(page):
+    from zzz_od.gui.view.tasks.remielle_tasks_interface import TaskFeedback
+    older = {'id': 'older', 'tasks': [{
+        'app_id': 'daily', 'instance_idx': 1, 'state': 'failed', 'status': '更早的旧报告',
+        'updated_at': '2026-12-11T12:00:00',
+    }]}
+    current = {'id': 'current', 'tasks': []}
+    page.ctx.execution_history = SimpleNamespace(cached_snapshot=lambda: [current, older])
+    page._recent_feedback[(1, 'daily')] = TaskFeedback(1, 'daily', '新初始化失败',
+        report_id='current', finished_at=datetime.fromisoformat('2026-12-11T12:00:00').timestamp() + 0.6)
+    page.refresh_status()
+    assert '新初始化失败' in page.result_label.text()
+    newer = {'id': 'newer', 'tasks': [dict(older['tasks'][0], status='同一秒但更晚的实际结果')]}
+    page.ctx.execution_history.cached_snapshot = lambda: [newer, current, older]
+    page.refresh_status()
+    assert '同一秒但更晚的实际结果' in page.result_label.text()
+    assert '新初始化失败' not in page.result_label.text()

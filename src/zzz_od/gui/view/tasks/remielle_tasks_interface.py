@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import time
 import weakref
 from concurrent.futures import CancelledError, Future
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -63,6 +65,18 @@ if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
 
 
+@dataclass(frozen=True, slots=True)
+class TaskFeedback:
+    """一次结果始终属于提交时的账号和任务，与通知是否已显示无关。"""
+
+    instance_idx: int
+    app_id: str
+    message: str
+    run_id: str | None = None
+    report_id: str | None = None
+    finished_at: float = field(default_factory=time.time)
+
+
 class RemielleTasksInterface(BaseInterface):
     """读取真实配置和记录，所有执行均交给现有运行上下文。"""
 
@@ -74,15 +88,19 @@ class RemielleTasksInterface(BaseInterface):
         self.config: ApplicationGroupConfig | None = None
         self._instance_idx: int | None = None
         self._selected_id: str | None = None
+        self._preferred_id: str | None = None
         self._records: dict[str, AppRunRecord | None] = {}
         self._record_errors: set[str] = set()
         self._issues: dict[str, list[ApplicationIssue]] = {}
         self._latest_results: dict[str, dict] = {}
-        self._pending_result: str | None = None
+        self._report_order: dict[str, int] = {}
+        self._pending_results: dict[int, TaskFeedback] = {}
+        self._recent_feedback: dict[tuple[int, str], TaskFeedback] = {}
         self._page_active: bool = False
         self.settings_content: QWidget | None = None
         self._settings_key: tuple[int, str] | None = None
         self._settings_error_key: tuple[int, str] | None = None
+        self._settings_active: bool = False
         self._run_completed.connect(
             self._on_run_completed, Qt.ConnectionType.QueuedConnection
         )
@@ -209,32 +227,44 @@ class RemielleTasksInterface(BaseInterface):
         from zzz_od.gui.dialog.execution_report_dialog import ExecutionReportDialog
         history = getattr(self.ctx, 'execution_history', None)
         if history is not None:
-            ExecutionReportDialog(history, self.window()).exec()
+            dialog = ExecutionReportDialog(history, self.window(), ctx=self.ctx)
+            dialog.configure_requested.connect(self._open_issue)
+            dialog.retry_submitted.connect(lambda future, task: self._watch_future(
+                future, task['name'], task['instance_idx'], task['app_id']))
+            dialog.exec()
+            self.refresh_status()
 
     def _resolve_issue(self) -> None:
+        from zzz_od.gui.dialog.pre_flight_check_dialog import (
+            PreFlightAction,
+            PreFlightCheckDialog,
+        )
+        from zzz_od.gui.services.preparation_navigation import selected_issue_index
+
         app = self._selected_app()
         issues = self._issues.get(app.app_id, []) if app else []
         if not issues or self.ctx.run_context.is_busy:
             return
-        issue = issues[0]
-        if issue.main_route == 'tasks_interface':
-            self._show_setting()
+        instance_idx = self._instance_idx
+        generation = self.ctx.run_context.stop_generation
+        dialog = PreFlightCheckDialog([issue.message for issue in issues], self.window())
+        dialog.cancelButton.setText('关闭')
+        if dialog.exec() != PreFlightAction.CONFIGURE:
             return
-        window = self.window()
-        stack = getattr(window, 'stackedWidget', None)
-        if stack is not None:
-            for index in range(stack.count()):
-                target = stack.widget(index)
-                if target.objectName() != issue.main_route:
-                    continue
-                window.switchTo(target)
-                inner = getattr(target, 'stacked_widget', None)
-                if inner is not None and issue.sub_route:
-                    for nested in range(inner.count()):
-                        if inner.widget(nested).objectName() == issue.sub_route:
-                            inner.setCurrentIndex(nested)
-                            break
-                break
+        index = selected_issue_index(dialog, len(issues))
+        if (index < 0 or instance_idx != self.ctx.current_instance_idx
+                or generation != self.ctx.run_context.stop_generation or self.ctx.run_context.is_busy):
+            self.show_info_bar('操作已取消', '账号或运行状态已改变，请重新检查缺项。')
+            return
+        self._open_issue(issues[index])
+
+    def _open_issue(self, issue: ApplicationIssue) -> None:
+        from zzz_od.gui.services.preparation_navigation import open_preparation_issue
+
+        if issue.main_route == 'tasks_interface' and issue.app_id == self._selected_id:
+            self._show_setting()
+        elif not open_preparation_issue(self, self.ctx, issue):
+            self.show_info_bar('配置页暂不可用', '请在任务或资源管理中处理此缺项。')
 
     def refresh_status(self) -> None:
         """在界面线程刷新账号、配置和当前周期的状态，不修改运行记录。"""
@@ -251,6 +281,7 @@ class RemielleTasksInterface(BaseInterface):
             if idx != self._instance_idx:
                 self.clear_setting_content()
                 self._selected_id = None
+                self._preferred_id = None
                 self._instance_idx = idx
             instance = self.ctx.one_dragon_config.current_active_instance
             name = instance.name if instance and not instance.name.isdecimal() else '未知'
@@ -279,13 +310,17 @@ class RemielleTasksInterface(BaseInterface):
                 except Exception:
                     self._record_errors.add(app.app_id)
             self._latest_results.clear()
+            self._report_order.clear()
             history = getattr(self.ctx, 'execution_history', None)
             self.report_button.setEnabled(history is not None)
             if history is not None:
-                for report in history.snapshot():
+                snapshot = getattr(history, 'cached_snapshot', None)
+                for order, report in enumerate(snapshot() if callable(snapshot) else history.snapshot()):
+                    if report.get('id'):
+                        self._report_order[report['id']] = order
                     for task in report['tasks']:
                         if task.get('instance_idx') == idx and task.get('group_id', DEFAULT_GROUP_ID) == DEFAULT_GROUP_ID:
-                            self._latest_results.setdefault(task['app_id'], task)
+                            self._latest_results.setdefault(task['app_id'], dict(task, report_id=report.get('id')))
             self._filter_tasks()
         except Exception:
             self.config = None
@@ -350,7 +385,7 @@ class RemielleTasksInterface(BaseInterface):
         return next((info.description for info in infos if info.app_id == app_id), '')
 
     def _filter_tasks(self, *_args: object) -> None:
-        selected = self._selected_id
+        selected = self._selected_id or self._preferred_id
         scroll_position = self.task_list.verticalScrollBar().value()
         query = self.search.text().strip().casefold()
         category = self.category.currentIndex()
@@ -370,7 +405,8 @@ class RemielleTasksInterface(BaseInterface):
                 continue
             if category == 3 and app.enabled:
                 continue
-            if category == 4 and not self._issues.get(app.app_id):
+            keep_current = not _args and app.app_id == self._selected_id
+            if category == 4 and not self._issues.get(app.app_id) and not keep_current:
                 continue
             visible_apps.append(app)
         signals_blocked = self.task_list.blockSignals(True)
@@ -440,12 +476,16 @@ class RemielleTasksInterface(BaseInterface):
     def _selection_changed(self, *_args: object) -> None:
         item = self.task_list.currentItem()
         selected = item.data(Qt.ItemDataRole.UserRole) if item else None
-        if selected != self._selected_id or (
-            self._settings_key is not None
-            and self._settings_key != (self._instance_idx, selected)
-        ):
+        if self.config is None or not any(app.app_id == self._preferred_id for app in self.config.app_list):
             self.clear_setting_content()
+            self._preferred_id = None
+        if (selected is not None and (selected != self._selected_id or self._settings_key is not None)
+                and self._settings_key != (self._instance_idx, selected)):
+            self.clear_setting_content()
+        if selected is not None:
+            self._preferred_id = selected
         self._selected_id = selected
+        self.settings_host.setVisible(selected is not None and self.settings_content is not None)
         app = self._selected_app()
         busy = self.ctx.run_context.is_busy
         self.task_title.setText(self._name(app) if app else '请选择任务')
@@ -484,9 +524,26 @@ class RemielleTasksInterface(BaseInterface):
         self.run_button.setText('运行中，请稍候' if busy else ('请先完成配置' if issues else '运行此任务'))
         latest = self._latest_results.get(app.app_id) if app else None
         states = {'running': '运行中', 'succeeded': '已完成', 'failed': '失败', 'blocked': '未执行', 'disabled': '未启用', 'skipped': '跳过', 'stopped': '已停止', 'interrupted': '意外中断'}
+        feedback = self._recent_feedback.get((self._instance_idx, app.app_id)) if app else None
+        if feedback is not None and latest is not None:
+            old_order = self._report_order.get(feedback.report_id)
+            new_order = self._report_order.get(latest.get('report_id'))
+            if old_order is not None and new_order is not None:
+                newer = new_order < old_order
+            else:
+                try:
+                    newer = datetime.fromisoformat(latest.get('updated_at', '')).timestamp() > feedback.finished_at
+                except (ValueError, TypeError, OSError, OverflowError):
+                    newer = False  # 旧报告无有效时间，不抹掉当前明确原因。
+            if newer:
+                self._recent_feedback.pop((self._instance_idx, app.app_id), None)
+                if self._pending_results.get(self._instance_idx) is feedback:
+                    self._pending_results.pop(self._instance_idx)
+                feedback = None
         self.result_label.setText(
+            f'最近执行结果 · {feedback.message}' if feedback else (
             f'最近执行结果 · {states.get(latest["state"], latest["state"])}：{latest.get("status", "")}'
-            if latest else (self._pending_result or '')
+            if latest else '')
         )
         apps = self.config.app_list if self.config else []
         index = apps.index(app) if app else -1
@@ -525,6 +582,20 @@ class RemielleTasksInterface(BaseInterface):
                     log.exception('嵌入任务设置失败')
                     self._setting_load_failed()
         self.setting_button.setVisible(self.settings_content is None)
+        self._sync_setting_visibility()
+
+    def _sync_setting_visibility(self) -> None:
+        """筛选暂时隐藏设置时保留草稿，但暂停该设置的监听与刷新。"""
+        active = (self._page_active and self._selected_id is not None
+                  and self.settings_content is not None and not self.settings_host.isHidden())
+        if active == self._settings_active:
+            return
+        self._settings_active = active
+        if isinstance(self.settings_content, BaseInterface):
+            if active:
+                self.settings_content.on_interface_shown()
+            else:
+                self.settings_content.on_interface_hidden()
 
     def show_setting_content(self, title: str, content: QWidget) -> None:
         """在详情下方承载原有设置，左侧列表始终可用。"""
@@ -533,12 +604,12 @@ class RemielleTasksInterface(BaseInterface):
         self.clear_setting_content()
         self.settings_content = content
         self.settings_layout.addWidget(content)
+        self.settings_host.setVisible(self._selected_id is not None)
         content.show()
         content.setEnabled(not self.ctx.run_context.is_busy)
-        if isinstance(content, BaseInterface) and self.isVisible():
-            content.on_interface_shown()
         apply_settings_skin(content)
         self._settings_key = (self._instance_idx, self._selected_id)
+        self._sync_setting_visibility()
 
     def clear_setting_content(self) -> None:
         """释放旧账号或旧选择的界面，实例仍由设置管理器缓存。"""
@@ -549,9 +620,10 @@ class RemielleTasksInterface(BaseInterface):
         content = self.settings_content
         self.settings_content = None
         try:
-            if isinstance(content, BaseInterface):
+            if self._settings_active and isinstance(content, BaseInterface):
                 content.on_interface_hidden()
         finally:
+            self._settings_active = False
             self.settings_layout.removeWidget(content)
             content.hide()
             content.setParent(None)
@@ -632,20 +704,27 @@ class RemielleTasksInterface(BaseInterface):
             if future is None:
                 self.show_info_bar('任务未启动', '未取得运行权，或任务已不可用')
             else:
-                self._watch_future(future, self._name(app), self._instance_idx)
+                self._watch_future(future, self._name(app), self._instance_idx, app.app_id)
         except Exception:
             self._error('提交任务失败，请查看日志')
         self.refresh_status()
 
     def _watch_future(
-        self, future: Future[ApplicationRunResult], name: str, instance_idx: int
+        self, future: Future[ApplicationRunResult], name: str, instance_idx: int,
+        app_id: str | None = None,
     ) -> None:
         """工作线程只发信号；弱引用与销毁检查避免回调持有已关闭页面。"""
         page_ref = weakref.ref(self)
+        submitted_id = app_id or self._selected_id or ''
+        account_name = self.account_label.text().removeprefix('当前账号 · ') or '未知账号'
 
         def completed(done: Future[ApplicationRunResult]) -> None:
+            run_id = None
+            report_id = None
             try:
                 result = done.result()
+                run_id = result.run_id
+                report_id = result.report_id
                 descriptions = {
                     RunFinishReason.COMPLETED: '已完成',
                     RunFinishReason.STOPPED: '已停止',
@@ -670,22 +749,23 @@ class RemielleTasksInterface(BaseInterface):
             if page is not None:
                 # Qt 对象可能先于仍待执行的 Future 销毁。
                 with contextlib.suppress(RuntimeError):
-                    page._run_completed.emit(f'账号 {instance_idx} · {name}：{outcome}')
+                    page._run_completed.emit(TaskFeedback(instance_idx, submitted_id,
+                                                         f'{account_name} · {name}：{outcome}', run_id, report_id))
 
         future.add_done_callback(completed)
 
-    def _on_run_completed(self, message: str) -> None:
+    def _on_run_completed(self, feedback: TaskFeedback) -> None:
         """主线程显示终态；隐藏期间保留结果，重新进入页面再提醒。"""
-        self._pending_result = message
-        self.result_label.setText(f'最近执行结果 · {message}')
+        self._pending_results[feedback.instance_idx] = feedback
+        self._recent_feedback[(feedback.instance_idx, feedback.app_id)] = feedback
         self.refresh_status()
         if self.isVisible():
             self._show_pending_result()
 
     def _show_pending_result(self) -> None:
-        if self._pending_result is not None:
-            self.show_info_bar('任务运行结果', self._pending_result)
-            self._pending_result = None
+        feedback = self._pending_results.pop(self.ctx.current_instance_idx, None)
+        if feedback is not None:
+            self.show_info_bar('任务运行结果', feedback.message)
 
     def _show_setting(self) -> None:
         app = self._selected_app()
@@ -718,10 +798,8 @@ class RemielleTasksInterface(BaseInterface):
             return
         self._page_active = True
         apply_control_skin(self)
-        previous = self.settings_content
         self.refresh_status()
-        if self.settings_content is previous and isinstance(self.settings_content, BaseInterface):
-            self.settings_content.on_interface_shown()
+        self._sync_setting_visibility()
         self._timer.start()
         self._show_pending_result()
 
@@ -730,8 +808,7 @@ class RemielleTasksInterface(BaseInterface):
             return
         self._page_active = False
         self._timer.stop()
-        if isinstance(self.settings_content, BaseInterface):
-            self.settings_content.on_interface_hidden()
+        self._sync_setting_visibility()
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)

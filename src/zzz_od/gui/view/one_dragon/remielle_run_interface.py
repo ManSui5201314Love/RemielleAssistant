@@ -34,6 +34,10 @@ from zzz_od.gui.dialog.pre_flight_check_dialog import (
     PreFlightCheckDialog,
     check_pre_flight,
 )
+from zzz_od.gui.services.preparation_navigation import (
+    open_preparation_issue,
+    selected_issue_index,
+)
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
 from zzz_od.gui.widgets.remielle_theme import apply_primary_skin
@@ -143,9 +147,16 @@ class RemielleRunInterface(OneDragonRunInterface):
                 allow_skip = not common and all(issue.can_skip_task for issue in issues)
                 labels = [f'{run.get_application_name(issue.app_id) if run.is_app_registered(issue.app_id) else issue.app_id}：{issue.message}'
                           for issue in issues]
-                choice = PreFlightCheckDialog(labels, self, allow_skip=allow_skip).exec()
+                dialog = PreFlightCheckDialog(labels, self, allow_skip=allow_skip)
+                choice = dialog.exec()
+                if (instance_idx != self.ctx.current_instance_idx or stop_generation != run.stop_generation
+                        or run.is_busy):
+                    self.show_info_bar('运行已取消', '账号或运行状态已改变，请重新检查后启动。')
+                    return
                 if choice == PreFlightAction.CONFIGURE:
-                    self._open_preparation_issue(issues[0])
+                    selected = selected_issue_index(dialog, len(issues))
+                    if selected >= 0:
+                        self._open_preparation_issue(issues[selected])
                     return
                 if choice != PreFlightAction.CONTINUE or not allow_skip:
                     return
@@ -161,25 +172,8 @@ class RemielleRunInterface(OneDragonRunInterface):
 
     def _open_preparation_issue(self, issue: ApplicationIssue) -> None:
         """复用任务选择与现有配置路由，不另建设置页面。"""
-        window = self.window()
-        stack = getattr(window, 'stackedWidget', None)
-        if stack is not None:
-            for index in range(stack.count()):
-                target = stack.widget(index)
-                if target.objectName() != issue.main_route:
-                    continue
-                window.switchTo(target)
-                tasks = getattr(target, 'tasks_page', None)
-                if tasks is not None and tasks.select_task(issue.app_id):
-                    tasks.prepare_button.click()
-                inner = getattr(target, 'stacked_widget', None)
-                if inner is not None and issue.sub_route:
-                    for nested in range(inner.count()):
-                        if inner.widget(nested).objectName() == issue.sub_route:
-                            inner.setCurrentIndex(nested)
-                            break
-                return
-        self.show_info_bar('配置页暂不可用', '请在任务或资源管理页面处理提示的缺项。')
+        if not open_preparation_issue(self, self.ctx, issue):
+            self.show_info_bar('配置页暂不可用', '请在任务或资源管理页面处理提示的缺项。')
 
     def on_context_state_changed(self) -> None:
         super().on_context_state_changed()

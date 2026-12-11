@@ -35,7 +35,7 @@ def page(app, monkeypatch):
     }
     ctx = SimpleNamespace(
         ready_for_application=True,
-        run_context=SimpleNamespace(is_busy=False, run_status_text='未运行',
+        run_context=SimpleNamespace(is_busy=False, stop_generation=0, run_status_text='未运行',
                                     get_run_record=lambda app_id, idx: records.get(app_id)),
         one_dragon_config=SimpleNamespace(current_active_instance=SimpleNamespace(name='测试账号')),
         current_instance_idx=0,

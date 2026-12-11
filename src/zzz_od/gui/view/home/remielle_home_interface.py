@@ -20,6 +20,9 @@ from qfluentwidgets import (
     qconfig,
 )
 
+from one_dragon.base.operation.application.application_preparation import (
+    ApplicationIssue,
+)
 from one_dragon.base.operation.application_run_record import (
     AppRunRecord,
     AppRunRecordPeriod,
@@ -27,8 +30,13 @@ from one_dragon.base.operation.application_run_record import (
 from one_dragon.utils.log_utils import log
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.gui.dialog.pre_flight_check_dialog import (
+    PreFlightAction,
     PreFlightCheckDialog,
     check_pre_flight,
+)
+from zzz_od.gui.services.preparation_navigation import (
+    open_preparation_issue,
+    selected_issue_index,
 )
 from zzz_od.gui.widgets.miyoushe_dashboard import MiyousheOverviewCard
 from zzz_od.gui.widgets.remielle_card import RemielleCard
@@ -325,6 +333,8 @@ class RemielleHomeInterface(BaseInterface):
         if self.ctx.run_context.is_busy:
             self.show_info_bar('已有任务在运行', '请先停止当前任务后再启动。', duration=3000)
             return
+        instance_idx = self.ctx.current_instance_idx
+        generation = self.ctx.run_context.stop_generation
         try:
             issues = check_pre_flight(self.ctx)
         except Exception as error:
@@ -334,14 +344,18 @@ class RemielleHomeInterface(BaseInterface):
         if issues:
             dialog = PreFlightCheckDialog([issue[0] for issue in issues], self)
             dialog.cancelButton.setText('暂不运行')
-            if dialog.exec() and self.navigate(issues[0][1]):
-                target = self.main_window.stackedWidget.currentWidget()
-                stacked = getattr(target, 'stacked_widget', None)
-                if stacked is not None:
-                    for index in range(stacked.count()):
-                        if stacked.widget(index).objectName() == issues[0][2]:
-                            stacked.setCurrentIndex(index)
-                            break
+            choice = dialog.exec()
+            if (self.ctx.current_instance_idx != instance_idx or self.ctx.run_context.stop_generation != generation
+                    or self.ctx.run_context.is_busy):
+                self.show_info_bar('运行已取消', '账号或运行状态已改变，请重新检查后启动。')
+                return
+            selected = selected_issue_index(dialog, len(issues))
+            if choice == PreFlightAction.CONFIGURE and selected >= 0:
+                message, route, sub_route = issues[selected]
+                if not open_preparation_issue(self, self.ctx, ApplicationIssue(
+                    'common_prerequisite', message, 'one_dragon', route, sub_route,
+                )):
+                    self.show_info_bar('配置页暂不可用', '请在设置中处理此缺项。')
             return
         if self.ctx.run_context.is_busy:
             return

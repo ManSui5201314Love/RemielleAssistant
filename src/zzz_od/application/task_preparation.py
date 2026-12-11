@@ -76,7 +76,7 @@ class TaskPreparation:
                 models.append(('hollow_zero_event', self.ctx.model_config.hollow_zero_event))
             for folder, name in models:
                 if not self.model_exists(folder, name):
-                    issue('missing_model', f'缺少识别模型 {name}，请到资源下载中下载', 'resource_manager_interface', 'resource_download_interface')
+                    issue('missing_model', f'缺少识别模型 {name}，请到资源下载中下载', 'resource_manager_interface', 'resource_management_interface')
             config = (self.ctx.battle_assistant_config if app_id in {'auto_battle', 'dodge_assistant'}
                       else self.ctx.run_context.get_config(app_id, instance_idx, group_id))
             if app_id in {'charge_plan', 'notorious_hunt'}:

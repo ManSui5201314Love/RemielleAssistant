@@ -3,17 +3,19 @@ from __future__ import annotations
 from enum import IntEnum
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QResizeEvent
+from PySide6.QtWidgets import QListWidgetItem, QWidget
 from qfluentwidgets import (
     BodyLabel,
+    ListWidget,
     MessageBoxBase,
     PushButton,
-    ScrollArea,
     SubtitleLabel,
 )
 
 from one_dragon.utils.i18_utils import gt
+from zzz_od.gui.widgets.remielle_theme import apply_control_skin
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
@@ -50,27 +52,41 @@ class PreFlightCheckDialog(MessageBoxBase):
         self.viewLayout.addWidget(introduction)
         self.viewLayout.addSpacing(4)
 
-        self.issue_scroll: ScrollArea = ScrollArea(self)
-        self.issue_scroll.setWidgetResizable(True)
+        self.issue_list: ListWidget = ListWidget(self)
+        self.issue_list.setWordWrap(True)
+        self.issue_list.setSpacing(4)
+        # 保留旧窗口的滚动访问接口，内容仅有一层列表。
+        self.issue_scroll: ListWidget = self.issue_list
         self.issue_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.issue_scroll.setStyleSheet('QScrollArea { background: transparent; border: none; }')
         self.issue_scroll.setMinimumHeight(min(220, max(64, len(issues) * 36)))
         self.issue_scroll.setMaximumHeight(280)
-        content = QWidget()
-        content.setStyleSheet('background: transparent;')
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(0, 0, 8, 0)
-        layout.setSpacing(10)
         for issue in issues:
-            item = BodyLabel(f'{issue}')
-            item.setTextFormat(Qt.TextFormat.PlainText)
-            item.setWordWrap(True)
-            layout.addWidget(item)
-        layout.addStretch(1)
-        self.issue_scroll.setWidget(content)
+            item = QListWidgetItem(issue)
+            item.setToolTip(issue)
+            self.issue_list.addItem(item)
+        self.issue_list.currentRowChanged.connect(lambda row: self.yesButton.setEnabled(row >= 0))
+        self.issue_list.setCurrentRow(0 if issues else -1)
+        self.yesButton.setEnabled(bool(issues))
         self.viewLayout.addWidget(self.issue_scroll)
 
         self.widget.setMinimumWidth(600 if allow_skip else 460)
+        apply_control_skin(self)
+
+    @property
+    def selected_issue_index(self) -> int:
+        """调用方应使用此索引打开用户选中的缺项。"""
+        return self.issue_list.currentRow()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if not hasattr(self, 'issue_list'):
+            return
+        width = max(120, self.issue_list.viewport().width() - 28)
+        metrics = self.issue_list.fontMetrics()
+        for index in range(self.issue_list.count()):
+            item = self.issue_list.item(index)
+            height = metrics.boundingRect(0, 0, width, 0, Qt.TextFlag.TextWordWrap, item.text()).height()
+            item.setSizeHint(QSize(0, max(44, height + 20)))
 
     def _continue_run(self) -> None:
         """只有提供了跳过选项的提示窗口才能返回继续运行。"""

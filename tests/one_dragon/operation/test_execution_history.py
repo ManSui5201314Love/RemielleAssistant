@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from one_dragon.base.operation.application import execution_history as history_module
 from one_dragon.base.operation.application.execution_history import ExecutionHistory
 
 
@@ -59,3 +60,71 @@ def test_task_state_updates_one_entry_and_stop_closes_running_steps(tmp_path):
     tasks = data['runs'][0]['tasks']
     assert len(tasks) == 2
     assert [item['state'] for item in tasks] == ['succeeded', 'stopped']
+
+
+def test_cached_snapshot_shows_own_updates_in_latest_first_order(tmp_path):
+    history = ExecutionHistory(tmp_path / 'runs.json')
+    first = history.begin('email', 1, 'daily')
+    history.task(first, 'email', 1, 'daily', 'running', '正在领取')
+    assert history.cached_snapshot()[0]['tasks'][0]['state'] == 'running'
+    history.task(first, 'email', 1, 'daily', 'succeeded', '已领取')
+    history.finish(first, 'completed', '本轮完成')
+    second = history.begin('scratch_card', 2, 'daily')
+    reports = history.cached_snapshot()
+    assert [item['id'] for item in reports] == [second, first]
+    assert reports[1]['state'] == 'completed'
+    assert reports[1]['tasks'][0]['status'] == '已领取'
+
+
+def test_cached_snapshot_returns_independent_nested_data(tmp_path):
+    history = ExecutionHistory(tmp_path / 'runs.json')
+    run_id = history.begin('email', 1, 'daily')
+    history.task(run_id, 'email', 1, 'daily', 'succeeded', '原始结果')
+    reports = history.cached_snapshot()
+    reports[0]['tasks'][0]['status'] = '外部修改'
+    reports[0]['owner']['pid'] = -1
+    reports.clear()
+    original = history.cached_snapshot()[0]
+    assert original['tasks'][0]['status'] == '原始结果'
+    assert original['owner']['pid'] > 0
+
+
+def test_cached_snapshot_never_refreshes_locks_or_reads_disk(tmp_path, monkeypatch):
+    history = ExecutionHistory(tmp_path / 'runs.json')
+    run_id = history.begin('email', 1, 'daily')
+    def forbidden(*args, **kwargs):
+        raise AssertionError('缓存读取不得触发文件访问或刷新')
+    with monkeypatch.context() as patch:
+        patch.setattr(history, 'reload', forbidden)
+        patch.setattr(history_module, 'file_lock', forbidden)
+        patch.setattr(type(history.path), 'open', forbidden)
+        patch.setattr(type(history.path), 'read_text', forbidden)
+        patch.setattr(type(history.path), 'exists', forbidden)
+        reports = history.cached_snapshot()
+    assert reports[0]['id'] == run_id
+
+
+def test_explicit_snapshot_loads_another_instances_new_report(tmp_path):
+    path = tmp_path / 'runs.json'
+    reader = ExecutionHistory(path)
+    writer = ExecutionHistory(path)
+    run_id = writer.begin('email', 1, 'daily')
+    writer.finish(run_id, 'completed', '另一实例保存的结果')
+    assert reader.cached_snapshot() == []
+    reports = reader.snapshot()
+    assert reports[0]['id'] == run_id and reports[0]['status'] == '另一实例保存的结果'
+    assert reader.cached_snapshot() == reports
+
+
+def test_cached_snapshot_keeps_unsaved_own_result_and_io_error(tmp_path, monkeypatch):
+    history = ExecutionHistory(tmp_path / 'runs.json')
+    run_id = history.begin('email', 1, 'daily')
+    def fail_save():
+        raise OSError('模拟磁盘写入失败')
+    monkeypatch.setattr(history, '_save', fail_save)
+    with pytest.raises(OSError):
+        history.task(run_id, 'email', 1, 'daily', 'failed', '真实任务失败')
+    error = history.error
+    assert error
+    assert history.cached_snapshot()[0]['tasks'][0]['status'] == '真实任务失败'
+    assert history.error == error
