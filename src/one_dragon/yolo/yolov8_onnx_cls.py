@@ -144,8 +144,7 @@ class Yolov8Classifier(OnnxModelLoader):
         :return: 组合结果
         """
         self.run_result_history.append(result)
-        self.run_result_history = [i for i in self.run_result_history
-                                   if context.run_time - i.run_time <= self.keep_result_seconds]
+        self.run_result_history = onnx_utils.keep_recent_frames(self.run_result_history, context.run_time, self.keep_result_seconds)
 
     @property
     def last_run_result(self) -> ClassificationResult | None:

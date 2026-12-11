@@ -207,8 +207,7 @@ class Yolov8Detector(OnnxModelLoader):
             run_time=context.run_time
         )
         self.run_result_history.append(new_frame)
-        self.run_result_history = [i for i in self.run_result_history
-                                   if context.run_time - i.run_time <= self.keep_result_seconds]
+        self.run_result_history = onnx_utils.keep_recent_frames(self.run_result_history, context.run_time, self.keep_result_seconds)
 
         return new_frame
 

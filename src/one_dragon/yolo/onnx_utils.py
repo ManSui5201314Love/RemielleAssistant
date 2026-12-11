@@ -1,8 +1,37 @@
 from collections.abc import Sequence
+from typing import Protocol, TypeVar
 
 import cv2
 import numpy as np
 from cv2.typing import MatLike
+
+
+class ImageFrame(Protocol):
+    """两类模型结果共用的图像与时间信息。"""
+
+    raw_image: MatLike
+    run_time: float
+
+
+Frame = TypeVar('Frame', bound=ImageFrame)
+
+
+def keep_recent_frames(frames: list[Frame], current_time: float, keep_seconds: float) -> list[Frame]:
+    """按时间和 32 MiB 图像预算保留最新帧，至少保留当前结果。"""
+    kept: list[Frame] = []
+    image_ids: set[int] = set()
+    image_bytes = 0
+    for frame in reversed(frames):
+        if current_time - frame.run_time > keep_seconds:
+            continue
+        identity = id(frame.raw_image)
+        size = 0 if identity in image_ids else frame.raw_image.nbytes
+        if kept and image_bytes + size > 32 * 1024 * 1024:
+            break
+        kept.append(frame)
+        image_ids.add(identity)
+        image_bytes += size
+    return list(reversed(kept))
 
 
 def single_batch_output(outputs: Sequence[np.ndarray], expected_rank: int) -> np.ndarray:

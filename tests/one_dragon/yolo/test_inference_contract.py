@@ -100,6 +100,23 @@ def test_classification_history_keeps_recent_and_expires_old_frames():
     assert model.last_run_result.run_time == 100.0
 
 
+@pytest.mark.parametrize('kind', ['classifier', 'detector'])
+def test_recent_history_has_a_pixel_memory_budget(kind):
+    model = (Yolov8Classifier if kind == 'classifier' else Yolov8Detector).__new__(
+        Yolov8Classifier if kind == 'classifier' else Yolov8Detector)
+    model.keep_result_seconds = 2
+    model.run_result_history = []
+    for index in range(60):
+        image = np.zeros((360, 640, 3), dtype=np.uint8)
+        timestamp = 100.0 + index * .01
+        if kind == 'classifier':
+            model.record_result(RunContext(image, timestamp), ClassificationResult(image, 1, timestamp))
+        else:
+            model.record_result(DetectContext(image, timestamp), [])
+    assert sum(item.raw_image.nbytes for item in model.run_result_history) <= 32 * 1024 * 1024
+    assert model.last_run_result.run_time == pytest.approx(100.59)
+
+
 @pytest.mark.parametrize('shape,target', [((10, 20, 3), (40, 40)), ((20, 10, 3), (40, 40)),
                                        ((12, 22, 3), (22, 12)), ((1, 1, 3), (1, 1))])
 def test_preprocessing_preserves_rgb_padding_and_owns_contiguous_float32(shape, target):
