@@ -8,6 +8,7 @@ from threading import Event
 from typing import Any, Protocol
 
 from zzz_od.ai.provider import Cancelled, ProviderError, Reply
+from zzz_od.ai.web_tools import WEB_TOOL_NAMES
 
 
 class Provider(Protocol):
@@ -58,18 +59,36 @@ class Agent:
         seen: dict[str, tuple[str, str, dict[str, Any]]] = {}
         registered = {item['function']['name'] for item in self.tools}
         once: dict[tuple[str, str], dict[str, Any]] = {}
+        web_results: dict[tuple[str, str], dict[str, Any]] = {}
         once_names = {'start_task', 'control_task', 'save_schedule', 'delete_schedule', 'ask_user_question', 'render_ui', 'remember_memory', 'forget_memory'}
         calls = 0
-        for _ in range(8):
+        budget_exhausted = False
+        for request_index in range(8):
             if cancel.is_set():
                 raise Cancelled()
             if round_started is not None:
                 round_started()
-            activity('蕾米埃尔正在想一想…')
-            reply = self.provider.complete(context, self.tools, cancel, delta)
-            calls += len(reply.tools)
-            if len(reply.tools) > 8 or calls > 24:
+            # 第八次请求只收尾；工具预算先耗尽时也预留一次模型总结。
+            summarizing = request_index == 7 or calls >= 24 or budget_exhausted
+            request_context = context
+            if summarizing:
+                activity('正在整理已查到的结果…')
+                request_context = [*context, {'role': 'system', 'content': (
+                    '本轮已到工具或请求预算上限，现在只总结已有资料，不再调用任何工具。'
+                    '请直接回答用户的问题，区分已核实资料、未知和失败；资料不足时明确说明，'
+                    '不要猜测或声称未执行的操作已经完成。'
+                )}]
+            else:
+                activity('蕾米埃尔正在想一想…')
+            reply = self.provider.complete(request_context, [] if summarizing else self.tools, cancel, delta)
+            if cancel.is_set():
+                raise Cancelled()
+            if len(reply.tools) > 8:
                 raise ProviderError('本轮工具调用已达上限，请先整理已有结果，再继续提出需求')
+            # 整批拒绝超额请求，既不部分执行，也不留下缺失的 tool 回复。
+            over_budget = not summarizing and calls + len(reply.tools) > 24
+            if not summarizing and not over_budget:
+                calls += len(reply.tools)
             assistant: dict[str, Any] = {
                 'role': 'assistant', 'content': reply.content or None,
                 'reasoning_content': reply.reasoning,
@@ -89,6 +108,9 @@ class Agent:
                     if previous[:2] != (call.name, call.arguments):
                         raise ProviderError('模型重复使用了不一致的工具编号，本轮已停止')
                     result = previous[2]
+                elif summarizing or over_budget:
+                    result = {'ok': False, 'state': 'not_executed',
+                              'error': '本轮工具预算已达上限，此请求未执行；请总结已有结果'}
                 else:
                     try:
                         arguments = parse_arguments(call.arguments)
@@ -100,6 +122,8 @@ class Agent:
                             result = {'ok': False, 'error': '此工具不在当前允许的列表中，请使用已注册工具'}
                         elif call.name in once_names and identity in once:
                             result = once[identity]
+                        elif call.name in WEB_TOOL_NAMES and identity in web_results:
+                            result = deepcopy(web_results[identity])
                         else:
                             activity('正在核对工具请求…')
                             result = self.execute(call.name, arguments, cancel)
@@ -107,9 +131,14 @@ class Agent:
                                 raise ProviderError('工具没有返回有效结果，本轮已停止')
                             if call.name in once_names:
                                 once[identity] = result
+                            if call.name in WEB_TOOL_NAMES and result.get('ok') is True:
+                                web_results[identity] = deepcopy(result)
                     seen[call.id] = (call.name, call.arguments, result)
                 tool = {'role': 'tool', 'tool_call_id': call.id,
                         'content': json.dumps(result, ensure_ascii=False, allow_nan=False)}
                 context.append(tool)
                 self.generated.append(tool)
+            if summarizing:
+                raise ProviderError('本轮已到上限，模型未遵守只总结的要求；额外工具请求均未执行，请缩小需求后重试')
+            budget_exhausted = over_budget
         raise ProviderError('本轮工具请求次数过多，已停止。请把需求分成更明确的小步骤')

@@ -58,6 +58,74 @@ def provider(controller, replies):
     assert controller.save_settings('v4', 'high', 'offline-test-key')
 
 
+@pytest.mark.parametrize('logged_in', [True, False])
+def test_daily_brief_combines_main_thread_state_and_notes_without_starting(controller, app, logged_in):
+    import json
+    local = {'ok': True, 'account': {'index': 1, 'name': '测试账号'}, 'partial': False,
+             'sections': {'tasks': {'ok': True, 'data': []}, 'history': {'ok': True, 'data': []}}}
+    def read(name, arguments, account):
+        assert QThread.currentThread() == controller.thread()
+        assert (name, arguments, account) == ('get_account_state', {'section': 'daily'}, 1)
+        return local
+    controller.tools.read = Mock(side_effect=read)
+    controller.tools.prepare = Mock()
+    controller.tools.execute = Mock()
+    notes = ({'ok': True, 'energy': {'current': 180, 'maximum': 240}, 'observed_at': '2026-12-10T12:00:00+08:00'}
+             if logged_in else {'ok': False, 'state': 'not_logged_in', 'error': '请扫码登录'})
+    controller._miyoushe_service.query = Mock(return_value=notes)
+    captured = []
+    def answer(cancel, delta):
+        return Reply('根据刚才的账号摘要来安排。')
+    class Fake:
+        def complete(self, messages, tools, cancel, delta):
+            if messages[-1]['role'] == 'user':
+                return Reply('', [ToolCall('daily-brief', 'get_account_state', '{"section":"daily"}')])
+            captured.append(json.loads(messages[-1]['content']))
+            return answer(cancel, delta)
+    controller._provider_factory = lambda *args: Fake()
+    controller.save_settings('v4', 'high', 'offline-test-key')
+    assert controller.send('今天这个号该做什么？')
+    until(app, lambda: not controller.busy)
+    assert captured[0]['sections']['miyoushe']['ok'] is logged_in
+    assert captured[0]['partial'] is (not logged_in)
+    assert captured[0]['sections']['tasks'] == local['sections']['tasks']
+    controller._miyoushe_service.query.assert_called_once()
+    assert controller._miyoushe_service.query.call_args.args[:3] == (1, 'get_miyoushe_notes', {})
+    controller.tools.prepare.assert_not_called()
+    controller.tools.execute.assert_not_called()
+
+
+@pytest.mark.parametrize('action', ['cancel', 'account'])
+def test_daily_brief_discards_late_notes_after_cancel_or_account_change(controller, app, action):
+    entered, released = Event(), Event()
+    controller.tools.read = Mock(return_value={'ok': True, 'partial': False, 'sections': {}})
+    def notes(*args):
+        entered.set()
+        assert released.wait(2)
+        return {'ok': True, 'energy': {'current': 123, 'maximum': 240}}
+    controller._miyoushe_service.query = Mock(side_effect=notes)
+    replies = []
+    class Fake:
+        def complete(self, messages, tools, cancel, delta):
+            replies.append(messages)
+            return Reply('', [ToolCall('daily-late', 'get_account_state', '{"section":"daily"}')])
+    controller._provider_factory = lambda *args: Fake()
+    controller.save_settings('v4', 'high', 'offline-test-key')
+    assert controller.send('今天这个号该做什么？')
+    until(app, entered.is_set)
+    try:
+        if action == 'cancel':
+            controller.cancel()
+        else:
+            controller.ctx.current_instance_idx = 2
+            controller.reload()
+    finally:
+        released.set()
+    until(app, lambda: not controller.busy)
+    assert len(replies) == 1
+    assert not any('123' in str(message.get('content')) for message in controller.messages)
+
+
 def test_no_network_on_construction_and_missing_key_is_actionable(controller):
     assert not controller.busy
     controller._provider_factory = Mock(side_effect=ValueError('请先保存密钥'))

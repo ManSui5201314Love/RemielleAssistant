@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import Future
+from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
@@ -16,6 +17,7 @@ from one_dragon.base.operation.application.application_const import (
 from one_dragon.base.operation.application.application_run_state import (
     ApplicationRunResult,
 )
+from one_dragon.utils.log_utils import log
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
@@ -41,8 +43,8 @@ def _definition(name: str, description: str, properties: dict[str, Any],
 
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
-    _definition('get_account_state', '读取当前账号的本地记录。只需运行概况时选 summary/runtime，查电量选 energy；不传 section 保留完整快照。任务、计划、历史优先使用对应分页查询工具。', {
-        'section': {'type': 'string', 'enum': ['all', 'summary', 'runtime', 'energy']}}, []),
+    _definition('get_account_state', '询问今天当前账号该做什么时优先选 daily，一次读取已启用日常的配置缺项、定时计划、最近执行记录与米游社便笺。运行概况选 summary/runtime，本地估算电量选 energy；不传 section 保留本地完整快照。详细查询使用分页工具。', {
+        'section': {'type': 'string', 'enum': ['all', 'summary', 'runtime', 'energy', 'daily']}}, []),
     _definition('get_run_result', '查询此前 start_task 返回的 request_id 的真实结果；accepted 不等于 completed。', {'request_id': {'type': 'string'}}, ['request_id']),
     _definition('start_task', '为当前账号启动 app_id 对应的任务；one_dragon 表示整套每日流程。按用户的工具授权设置执行，程序互斥忙碌时不会插队。', {'app_id': {'type': 'string'}}, ['app_id']),
     _definition('control_task', '暂停、继续或停止指定 run_id 的当前账号任务。先读取最新运行身份。按用户的工具授权设置执行，不能控制过期或其他账号的运行。', {
@@ -217,6 +219,8 @@ class GameTools:
 
     def snapshot(self, account: int, section: str = 'all') -> dict[str, Any]:
         """任务、电量与计划独立读取，部分不可用时不编造默认成功状态。"""
+        if section == 'daily':
+            return self._daily_context(account)
         name = self._account(account)
         value: dict[str, Any] = {'ok': True, 'account': {'index': account, 'name': name},
                                  'observed_at': datetime.now().astimezone().isoformat(),
@@ -253,6 +257,59 @@ class GameTools:
         if history.error:
             value['history_note'] = '执行报告读取失败，当前显示最后已知记录'
         return value
+
+    def _daily_context(self, account: int) -> dict[str, Any]:
+        """汇总日常所需的本地事实，读取失败只影响对应部分。"""
+        result = self.snapshot(account, 'energy')
+        sections: dict[str, Any] = {}
+        readers = {
+            'tasks': lambda: self._daily_tasks(account),
+            'schedules': lambda: self._schedules(account),
+            'history': lambda: self._query('get_execution_history', {'limit': 10}, account),
+        }
+        for name, read in readers.items():
+            if not self.ctx.ready_for_application and name == 'tasks':
+                sections[name] = {'ok': False, 'error': '任务尚未初始化完成，请稍后查询'}
+                continue
+            try:
+                data = read()
+                if name == 'history':
+                    sections[name] = {'ok': True, 'data': data['items'], 'source': data['source']}
+                    if data.get('warning'):
+                        sections[name]['warning'] = data['warning']
+                else:
+                    sections[name] = {'ok': True, 'data': data[:20], 'total': len(data), 'truncated': len(data) > 20}
+            except (OSError, ValueError, RuntimeError, AttributeError, KeyError, TypeError):
+                log.exception('日常账号摘要读取本地 %s 失败', name)
+                sections[name] = {'ok': False, 'error': '这部分本地记录暂不可用，请查看运行日志'}
+        result.update(sections=sections, partial=any(not part['ok'] or part.get('warning') for part in sections.values()),
+                      record_status_meaning={'0': '待运行', '1': '已完成', '2': '失败', '3': '运行中'},
+                      source='当前账号的本地运行、配置与计划记录')
+        return result
+
+    def _daily_tasks(self, account: int) -> list[dict[str, Any]]:
+        """检查已启用日常的既有前置条件，不创建或启动应用。"""
+        tasks = [item for item in self._applications(account) if item['enabled_in_daily']]
+        for item in tasks[:20]:
+            issues = self.ctx.get_application_issues(item['id'], account, DEFAULT_GROUP_ID)
+            item['preparation'] = {'ok': not issues, 'issues': [asdict(issue) for issue in issues]}
+        return tasks
+
+    @staticmethod
+    def with_daily_notes(local: dict[str, Any], notes: dict[str, Any]) -> dict[str, Any]:
+        """便笺保持接口来源和原查询时间，不替换本地执行结论。"""
+        result = deepcopy(local)
+        fields = {'ok', 'state', 'error', 'source', 'observed_at', 'cached', 'energy', 'engagement',
+                  'scratch_card', 'video_store', 'bounty_commission', 'survey_points', 'weekly_task'}
+        snapshot = {key: deepcopy(value) for key, value in notes.items() if key in fields}
+        if isinstance(notes.get('role'), dict):
+            snapshot['role'] = {key: value for key, value in notes['role'].items()
+                                if key in {'nickname', 'level', 'region_name'}}
+        snapshot.setdefault('ok', False)
+        result['sections']['miyoushe'] = snapshot
+        result['partial'] = bool(result.get('partial') or not snapshot['ok'])
+        result['note'] = '米游社便笺是接口快照，本地记录是自动任务结果；未知与过期数据需要分别说明。'
+        return result
 
     def _next_run(self, task: ScheduleTask) -> str | None:
         moment = self.schedules.service.next_run(task, datetime.now())

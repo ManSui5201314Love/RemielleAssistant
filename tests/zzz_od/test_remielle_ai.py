@@ -356,3 +356,273 @@ def test_agent_queries_fresh_state_after_write_and_bounds_total_calls():
     with pytest.raises(ProviderError, match='上限'):
         agent.run([], Event(), lambda _: None, lambda _: None)
     assert len(executed) == 24 and provider.round == 4
+
+
+@pytest.mark.parametrize('batch_size,tool_rounds', [(1, 7), (8, 3)])
+def test_agent_reserves_tool_free_summary_and_persists_complete_protocol(tmp_path, batch_size, tool_rounds):
+    requests = []
+    executed = []
+    class Provider:
+        def complete(self, messages, tools, cancel, delta):
+            requests.append((list(messages), list(tools)))
+            if tools:
+                return Reply('', [ToolCall(f'{len(requests)}-{i}', 'get_status', '{}')
+                                  for i in range(batch_size)], '保留的工具推理')
+            assert any(message['role'] == 'system' for message in messages)
+            assert json.loads(next(message['content'] for message in reversed(messages)
+                                   if message['role'] == 'tool'))['result'] == '已查到的资料'
+            return Reply('根据已查到的资料，整理如下。', reasoning='保留的收尾推理')
+    agent = Agent(Provider(), lambda *args: executed.append(args) or {'ok': True, 'result': '已查到的资料'},
+                  [{'type': 'function', 'function': {'name': 'get_status'}}])
+    user = {'role': 'user', 'content': '请查询并总结'}
+    answer = agent.run([user], Event(), lambda _: None, lambda _: None)
+    assert answer == '根据已查到的资料，整理如下。'
+    assert len(requests) == tool_rounds + 1 <= 8
+    assert len(executed) == batch_size * tool_rounds <= 24
+    assert requests[-1][1] == []
+    assert not any(message['role'] == 'system' for message in agent.generated)
+    store = ConversationStore(tmp_path)
+    conversation = store.create(1)['id']
+    index = store.append(1, conversation, 'user', user['content'])
+    exchange = [user, *agent.generated]
+    store.complete(1, conversation, index, answer, exchange)
+    assert ConversationStore(tmp_path).context(1, conversation) == exchange
+
+
+def test_agent_refuses_entire_over_budget_batch_and_still_summarizes(tmp_path):
+    sizes = iter([8, 8, 7, 2])
+    requests = []
+    executed = []
+    class Provider:
+        def complete(self, messages, tools, cancel, delta):
+            requests.append(list(tools))
+            if tools:
+                return Reply('', [ToolCall(f'{len(requests)}-{i}', 'get_status', '{}') for i in range(next(sizes))])
+            denied = [json.loads(message['content']) for message in messages[-3:-1]]
+            assert all(result['ok'] is False for result in denied)
+            return Reply('查询已停止，现有结果如下。')
+    agent = Agent(Provider(), lambda *args: executed.append(args) or {'ok': True},
+                  [{'type': 'function', 'function': {'name': 'get_status'}}])
+    user = {'role': 'user', 'content': '请查询并总结'}
+    answer = agent.run([user], Event(), lambda _: None, lambda _: None)
+    assert answer == '查询已停止，现有结果如下。'
+    assert len(executed) == 23 and len(requests) == 5
+    requested = [call['id'] for message in agent.generated for call in message.get('tool_calls', [])]
+    replied = [message['tool_call_id'] for message in agent.generated if message['role'] == 'tool']
+    assert requested == replied
+    store = ConversationStore(tmp_path)
+    conversation = store.create(1)['id']
+    index = store.append(1, conversation, 'user', user['content'])
+    exchange = [user, *agent.generated]
+    store.complete(1, conversation, index, answer, exchange)
+    assert ConversationStore(tmp_path).context(1, conversation) == exchange
+
+
+@pytest.mark.parametrize('last_batch_size', [7, 8])
+def test_agent_budget_boundary_preserves_prior_write_result(last_batch_size):
+    executed = []
+    batches = [[ToolCall(f'{round_no}-{i}', 'get_status', '{}') for i in range(size)]
+               for round_no, size in enumerate([8, 8, last_batch_size], 1)]
+    prior = ToolCall('1-0', 'start_task', '{"app_id":"daily"}')
+    batches[0][0] = prior
+    replies = iter([*[Reply('', batch) for batch in batches],
+                    Reply('', [prior, ToolCall('late', 'get_status', '{}')]), Reply('根据已有结果整理。')])
+    class Provider:
+        def complete(self, *args):
+            return next(replies)
+    agent = Agent(Provider(), lambda name, *args: executed.append(name) or {'ok': True, 'state': 'accepted'},
+                  [{'type': 'function', 'function': {'name': name}} for name in ['start_task', 'get_status']])
+    if last_batch_size == 8:
+        with pytest.raises(ProviderError, match='总结'):
+            agent.run([], Event(), lambda _: None, lambda _: None)
+    else:
+        assert agent.run([], Event(), lambda _: None, lambda _: None) == '根据已有结果整理。'
+    write_results = [json.loads(message['content']) for message in agent.generated
+                     if message.get('tool_call_id') == prior.id]
+    assert write_results == [{'ok': True, 'state': 'accepted'}] * 2
+    assert json.loads(agent.generated[-1]['content'] if last_batch_size == 8
+                      else agent.generated[-2]['content'])['state'] == 'not_executed'
+    assert len(executed) == 16 + last_batch_size and executed.count('start_task') == 1
+
+
+@pytest.mark.parametrize('last_batch_size', [7, 8])
+def test_agent_budget_boundary_rejects_changed_tool_id(last_batch_size):
+    executed = []
+    batches = [[ToolCall(f'{round_no}-{i}', 'get_status', '{}') for i in range(size)]
+               for round_no, size in enumerate([8, 8, last_batch_size], 1)]
+    replies = iter([*[Reply('', batch) for batch in batches],
+                    Reply('', [ToolCall('1-0', 'get_status', '{"changed":true}'),
+                               ToolCall('late', 'get_status', '{}')]), Reply('整理完成。')])
+    class Provider:
+        def complete(self, *args):
+            return next(replies)
+    agent = Agent(Provider(), lambda *args: executed.append(args) or {'ok': True},
+                  [{'type': 'function', 'function': {'name': 'get_status'}}])
+    with pytest.raises(ProviderError, match='不一致的工具编号'):
+        agent.run([], Event(), lambda _: None, lambda _: None)
+    assert len(executed) == 16 + last_batch_size
+
+
+def test_agent_does_not_execute_tools_returned_during_final_summary():
+    executed = []
+    class Provider:
+        def __init__(self):
+            self.requests = 0
+
+        def complete(self, messages, tools, cancel, delta):
+            self.requests += 1
+            if self.requests == 8:
+                assert tools == []
+            return Reply('', [ToolCall(str(self.requests), 'get_status', '{}')])
+    provider = Provider()
+    agent = Agent(provider, lambda *args: executed.append(args) or {'ok': True},
+                  [{'type': 'function', 'function': {'name': 'get_status'}}])
+    with pytest.raises(ProviderError, match='总结|收尾'):
+        agent.run([], Event(), lambda _: None, lambda _: None)
+    assert provider.requests == 8 and len(executed) == 7
+    assert agent.generated[-1]['role'] == 'tool'
+    assert json.loads(agent.generated[-1]['content'])['ok'] is False
+
+
+@pytest.mark.parametrize('name,first,second', [
+    ('web_search', '{"query":"官方公告","count":2}', '{ "count": 2, "query": "官方公告" }'),
+    ('read_web_page', '{"url":"https://example.com","start_line":0}', '{ "start_line":0, "url":"https://example.com" }'),
+])
+def test_agent_reuses_successful_web_results_with_new_ids_and_keeps_each_tool_reply(name, first, second):
+    executed = []
+    replies = iter([Reply('', [ToolCall('first', name, first), ToolCall('second', name, second)]), Reply('已整理。')])
+    class Provider:
+        def complete(self, *args):
+            return next(replies)
+    agent = Agent(Provider(), lambda *args: executed.append(args) or {'ok': True, 'content': '原始网页资料'},
+                  [{'type': 'function', 'function': {'name': name}}])
+    assert agent.run([], Event(), lambda _: None, lambda _: None) == '已整理。'
+    assert len(executed) == 1
+    tools = [message for message in agent.generated if message['role'] == 'tool']
+    assert [message['tool_call_id'] for message in tools] == ['first', 'second']
+    assert tools[0]['content'] == tools[1]['content']
+
+
+@pytest.mark.parametrize('name', ['web_search', 'read_web_page'])
+def test_agent_retries_failed_web_result_but_reuses_later_success(name):
+    executed = []
+    replies = iter([Reply('', [ToolCall(str(i), name, '{}') for i in range(3)]), Reply('重查后成功。')])
+    class Provider:
+        def complete(self, *args):
+            return next(replies)
+    def execute(*args):
+        executed.append(args)
+        return {'ok': len(executed) > 1, 'content': '第二次成功' if len(executed) > 1 else '暂时不可用'}
+    agent = Agent(Provider(), execute, [{'type': 'function', 'function': {'name': name}}])
+    assert agent.run([], Event(), lambda _: None, lambda _: None) == '重查后成功。'
+    assert len(executed) == 2
+    results = [json.loads(message['content']) for message in agent.generated if message['role'] == 'tool']
+    assert [result['ok'] for result in results] == [False, True, True]
+
+
+def test_agent_web_cache_is_scoped_to_one_run_and_different_arguments_remain_fresh():
+    executed = []
+    replies = iter([Reply('', [ToolCall(str(i), 'web_search', json.dumps({'query': query}))
+                              for i, query in enumerate(['甲', '乙', '甲'])]), Reply('完成。')] * 2)
+    class Provider:
+        def complete(self, *args):
+            return next(replies)
+    agent = Agent(Provider(), lambda name, arguments, cancel: executed.append(arguments['query']) or {'ok': True},
+                  [{'type': 'function', 'function': {'name': 'web_search'}}])
+    for _ in range(2):
+        assert agent.run([], Event(), lambda _: None, lambda _: None) == '完成。'
+    assert executed == ['甲', '乙', '甲', '乙']
+
+
+@pytest.mark.parametrize('name', ['get_account_state', 'query_tasks', 'search_memories'])
+def test_agent_does_not_cache_dynamic_reads_with_new_ids(name):
+    executed = []
+    replies = iter([Reply('', [ToolCall(str(i), name, '{}') for i in range(2)]), Reply('状态已更新。')])
+    class Provider:
+        def complete(self, *args):
+            return next(replies)
+    agent = Agent(Provider(), lambda *args: executed.append(args) or {'ok': True, 'revision': len(executed)},
+                  [{'type': 'function', 'function': {'name': name}}])
+    assert agent.run([], Event(), lambda _: None, lambda _: None) == '状态已更新。'
+    assert len(executed) == 2
+
+
+def test_agent_cancellation_prevents_reusing_cached_web_result():
+    cancelled = Event()
+    executed = []
+    class Provider:
+        def __init__(self):
+            self.requests = 0
+
+        def complete(self, *args):
+            self.requests += 1
+            if self.requests == 2:
+                cancelled.set()
+            return Reply('', [ToolCall(str(self.requests), 'web_search', '{"query":"公告"}')])
+    agent = Agent(Provider(), lambda *args: executed.append(args) or {'ok': True},
+                  [{'type': 'function', 'function': {'name': 'web_search'}}])
+    with pytest.raises(Cancelled):
+        agent.run([], cancelled, lambda _: None, lambda _: None)
+    assert len(executed) == 1
+
+
+def test_agent_cached_web_requests_still_consume_tool_budget():
+    executed = []
+    class Provider:
+        def __init__(self):
+            self.requests = 0
+
+        def complete(self, messages, tools, cancel, delta):
+            self.requests += 1
+            if not tools:
+                return Reply('相同搜索已有结果，不再重复请求。')
+            return Reply('', [ToolCall(f'{self.requests}-{i}', 'web_search', '{"query":"公告"}') for i in range(8)])
+    provider = Provider()
+    agent = Agent(provider, lambda *args: executed.append(args) or {'ok': True},
+                  [{'type': 'function', 'function': {'name': 'web_search'}}])
+    assert agent.run([], Event(), lambda _: None, lambda _: None) == '相同搜索已有结果，不再重复请求。'
+    assert len(executed) == 1 and provider.requests == 4
+    assert sum(message['role'] == 'tool' for message in agent.generated) == 24
+
+
+def test_agent_final_summary_disables_tools_in_real_provider_http_payload():
+    bodies = []
+    def post(url, **kwargs):
+        body = kwargs['json']
+        bodies.append(body)
+        if len(bodies) < 8:
+            return Response([
+                chunk({'tool_calls': [{'index': 0, 'id': f'call-{len(bodies)}', 'type': 'function',
+                                       'function': {'name': 'get_status', 'arguments': '{}'}}]}),
+                chunk(finish='tool_calls'), b'[DONE]',
+            ])
+        return Response([chunk({'content': '仅据已有结果总结。'}), chunk(finish='stop'), b'[DONE]'])
+    agent = Agent(DeepSeekProvider('offline-key', 'v4', 'high', post=post), lambda *args: {'ok': True},
+                  [{'type': 'function', 'function': {'name': 'get_status'}}])
+    assert agent.run([], Event(), lambda _: None, lambda _: None) == '仅据已有结果总结。'
+    assert len(bodies) == 8
+    assert all('tools' in body for body in bodies[:7])
+    assert 'tools' not in bodies[-1]
+    assert bodies[-1]['messages'][-1]['role'] == 'system'
+
+
+def test_agent_cancellation_after_tool_budget_prevents_summary_request():
+    cancelled = Event()
+    executed = []
+    class Provider:
+        def __init__(self):
+            self.requests = 0
+
+        def complete(self, *args):
+            self.requests += 1
+            return Reply('', [ToolCall(f'{self.requests}-{i}', 'get_status', '{}') for i in range(8)])
+    def execute(*args):
+        executed.append(args)
+        if len(executed) == 24:
+            cancelled.set()
+        return {'ok': True}
+    provider = Provider()
+    agent = Agent(provider, execute, [{'type': 'function', 'function': {'name': 'get_status'}}])
+    with pytest.raises(Cancelled):
+        agent.run([], cancelled, lambda _: None, lambda _: None)
+    assert provider.requests == 3 and len(executed) == 24

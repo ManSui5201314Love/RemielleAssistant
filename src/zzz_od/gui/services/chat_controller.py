@@ -516,6 +516,22 @@ class ChatController(QObject):
                 return result
 
             def execute_tool(name: str, arguments: dict[str, Any], cancel: Event) -> dict[str, Any]:
+                if name == 'get_account_state' and arguments.get('section') == 'daily':
+                    local = self._invoke(turn, name, arguments)
+                    if not local.get('ok'):
+                        return local
+                    if not self._active(turn):
+                        raise Cancelled()
+                    self._emit(self._progress, turn, '正在合并今日账号安排与米游社便笺…')
+                    notes = self._miyoushe_service.query(turn.account, 'get_miyoushe_notes', {}, cancel)
+                    if not self._active(turn):
+                        raise Cancelled()
+                    self._emit(self._miyoushe_changed, turn.account)
+                    result = self.tools.with_daily_notes(local, notes)
+                    datasets = self._with_ui_datasets(turn, 'get_miyoushe_notes', notes).get('ui_datasets')
+                    if datasets:
+                        result['ui_datasets'] = datasets
+                    return result
                 if name in MIYOUSHE_TOOL_NAMES:
                     self._emit(self._progress, turn, {
                         'get_miyoushe_notes': '正在查询米游社便笺…',

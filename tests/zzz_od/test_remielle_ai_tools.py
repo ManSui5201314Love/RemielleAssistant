@@ -7,6 +7,9 @@ from unittest.mock import Mock
 import pytest
 
 from one_dragon.base.config.schedule_config import ScheduleTask
+from one_dragon.base.operation.application.application_preparation import (
+    ApplicationIssue,
+)
 from one_dragon.base.operation.application.application_run_state import (
     ApplicationRunResult,
     RunFinishReason,
@@ -43,6 +46,65 @@ def test_read_snapshot_is_allowlisted_and_estimate_is_not_live(tools):
     assert '估算' in value['energy']['source']
     assert 'never-expose-me' not in str(value)
     assert len(value['applications']) == 2
+
+
+def test_daily_context_uses_enabled_tasks_and_shared_preparation(tools):
+    tools.ctx.app_group_manager.get_one_dragon_group_config = lambda account: SimpleNamespace(
+        app_list=[SimpleNamespace(app_id='daily', enabled=True)])
+    tools.ctx.get_application_issues = Mock(return_value=[ApplicationIssue('missing_plan', '请添加计划', 'daily')])
+    result = tools.read('get_account_state', {'section': 'daily'}, 1)
+    task = result['sections']['tasks']['data'][0]
+    assert task['id'] == 'daily' and task['preparation']['ok'] is False
+    assert task['preparation']['issues'][0]['message'] == '请添加计划'
+    tools.ctx.get_application_issues.assert_called_once_with('daily', 1, 'one_dragon')
+    assert result['sections']['history']['data'] == []
+    assert result['record_status_meaning']['1'] == '已完成'
+    assert 'never-expose-me' not in str(result)
+    tools.ctx.run_context.submit_application.assert_not_called()
+
+
+def test_daily_context_keeps_other_sections_when_history_fails(tools):
+    tools.ctx.execution_history.snapshot = Mock(side_effect=OSError('private path'))
+    result = tools.read('get_account_state', {'section': 'daily'}, 1)
+    assert result['ok'] and result['partial']
+    assert result['sections']['history']['ok'] is False
+    assert result['sections']['tasks']['ok'] and result['sections']['schedules']['ok']
+    assert 'private path' not in str(result)
+
+
+def test_daily_summary_keeps_missing_notes_unknown_and_does_not_mutate_sources(tools):
+    local = tools.read('get_account_state', {'section': 'daily'}, 1)
+    result = tools.with_daily_notes(local, {'ok': False, 'state': 'not_logged_in', 'error': '请扫码'})
+    assert result['ok'] and result['partial']
+    assert result['sections']['miyoushe']['ok'] is False
+    assert 'energy' not in result['sections']['miyoushe']
+    assert 'miyoushe' not in local['sections']
+
+
+def test_daily_summary_filters_notes_and_retains_timestamp_and_unknown_values(tools):
+    local = tools.read('get_account_state', {'section': 'daily'}, 1)
+    notes = {'ok': True, 'cached': True, 'source': '米游社便笺', 'observed_at': '2026-12-10T12:00:00+08:00',
+             'energy': {'current': 180, 'maximum': 240}, 'scratch_card': 'unknown',
+             'role': {'nickname': '柚子控', 'level': 60, 'uid': 'private-uid'}, 'cookie': 'never-expose-me'}
+    result = tools.with_daily_notes(local, notes)
+    snapshot = result['sections']['miyoushe']
+    assert snapshot['observed_at'] == notes['observed_at'] and snapshot['cached'] is True
+    assert snapshot['scratch_card'] == 'unknown' and snapshot['energy']['current'] == 180
+    assert snapshot['role']['nickname'] == '柚子控'
+    assert 'never-expose-me' not in str(result) and 'private-uid' not in str(result)
+    notes['energy']['current'] = 0
+    assert snapshot['energy']['current'] == 180
+
+
+def test_daily_context_rejects_another_account_and_keeps_config_failures_explicit(tools):
+    tools.ctx.current_instance_idx = 2
+    with pytest.raises(ValueError, match='账号'):
+        tools.read('get_account_state', {'section': 'daily'}, 1)
+    tools.ctx.current_instance_idx = 1
+    tools.ctx.app_group_manager.get_one_dragon_group_config = Mock(side_effect=ValueError('坏配置'))
+    result = tools.read('get_account_state', {'section': 'daily'}, 1)
+    assert result['sections']['tasks']['ok'] is False and result['partial']
+    assert result['sections']['history']['ok']
 
 
 @pytest.mark.parametrize('name,args', [
