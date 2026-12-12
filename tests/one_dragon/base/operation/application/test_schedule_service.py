@@ -198,6 +198,51 @@ def test_configuration_skip_is_recorded_and_next_queued_task_continues(tmp_path:
     assert h.started == ['first', 'second']
 
 
+@pytest.mark.parametrize('success', [None, False])
+def test_real_completed_wrapper_cannot_hide_unconfirmed_business_result(tmp_path: Path, success: bool | None) -> None:
+    from one_dragon.base.operation.application.application_run_state import (
+        ApplicationRunResult,
+        RunFinishReason,
+    )
+    from one_dragon.base.operation.operation_base import OperationResult
+
+    h = Harness(tmp_path / 'schedule.yml', [task('first'), task('second')])
+    h.service.run_now('first')
+    h.service.run_now('second')
+    operation = OperationResult(success) if success is not None else None
+    h.futures[0].set_result(ApplicationRunResult(
+        RunFinishReason.COMPLETED, 'one_dragon', 1, 'one_dragon', operation_result=operation))
+    h.service.tick()
+    first = ScheduleConfig(h.config.file_path).get_task('first')
+    assert first.last_status == 'failed' and '已完成' not in first.last_message
+    assert h.started == ['first', 'second']
+
+
+@pytest.mark.parametrize('states, expected', [
+    (['disabled', 'skipped'], 'skipped'), (['disabled'], 'skipped'),
+    (['skipped', 'succeeded'], 'partial'), (['blocked', 'succeeded'], 'partial'),
+    (['failed', 'succeeded'], 'failed'), (['succeeded', 'disabled'], 'completed'),
+])
+def test_schedule_status_reflects_children(tmp_path: Path, states: list[str], expected: str) -> None:
+    from one_dragon.base.operation.application.application_run_state import (
+        ApplicationRunResult,
+        RunFinishReason,
+        TaskOutcome,
+    )
+    from one_dragon.base.operation.operation_base import OperationResult
+
+    h = Harness(tmp_path / 'schedule.yml', [task()])
+    h.service.run_now('daily')
+    result = ApplicationRunResult(
+        RunFinishReason.COMPLETED, 'one_dragon', 1, 'one_dragon', operation_result=OperationResult(True),
+        task_results=tuple(TaskOutcome(str(i), 1, 'one_dragon', state, '') for i, state in enumerate(states)))
+    h.futures[0].set_result(result)
+    h.service.tick()
+    assert result.outcome == expected
+    assert result.finish_reason == RunFinishReason.COMPLETED
+    assert h.config.get_task('daily').last_status == expected
+
+
 def test_future_exception_and_cancellation_are_recorded(tmp_path: Path) -> None:
     h = Harness(tmp_path / "schedule.yml", [task()])
     h.service.run_now("daily")

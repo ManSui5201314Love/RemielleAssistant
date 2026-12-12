@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -30,6 +31,31 @@ class RunPhase(StrEnum):
     FINALIZING = 'FINALIZING'
 
 
+@dataclass(frozen=True, slots=True)
+class TaskOutcome:
+    """本次执行中一个子任务的最终快照，不持有上下文、配置或截图。"""
+
+    app_id: str
+    instance_idx: int
+    group_id: str
+    state: str
+    status: str
+
+
+def summarize_outcome(state: str, task_states: Iterable[str], *, nested_skips: bool = False) -> str:
+    """保留原始结束原因，单独判断用户交给程序的任务实际做了多少。"""
+    if state != 'completed':
+        return state
+    states = set(task_states)
+    if states - {'succeeded', 'disabled', 'skipped', 'blocked'}:
+        return 'failed'
+    if states and 'succeeded' not in states:
+        return 'skipped'
+    if nested_skips or states & {'skipped', 'blocked'}:
+        return 'partial'
+    return 'completed'
+
+
 @dataclass(slots=True)
 class ApplicationRunResult:
     """某次运行的独立结果，后续运行不会替换其执行结果。"""
@@ -42,6 +68,21 @@ class ApplicationRunResult:
     report_id: str | None = None
     run_id: str = ''
     operation_result: OperationResult | None = None
+    task_results: tuple[TaskOutcome, ...] = ()
+
+    @property
+    def outcome(self) -> str:
+        """供计划、对话和界面共用，执行结束本身不能证明业务成功。"""
+        operation = self.operation_result
+        data = operation.data if operation is not None and isinstance(operation.data, dict) else {}
+        if self.finish_reason == RunFinishReason.NOT_STARTED and data.get('configuration_skipped') is True:
+            return 'skipped'
+        if self.finish_reason == RunFinishReason.COMPLETED and (operation is None or operation.success is not True):
+            return 'failed'
+        return summarize_outcome(
+            self.finish_reason.value.lower(), (item.state for item in self.task_results),
+            nested_skips=bool(data.get('skipped_apps') or data.get('skipped_instances')),
+        )
 
 
 @dataclass(slots=True)

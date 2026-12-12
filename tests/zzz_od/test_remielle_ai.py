@@ -104,6 +104,34 @@ def test_cancelled_stream_is_closed():
     assert response.closed
 
 
+def test_conversation_list_only_loads_changed_files_and_never_reuses_other_accounts(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    store = ConversationStore(tmp_path)
+    first, second = store.create(1)['id'], store.create(1)['id']
+    store.append(1, first, 'user', '先看看账号')
+    store.append(1, second, 'user', '这次看任务')
+    store.create(2)
+    initial = store.list(1)
+    initial[0]['title'] = '被调用方改过'
+    load = Mock(wraps=store.load)
+    monkeypatch.setattr(store, 'load', load)
+    assert {row['title'] for row in store.list(1)} == {'先看看账号', '这次看任务'}
+    load.assert_not_called()
+    other = ConversationStore(tmp_path)
+    other.append(1, first, 'user', '在另一窗口继续')
+    store.list(1)
+    load.assert_called_once_with(1, first)
+    other.delete(1, second)
+    assert [row['id'] for row in store.list(1)] == [first]
+    path = store._path(1, first)
+    path.write_text('{invalid', encoding='utf-8')
+    assert '无法读取' in store.list(1)[0]['title']
+    assert store.list(2)[0]['title'] == '新的对话'
+    store.delete_account(1)
+    assert store.list(1) == []
+
+
 def test_history_is_account_scoped_and_deleted_and_not_replayed_on_failure(tmp_path):
     store = ConversationStore(tmp_path)
     chat = store.create(1)

@@ -129,7 +129,7 @@ class ScheduleController(QObject):
         now = datetime.now().replace(second=0, microsecond=0)
         run_context = self.ctx.run_context
         fingerprint = (
-            repr(self.service.tasks), self.service.pending_count,
+            self.service.config, self.service.config.change_count, self.service.pending_count,
             self.service.running_task_id, self.error_message, now,
             self.ctx.ready_for_application, run_context.is_busy,
             run_context.run_status_text,
@@ -223,17 +223,21 @@ class ScheduleController(QObject):
         return self._invoke('重新加载定时配置失败', replace, False)
 
     def overview_summary(self) -> dict[str, Any]:
-        """返回概览页面需要的最近计划和等待数量。"""
+        """按当前账号显示下次计划，计划管理页依旧展示全部账号。"""
         now = datetime.now()
+        account = getattr(self.ctx, 'current_instance_idx', None)
         next_at: datetime | None = None
         next_name = ''
         enabled_count = 0
         for task in self.service.tasks:
+            if account is not None and task.instance_idx != account:
+                continue
             enabled_count += int(task.enabled)
             at = self.service.next_run(task, now)
             if at is not None and (next_at is None or at < next_at):
                 next_at, next_name = at, task.name
-        return {'next_run': next_at, 'next_name': next_name, 'enabled_count': enabled_count, 'pending_count': self.service.pending_count}
+        pending = self.service.pending_for(account) if account is not None else self.service.pending_count
+        return {'next_run': next_at, 'next_name': next_name, 'enabled_count': enabled_count, 'pending_count': pending}
 
     def shutdown(self) -> None:
         """关闭定时器和事件监听，撤销队列并停止当前运行。"""

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from concurrent.futures import Future
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
@@ -14,10 +15,15 @@ from one_dragon.base.operation.application.application_const import (
     DEFAULT_GROUP_ID,
     ONE_DRAGON_APP_ID,
 )
+from one_dragon.base.operation.application.application_preparation import (
+    ApplicationIssue,
+)
 from one_dragon.base.operation.application.application_run_state import (
     ApplicationRunResult,
+    summarize_outcome,
 )
 from one_dragon.utils.log_utils import log
+from zzz_od.ai.task_receipt import MAX_ROWS, PHASES, TASK_STATES, safe_reason
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
@@ -67,12 +73,21 @@ TOOL_DEFINITIONS.extend([
         'query': {'type': 'string'}, 'app_id': {'type': 'string'}, **_PAGING}, []),
     _definition('list_schedules', '分页查看当前账号定时计划、启用状态、忙碌策略与下次时间。可按名称搜索或用 id 精确查计划；其他账号的计划不可见。', {
         'query': {'type': 'string'}, 'id': {'type': 'string'}, **_PAGING}, []),
-    _definition('get_execution_history', '分页查询当前账号真实执行报告，按 app_id 或结果筛选；失败时核对 status，不把本地旧记录当作当前运行状态。', {
+    _definition('get_execution_history', '分页查询当前账号的运行报告。state 是运行结束原因，outcome 和 counts 表示逐项完成情况。用 report_id 指定一份报告，分页读取其中的任务名称、状态与原因。', {
         'app_id': {'type': 'string'},
+        'report_id': {'type': 'string'},
         'state': {'type': 'string', 'enum': ['running', 'completed', 'failed', 'stopped', 'not_started', 'interrupted']},
         **_PAGING}, []),
 ])
 READ_TOOL_NAMES: frozenset[str] = frozenset({'get_account_state', 'get_run_result', 'list_tasks', 'list_schedules', 'get_execution_history'})
+
+
+@dataclass(frozen=True, slots=True)
+class StartCheck:
+    """只保留用户确认的任务顺序和允许跳过的缺项。"""
+
+    enabled: tuple[str, ...]
+    skipped: tuple[ApplicationIssue, ...] = ()
 
 
 @dataclass(slots=True)
@@ -86,6 +101,7 @@ class ToolRequest:
     details: str
     guard: Any = None
     task: ScheduleTask | None = None
+    start_check: StartCheck | None = None
 
 
 class GameTools:
@@ -111,7 +127,7 @@ class GameTools:
             raise ValueError('应用尚未初始化完成，请稍后重试')
         if not run.is_app_registered(app_id) or (app_id != ONE_DRAGON_APP_ID and not run.is_app_standalone_available(app_id)):
             raise ValueError('任务不存在或不能单独运行，请重新读取可用任务')
-        return run.get_application_name(app_id)
+        return self._name(app_id)
 
     @staticmethod
     def validate(name: str, arguments: dict[str, Any]) -> None:
@@ -146,25 +162,79 @@ class GameTools:
             return self._query(name, arguments, account)
         if name != 'get_run_result':
             raise ValueError('写操作必须先经过确认')
-        entry = self._runs.get(arguments['request_id'])
+        return self.run_result(arguments['request_id'], account)
+
+    def forget_account(self, account: int) -> None:
+        """删除账号后即使编号复用，也不能查询原来的运行请求。"""
+        self._runs = {key: entry for key, entry in self._runs.items() if entry[0] != account}
+
+    def run_future(self, request_id: str, account: int) -> Future[ApplicationRunResult] | None:
+        entry = self._runs.get(request_id)
+        return entry[1] if entry and entry[0] == account else None
+
+    def _name(self, app_id: str) -> str:
+        if app_id == ONE_DRAGON_APP_ID:
+            return '每日任务'
+        run = self.ctx.run_context
+        if not self.ctx.ready_for_application or not run.is_app_registered(app_id):
+            return '未知任务'
+        return (run.get_application_name(app_id) or '未知任务')[:100]
+
+    def _task_row(self, row: dict[str, Any]) -> dict[str, str]:
+        app_id = row['app_id']
+        return {'app_id': app_id, 'name': self._name(app_id), 'state': row['state'],
+                'status': safe_reason(row.get('status'))}
+
+    def run_result(self, request_id: str, account: int) -> dict[str, Any]:
+        """模型查询和已受理的本地回执共用同一个 Future，不观察其他运行。"""
+        entry = self._runs.get(request_id)
         if entry is None or entry[0] != account:
             return {'ok': False, 'error': '当前账号没有这个任务请求；可读取当前状态和执行历史'}
         future = entry[1]
         if not future.done():
-            return {'ok': True, 'state': 'running', 'message': '任务仍在执行，尚无最终结果'}
+            live = getattr(self.ctx.run_context, 'submission_progress', None)
+            progress = live(future) if callable(live) else None
+            value: dict[str, Any] = {'ok': True, 'state': 'running', 'message': '任务尚无最终结果'}
+            if progress and progress.get('instance_idx') == account and progress.get('phase') in PHASES:
+                rows = [row for row in progress['tasks'] if row['instance_idx'] == account and row['state'] in TASK_STATES]
+                value.update(phase=progress['phase'], report_id=progress.get('report_id'),
+                             run_id=progress.get('run_id'), tasks=[self._task_row(row) for row in rows[:MAX_ROWS]],
+                             total=len(rows))
+            return value
         if future.cancelled():
             return {'ok': True, 'state': 'cancelled'}
         try:
             result = future.result()
         except Exception:
-            return {'ok': False, 'state': 'failed', 'message': '执行线程发生异常，请查看运行日志'}
-        operation = result.operation_result
-        success = result.finish_reason.value == 'COMPLETED' and operation is not None and operation.success
-        state = result.finish_reason.value.lower()
-        if state == 'completed' and not success:
-            state = 'failed'
-        return {'ok': True, 'state': state,
-                'success': success, 'run_id': result.run_id, 'report_id': result.report_id}
+            log.error('对话提交的任务线程异常，请检查运行日志')
+            return {'ok': False, 'state': 'failed', 'error': '执行线程发生异常，请查看运行日志'}
+        if not isinstance(result, ApplicationRunResult) or result.instance_idx != account:
+            return {'ok': False, 'state': 'unknown', 'error': '无法核对原任务的账号和结果，请查看运行报告'}
+        rows = [row for row in result.task_results if row.instance_idx == account]
+        status = result.status or (result.operation_result.status if result.operation_result is not None else '')
+        status = safe_reason(status) if len(rows) == len(result.task_results) else ''
+        return {'ok': True, 'state': result.outcome, 'success': result.outcome == 'completed',
+                'run_id': result.run_id, 'report_id': result.report_id, 'status': status,
+                'tasks': [self._task_row(asdict(row)) for row in rows[:MAX_ROWS]],
+                'total': len(rows), 'truncated': len(rows) > MAX_ROWS}
+
+    def restore_result(self, request_id: str, account: int, report_id: str) -> dict[str, Any]:
+        """仅供原账号的历史消息恢复，绝不根据相似名称或时间猜测是哪一次任务。"""
+        future = self.run_future(request_id, account)
+        if future is not None and future.done():
+            return self.run_result(request_id, account)
+        if report_id:
+            history = getattr(self.ctx, 'execution_history', None)
+            if history is not None:
+                for report in history.cached_snapshot():
+                    if report['id'] != report_id or report['instance_idx'] != account or report['state'] == 'running':
+                        continue
+                    owned = [row for row in report['tasks'] if row['instance_idx'] == account]
+                    return {'state': summarize_outcome(report['state'], (row['state'] for row in owned)),
+                            'tasks': [self._task_row(row) for row in owned[:MAX_ROWS]], 'total': len(owned),
+                            'status': safe_reason(report['status']) if len(owned) == len(report['tasks']) else '',
+                            'report_id': report_id}
+        return {'state': 'unknown', 'status': '没有收到最终结果，请在运行报告中核对', 'report_id': report_id}
 
     def _applications(self, account: int) -> list[dict[str, Any]]:
         """只暴露可独立运行的任务及有限记录，不读取整份配置。"""
@@ -176,7 +246,7 @@ class GameTools:
         values = []
         for app_id in dict.fromkeys([ONE_DRAGON_APP_ID, *run.standalone_apps]):
             record = run.get_run_record(app_id, account)
-            values.append({'id': app_id, 'name': run.get_application_name(app_id),
+            values.append({'id': app_id, 'name': self._name(app_id),
                            'enabled_in_daily': enabled.get(app_id, False),
                            'record_status': record.run_status_under_now if record else None,
                            'last_run_at': record.run_time_float if record else None})
@@ -184,10 +254,41 @@ class GameTools:
 
     def _schedules(self, account: int) -> list[dict[str, Any]]:
         """计划以当前账号为边界，编辑前可精确读取策略与时间。"""
-        return [{**{key: asdict(task)[key] for key in ('id', 'name', 'app_id', 'enabled', 'repeat', 'time',
-                                                       'weekdays', 'date', 'last_status', 'busy_policy')},
+        return [{**{key: deepcopy(getattr(task, key)) for key in ('id', 'name', 'app_id', 'enabled', 'repeat', 'time',
+                                                                 'weekdays', 'date', 'last_status', 'busy_policy')},
                  'next_run': self._next_run(task)}
                 for task in self.schedules.service.tasks if task.instance_idx == account]
+
+    def _history(self, arguments: dict[str, Any], account: int,
+                 value: dict[str, Any]) -> list[dict[str, Any]]:
+        """报告列表给出实际计数，指定报告时按页返回该账号的子任务。"""
+        requested = arguments.get('report_id')
+        if requested and ('state' in arguments or 'app_id' in arguments):
+            raise ValueError('按报告编号查询明细时请只传 report_id 和分页参数')
+        history = self.ctx.execution_history
+        reports = history.snapshot()
+        if history.error:
+            value['warning'] = '报告暂时无法刷新，返回的是最后已知记录'
+        items = []
+        for report in reports:
+            if report.get('instance_idx') != account or (requested and report['id'] != requested):
+                continue
+            if any(report.get(key) != arguments[key] for key in ('app_id', 'state') if key in arguments):
+                continue
+            tasks = report.get('tasks', [])
+            owned = [row for row in tasks if row.get('instance_idx') == account]
+            counts = Counter(row['state'] for row in owned)
+            item = {key: report.get(key) for key in ('id', 'app_id', 'state', 'started_at', 'finished_at')}
+            item.update(name=self._name(report['app_id']), counts=dict(counts),
+                        outcome=summarize_outcome(report['state'], counts),
+                        status=safe_reason(report.get('status')) if len(owned) == len(tasks) else '')
+            if requested:
+                value.update(report=item, kind='tasks')
+                return owned
+            items.append(item)
+        if requested:
+            value.update(ok=False, error='当前账号找不到这份报告，可能已超出保留范围')
+        return items
 
     def _query(self, name: str, arguments: dict[str, Any], account: int) -> dict[str, Any]:
         """先按账号及条件筛选，再分页；空列表是有效结果，读取失败由调用层明确报告。"""
@@ -204,16 +305,15 @@ class GameTools:
             if 'id' in arguments:
                 items = [item for item in items if item['id'] == arguments['id']]
         else:
-            items = [{key: item.get(key) for key in ('id', 'app_id', 'state', 'status', 'started_at', 'finished_at')}
-                     for item in self.ctx.execution_history.snapshot() if item.get('instance_idx') == account
-                     and all(item.get(key) == arguments[key] for key in ('app_id', 'state') if key in arguments)]
-            if self.ctx.execution_history.error:
-                value['warning'] = '报告暂时无法刷新，返回的是最后已知记录'
+            items = self._history(arguments, account, value)
         if 'query' in arguments:
             query = arguments['query'].casefold()
             items = [item for item in items if query in f'{item["id"]} {item["name"]}'.casefold()]
         start, limit = arguments.get('offset', 0), arguments.get('limit', 10)
-        value.update(items=items[start:start + limit], total=len(items),
+        page = items[start:start + limit]
+        if value.get('kind') == 'tasks':
+            page = [self._task_row(row) for row in page]
+        value.update(items=page, total=len(items),
                      next_offset=start + limit if start + limit < len(items) else None)
         return value
 
@@ -250,12 +350,10 @@ class GameTools:
             value['schedule_note'] = '电脑本地时间；电脑和应用需要保持运行'
         except Exception:
             value['schedules_error'] = '定时计划暂不可用，请在定时计划页面检查'
-        history = self.ctx.execution_history
-        reports = history.snapshot()
-        value['recent_runs'] = [{key: item.get(key) for key in ('id', 'app_id', 'state', 'started_at', 'finished_at')}
-                                for item in reports if item.get('instance_idx') == account][:10]
-        if history.error:
-            value['history_note'] = '执行报告读取失败，当前显示最后已知记录'
+        history = self._query('get_execution_history', {'limit': 10}, account)
+        value['recent_runs'] = history['items']
+        if history.get('warning'):
+            value['history_note'] = history['warning']
         return value
 
     def _daily_context(self, account: int) -> dict[str, Any]:
@@ -292,7 +390,8 @@ class GameTools:
         tasks = [item for item in self._applications(account) if item['enabled_in_daily']]
         for item in tasks[:20]:
             issues = self.ctx.get_application_issues(item['id'], account, DEFAULT_GROUP_ID)
-            item['preparation'] = {'ok': not issues, 'issues': [asdict(issue) for issue in issues]}
+            item['preparation'] = {'ok': not issues, 'issues': [
+                {**asdict(issue), 'message': self._issue_text(issue)} for issue in issues]}
         return tasks
 
     @staticmethod
@@ -315,19 +414,54 @@ class GameTools:
         moment = self.schedules.service.next_run(task, datetime.now())
         return moment.isoformat() if moment else None
 
+    @staticmethod
+    def _issue_text(issue: ApplicationIssue) -> str:
+        if issue.code == 'config_error':
+            return '配置读取失败，请检查当前账号的任务设置'
+        return safe_reason(issue.message)
+
+    def _check_start(self, app_id: str, account: int) -> StartCheck:
+        """复用执行入口的检查，不把无法读取的配置当成可跳过的缺项。"""
+        run = self.ctx.run_context
+        issues = run.get_application_issues(app_id, account, DEFAULT_GROUP_ID)
+        if issues:
+            raise ValueError(f'{self._name(app_id)}未启动。{self._issue_text(issues[0])}')
+        if app_id != ONE_DRAGON_APP_ID:
+            return StartCheck((app_id,))
+        group = self.ctx.app_group_manager.get_one_dragon_group_config(account)
+        enabled = tuple(task.app_id for task in group.app_list if task.enabled)
+        if not enabled:
+            raise ValueError('还没有启用每日任务，请先在任务页选择要运行的项目')
+        skipped = tuple(run.get_group_issues(account, DEFAULT_GROUP_ID))
+        blocked = next((issue for issue in skipped if not issue.can_skip_task), None)
+        if blocked:
+            raise ValueError(f'{self._name(blocked.app_id)}未通过检查。{self._issue_text(blocked)}')
+        if not set(enabled).difference(issue.app_id for issue in skipped):
+            raise ValueError(f'已启用的任务都缺少配置。{self._name(skipped[0].app_id)} · {self._issue_text(skipped[0])}')
+        return StartCheck(enabled, skipped)
+
     def prepare(self, name: str, arguments: dict[str, Any], account: int) -> ToolRequest:
         """冻结确认卡的具体对象，确认后再校验一次当前状态。"""
         self.validate(name, arguments)
         account_name = self._account(account)
-        request = ToolRequest(name, dict(arguments), account, '', f'账号：{account_name}（{account}）\n')
+        request = ToolRequest(name, dict(arguments), account, '', f'账号：{account_name}\n')
         run = self.ctx.run_context
         if name == 'start_task':
             app_name = self._app(arguments['app_id'])
             if run.is_busy:
                 raise ValueError('已有任务正在运行、准备或收尾，请等待结束；本次没有排队')
-            request.title = f'启动 {app_name}'
-            request.details += f'任务：{app_name}\n仅运行当前账号；沿用已有任务配置。'
             request.guard = run.stop_generation
+            request.start_check = self._check_start(arguments['app_id'], account)
+            request.title = f'启动 {app_name}'
+            skipped = request.start_check.skipped
+            if skipped:
+                request.details += '以下任务将跳过，其余照常运行。\n'
+                request.details += '\n'.join(f'{self._name(issue.app_id)} · {self._issue_text(issue)}'
+                                             for issue in skipped)
+            elif arguments['app_id'] == ONE_DRAGON_APP_ID:
+                request.details += '、'.join(self._name(app) for app in request.start_check.enabled)
+            else:
+                request.details += f'按当前配置运行{app_name}'
         elif name == 'control_task':
             snapshot = run.execution_snapshot()
             if snapshot['run_id'] != arguments['run_id'] or snapshot['instance_idx'] != account:
@@ -368,6 +502,8 @@ class GameTools:
         run = self.ctx.run_context
         if request.name == 'start_task':
             self._app(request.arguments['app_id'])
+            if request.start_check != self._check_start(request.arguments['app_id'], request.account):
+                raise ValueError('确认期间任务选择或配置缺项已改变，本次没有启动，请重新核对')
             future = run.submit_application(request.arguments['app_id'], request.account, DEFAULT_GROUP_ID,
                                             single_instance=True, expected_stop_generation=request.guard)
             if future is None:

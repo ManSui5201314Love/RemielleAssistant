@@ -20,6 +20,7 @@ from qfluentwidgets import (
 
 from one_dragon.base.config.config_item import ConfigItem
 from one_dragon.utils.i18_utils import gt
+from one_dragon.utils.log_utils import log
 from one_dragon_qt.services.app_setting.app_setting_provider import GroupIdMixin
 from one_dragon_qt.utils.config_utils import get_prop_adapter
 from one_dragon_qt.widgets.column import Column
@@ -458,6 +459,8 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
         )
 
         self.config: ChargePlanConfig | None = None
+        self.plan_list_backup: list[ChargePlanItem] = []
+        self._undo_target: tuple[ChargePlanConfig, tuple[ChargePlanItem, ...]] | None = None
 
     def get_content_widget(self) -> QWidget:
         self.content_widget = Column()
@@ -555,11 +558,12 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
         heading.setContentsMargins(0, 4, 0, 4)
         title_column = QVBoxLayout()
         title_column.addWidget(StrongBodyLabel('刷本计划', header))
-        title_column.addWidget(CaptionLabel('按从上到下的顺序执行，拖动卡片可调整优先级。', header))
+        self.order_hint = CaptionLabel('拖动计划可调整执行顺序', header)
+        title_column.addWidget(self.order_hint)
         heading.addLayout(title_column, 1)
         heading.addWidget(self.plus_btn)
         self.content_widget.add_widget(header)
-        self.empty_label: CaptionLabel = CaptionLabel('还没有体力计划，点击“添加计划”选择要刷取的内容。')
+        self.empty_label: CaptionLabel = CaptionLabel('还没有体力计划。添加计划后可选择副本、次数和编队。')
         self.empty_label.setWordWrap(True)
         self.content_widget.add_widget(self.empty_label)
         self.content_widget.add_widget(self.drag_list)
@@ -572,6 +576,7 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
         self.content_widget.add_widget(self.preferences)
         self.content_widget.add_widget(self.double_reward_group)
         self.content_widget.add_widget(self.help_opt)
+        self.content_widget.add_stretch(1)
         apply_settings_skin(self.content_widget)
         return self.content_widget
 
@@ -607,9 +612,19 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
     def on_interface_hidden(self) -> None:
         VerticalScrollInterface.on_interface_hidden(self)
 
-    def update_plan_list_display(self):
+    def update_plan_list_display(self) -> None:
         plan_list = self.config.plan_list
+        can_undo = self._can_undo()
+        if not can_undo:
+            self._undo_target = None
+            self.plan_list_backup.clear()
+        self.cancel_btn.setEnabled(can_undo)
+        self.order_hint.setVisible(len(plan_list) > 1)
         self.empty_label.setVisible(not plan_list)
+        self.drag_list.setVisible(bool(plan_list))
+        self.remove_setting_card.setVisible(bool(plan_list) or can_undo)
+        self.remove_all_btn.setEnabled(bool(plan_list))
+        self.remove_all_completed_btn.setEnabled(any(item.run_times >= item.plan_times for item in plan_list))
 
         # 清空原来的卡片再创建新的卡片, 以防止部分信息未更新
         self.drag_list.clear()
@@ -641,6 +656,7 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
 
     def _on_plan_item_changed(self, idx: int, plan: ChargePlanItem) -> None:
         self.config.update_plan(idx, plan)
+        self.remove_all_completed_btn.setEnabled(any(item.run_times >= item.plan_times for item in self.config.plan_list))
 
     def _on_plan_item_deleted(self, idx: int) -> None:
         self.config.delete_plan(idx)
@@ -656,12 +672,9 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
         dialog.yesButton.setText('确定')
         dialog.cancelButton.setText('取消')
         if dialog.exec():
-            self.plan_list_backup = self.config.plan_list.copy()
             not_completed_plans = [plan for plan in self.config.plan_list
                                    if plan.run_times < plan.plan_times]
-            self.config.plan_list = not_completed_plans.copy()
-            self.config.save()
-            self.cancel_btn.setEnabled(True)
+            self._save_list_change(not_completed_plans)
         self.update_plan_list_display()
 
     def _on_remove_all_clicked(self) -> None:
@@ -670,15 +683,40 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
         dialog.yesButton.setText('确定')
         dialog.cancelButton.setText('取消')
         if dialog.exec():
-            self.plan_list_backup = self.config.plan_list.copy()
-            self.config.plan_list.clear()
-            self.config.save()
-            self.cancel_btn.setEnabled(True)
+            self._save_list_change([])
         self.update_plan_list_display()
 
+    def _save_list_change(self, plans: list[ChargePlanItem], *, undo: bool = False) -> None:
+        """删除和撤销必须落盘成功后才能改变撤销目标。"""
+        previous = self.config.plan_list
+        previous_data = self.config.data.copy()
+        self.config.plan_list = plans
+        try:
+            self.config.save()
+        except (OSError, ValueError):
+            self.config.plan_list = previous
+            self.config.data.clear()
+            self.config.data.update(previous_data)
+            log.exception('体力计划保存失败，已还原修改前的列表')
+            self.show_info_bar('体力计划保存失败', '已保留原列表，请检查磁盘空间和写入权限后重试。', duration=4000)
+            return
+        if undo:
+            self._undo_target = None
+        else:
+            self.plan_list_backup = previous.copy()
+            self._undo_target = (self.config, tuple(plans))
+
+    def _can_undo(self) -> bool:
+        """旧撤销只属于删除后的同一账号与列表，不能覆盖用户后来添加或排序的计划。"""
+        if self._undo_target is None:
+            return False
+        config, remaining = self._undo_target
+        return (config is self.config and len(config.plan_list) == len(remaining)
+                and all(current is old for current, old in zip(config.plan_list, remaining, strict=True)))
+
     def _on_cancel_clicked(self) -> None:
-        self.config.plan_list = self.plan_list_backup.copy()
-        self.cancel_btn.setEnabled(False)
+        if self._can_undo():
+            self._save_list_change(self.plan_list_backup.copy(), undo=True)
         self.update_plan_list_display()
 
     def _on_order_changed(self, new_data_list: list) -> None:
@@ -691,6 +729,7 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
         # 更新配置中的 plan_list 顺序
         self.config.plan_list = new_data_list
         self.config.save()
+        self.cancel_btn.setEnabled(self._can_undo())
 
         # 重新构建 card_list 的顺序
         new_card_list: list[ChargePlanCard] = []

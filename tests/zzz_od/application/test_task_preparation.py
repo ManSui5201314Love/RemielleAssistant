@@ -117,7 +117,8 @@ def test_daily_signin_is_an_in_game_shop_task_and_requires_game_path(preparation
     ctx.game_account_config.game_path = ''
     configs['daily_signin'] = SimpleNamespace(selected_sign='hou_hou_bakery')
     ctx.run_context.is_app_registered = Mock(return_value=True)
-    assert any(issue.code == 'game_path' for issue in service.check('daily_signin', 1, 'one_dragon'))
+    issue = next(item for item in service.check('daily_signin', 1, 'one_dragon') if item.code == 'game_path')
+    assert (issue.main_route, issue.sub_route) == ('app_accounts_interface', 'setting_instance_interface')
 
 
 @pytest.mark.parametrize('selected', ['', 'deleted_shop'])

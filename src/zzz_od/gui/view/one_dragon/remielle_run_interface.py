@@ -204,6 +204,14 @@ class RemielleRunInterface(OneDragonRunInterface):
                             or (result.finish_reason == RunFinishReason.COMPLETED and has_skips))
                     and application_result is not None and application_result.status):
                 detail = str(application_result.status)
+            if result and result.finish_reason == RunFinishReason.COMPLETED:
+                display = {'failed': '未取得成功结果，请查看运行报告', 'skipped': '上次运行没有执行任务',
+                           'partial': '上次运行部分完成'}
+                state = getattr(result, 'outcome', None)
+                if state in display:
+                    detail = display[state]
+                    if has_skips and state != 'failed' and application_result.status:
+                        detail += f' · {application_result.status}'
             self.run_detail.setText(detail)
 
     def _on_stop_clicked(self) -> None:

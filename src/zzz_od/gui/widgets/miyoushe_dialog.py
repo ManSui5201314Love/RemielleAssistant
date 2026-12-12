@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import cv2
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QHideEvent, QImage, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
@@ -198,7 +198,8 @@ class MiyoushePanel(QWidget):
         self.notes_cards.setVisible(bool(roles) and bool(controller.notes))
         self.notes_source.setVisible(bool(roles) and bool(controller.notes))
         observed = controller.notes.get('observed_at', '查询时间未知')[:19].replace('T', ' ')
-        self.notes_source.setText(f'米游社接口快照 · {observed}')
+        suffix = ' · 旧快照，等待刷新' if controller.snapshot.get('notes_stale') else ''
+        self.notes_source.setText(f'米游社接口快照 · {observed}{suffix}')
         for key, label in self.note_values.items():
             value = controller.notes.get(key)
             bar = self.note_bars[key]
@@ -253,13 +254,32 @@ class MiyousheDialog(QDialog):
         self.setMinimumSize(420, 480)
         self.resize(570, 760)
         self.panel: MiyoushePanel = MiyoushePanel(controller, self)
-        scroll = QScrollArea(self)
+        self.scroll = scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(self.panel)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(scroll)
+
+    def show_section(self, category: str, pool: str) -> None:
+        """总览按来源进入已有档案，切页仅使用本地快照。"""
+        records = self.panel.records
+        index = records.category.findData(category)
+        if index < 0:
+            self.scroll.verticalScrollBar().setValue(0)
+            return
+        with QSignalBlocker(records.category), QSignalBlocker(records.pool):
+            records.category.setCurrentIndex(index)
+            if category == 'gacha' and (channel := records.pool.findData(pool)) >= 0:
+                records.pool.setCurrentIndex(channel)
+        records.refresh()
+        records.category.setFocus()
+        QTimer.singleShot(0, self, self._scroll_to_records)
+
+    def _scroll_to_records(self) -> None:
+        if self.isVisible():
+            self.scroll.verticalScrollBar().setValue(self.panel.records.y() - 16)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.panel.controller.cancel()

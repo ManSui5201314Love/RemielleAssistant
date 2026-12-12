@@ -38,6 +38,14 @@ class MiyousheStore:
             raise ValueError('米游社本地账号编号无效')
         return self.root / f'{account:02d}.bin'
 
+    def revision(self, account: int) -> tuple[int, int, int] | None:
+        """绑定按文件原子替换。首页只检查文件是否变化，不读取或缓存凭据。"""
+        try:
+            stat = self._path(account).stat()
+        except FileNotFoundError:
+            return None
+        return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
     def load(self, account: int) -> Binding | None:
         path = self._path(account)
         if not path.exists():

@@ -20,7 +20,9 @@
 
 ### [下载 Windows 安装版](https://github.com/ManSui5201314Love/RemielleAssistant/releases/latest)
 
-安装包自带运行环境，无需另外安装 Python。也提供完整解压即可运行的便携版。
+安装包自带运行环境，也可下载便携版，完整解压后运行。
+
+<sub>下图展示开发版。新版总览、任务筛选和对话回执尚未包含在 0.33.0 安装包中。</sub>
 
 </div>
 
@@ -31,6 +33,8 @@
 
 <p align="center"><sub>原生 Qt 界面，支持浅色、深色和跟随系统。本文截图使用隔离演示配置，账号、聊天、任务与调频数据均为演示，不代表实际游戏执行结果。</sub></p>
 
+打开总览，先看账号、电量和今天还差几项。点「全部档案」看代理人，点「调频记录」直接打开最近一次 S 级所在的频道。右侧点「只看未完成」，就能从清单进入对应任务。第一次打开还没设置游戏路径，可以从「运行前检查」直接前往配置。
+
 ## 让她接手重复的日常
 
 刮刮卡、咖啡店、录像店营业、奖励领取、体力计划，以及每周任务、式舆防卫战等自动化入口，集中在任务页。选择项目、调整设置，再开始运行；每个账号保留自己的配置与记录。
@@ -38,7 +42,7 @@
 | 选好任务，直接配置 | 到了时间，按计划执行 |
 | :---: | :---: |
 | <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-tasks-dark.png"><img src=".github/image/readme-tasks-light.png" alt="当前任务页：任务列表、启用状态与内嵌设置"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-schedule-dark.png"><img src=".github/image/readme-schedule-light.png" alt="当前定时计划页：每日、每周和一次性计划"></picture> |
-| 按名称搜索，按每日、每周和缺项筛选；配置留在当前页面 | 选择账号、任务、时间与星期，支持新建、复制、停用和删除 |
+| 按「已启用」「待配置」「运行失败」筛选，窄窗口直接下拉选任务 | 按时间查看下一次执行，也能只看「当前账号」或「需要处理」的计划 |
 
 定时任务与手动运行共用执行入口。忙碌时可排队或跳过；人工停止后等待真正退出，再处理下一项。程序需要保持开启，电脑休眠或关闭后不会补跑错过的时段。
 
@@ -46,12 +50,18 @@
 
 蕾米埃尔以流式方式回答，支持 DeepSeek、联网搜索、网页阅读和工具查询。她可以查看当前账号的任务状态、游戏档案与定时计划；需要补充条件时，会给出可选择的问题。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/image/remielle-ai-tools-dark.png">
-  <img src=".github/image/remielle-ai-tools-light.png" alt="蕾米埃尔对话中的选项提问、工具过程与检索来源" width="1440">
-</picture>
+模型、结使化程度和联网开关就在输入框下方。自动同意放在「对话设置」，密钥放在「API 连接」。默认由你确认任务执行和计划变更。
 
-模型、结使化程度和联网开关直接放在聊天输入区。对话设置与 API 密钥分开管理；默认由你确认任务执行和计划变更，也可自行开启自动同意。工具已受理和任务已完成分别显示。
+### 「蕾米埃尔，帮我跑一下日常。」
+
+有些任务没配好，她会先列出来。确认跳过后，其他任务继续跑，进度和结果就在原消息里更新。比如下图，四项日常做完三项，体力计划缺了副本和次数，结果就是「部分完成」。
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-chat-receipt-dark.png"><img width="59%" src=".github/image/readme-chat-receipt-light.png" alt="主对话中展开每日任务，逐项查看完成状态和跳过原因"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-pet-receipt-dark.png"><img width="37%" src=".github/image/readme-pet-receipt-light.png" alt="桌宠小窗同步同一条任务的摘要，显示需要补充的配置"></picture>
+</p>
+
+在主窗口或桌宠里点「最近任务」，就能回到当前对话的上一次任务。展开明细、只看待处理项、复制结果都在本机完成，不消耗模型额度。停止生成只结束本轮回答；要停下已经提交的任务，请去「运行」页。
 
 ## 回答，可以直接动手试
 
@@ -109,7 +119,7 @@ S 级优先展示大图、名称、类型、日期，以及两次 S 级之间的
 
 缺项和报告使用独立窗口，关闭后保留原任务位置。跨页配置可以返回原处；重试前重新核验账号、配置、完成记录与运行状态，只处理明确选中的任务。
 
-**上面这一轮报告操作、页面状态保留，以及近期每日账号摘要、查询收尾与识别性能改进，已进入开发源码，尚未重新打包进 0.33.0 安装附件。** 安装版与源码的交付范围分别说明，不将开发改动冒充已经发行。
+**版本说明：** 新的报告操作、页面位置保留、每日账号摘要、查询和识别性能改进也在开发版中。体验这些功能请使用本仓库的源码。
 
 ## 下载后，三步开始
 

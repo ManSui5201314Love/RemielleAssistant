@@ -292,6 +292,31 @@ def test_reduce_motion_disables_selection_transition(app, monkeypatch):
     parent.close()
 
 
+def test_existing_semantic_button_tracks_theme_without_replacing_selection(app):
+    from PySide6.QtGui import QPalette
+    from qfluentwidgets import qconfig
+
+    from zzz_od.gui.generative_ui.theme import SemanticButton
+    from zzz_od.gui.widgets.remielle_theme import skin_palette
+
+    original = qconfig.themeMode.value
+    parent = QWidget()
+    try:
+        setTheme(Theme.LIGHT, save=False)
+        button = SemanticButton('只看待处理', parent, 'warning')
+        button.setChecked(True)
+        parent.show()
+        for target in (Theme.DARK, Theme.LIGHT):
+            setTheme(target, save=False)
+            button.apply_theme()
+            app.processEvents()
+            assert button.caption.palette().color(QPalette.ColorRole.WindowText).name() == skin_palette().text
+            assert button.isChecked()
+    finally:
+        parent.close()
+        setTheme(original, save=False)
+
+
 def test_readonly_unknown_checklist_is_visibly_unknown_and_not_unchecked(app):
     data = component('checklist', {'origin': 'program', 'items': [
         {'id': 'unknown', 'label': '待核实状态', 'done': None}]})

@@ -14,7 +14,7 @@ from zzz_od.gui.widgets.remielle_theme import (
 
 
 class ChatPromptDeck(QWidget):
-    """与 HTML 相同的三个建议卡，窄窗口自动排列为三行。"""
+    """宽窗按主题配色，窄窗收起说明保留三个可点的短入口。"""
 
     prompt_requested = Signal(str)
 
@@ -27,16 +27,18 @@ class ChatPromptDeck(QWidget):
         self.row.setSpacing(10)
         self.buttons: list[PushButton] = []
         self.badges: list[RemielleIconBadge] = []
-        for title, note, icon, prompt in (
-            ('聊聊今天  ›', '给今天留一点轻松的时间。', FluentIcon.CHAT,
+        self.captions: list[CaptionLabel] = []
+        for title, note, icon, tone, prompt in (
+            ('陪我聊聊', '说说今天的事', FluentIcon.CHAT, 'rose',
              '蕾米埃尔，今天有点累，陪我聊聊吧。'),
-            ('看看今日任务  ›', '先看记录，再安排日常。', FluentIcon.CALENDAR,
+            ('查看今日任务', '看看还有哪些没做', FluentIcon.CALENDAR, 'aqua',
              '帮我看看今天的任务记录'),
-            ('一起安排日常  ›', '时间由你决定，我来记好。', FluentIcon.HISTORY,
+            ('安排每日计划', '先选时间，再确认', FluentIcon.HISTORY, 'violet',
              '帮我整理一个每天运行日常的定时计划，先和我确认时间'),
         ):
             button = PushButton(parent=self)
-            button.setAccessibleName(title.replace('  ›', ''))
+            button.setAccessibleName(title)
+            button.setToolTip(prompt)
             button.setMinimumWidth(0)
             button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             button.setFixedHeight(106)
@@ -44,10 +46,11 @@ class ChatPromptDeck(QWidget):
             layout = QVBoxLayout(button)
             layout.setContentsMargins(14, 10, 14, 10)
             layout.setSpacing(4)
-            badge = RemielleIconBadge(icon, button)
+            badge = RemielleIconBadge(icon, button, tone)
             self.badges.append(badge)
             heading = BodyLabel(title, button)
             caption = CaptionLabel(note, button)
+            self.captions.append(caption)
             caption.setWordWrap(True)
             caption.setTextColor(LIGHT_PALETTE.muted, DARK_PALETTE.muted)
             for child in (badge, heading, caption):
@@ -61,6 +64,7 @@ class ChatPromptDeck(QWidget):
         super().resizeEvent(event)
         narrow = self.width() < 440
         self.row.setDirection(QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight)
-        for button, badge in zip(self.buttons, self.badges, strict=True):
+        for button, badge, caption in zip(self.buttons, self.badges, self.captions, strict=True):
             badge.setVisible(not narrow)
-            button.setFixedHeight(70 if narrow else 112)
+            caption.setVisible(self.width() >= 520)
+            button.setFixedHeight(46 if narrow else 86 if self.width() < 520 else 110)

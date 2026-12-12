@@ -10,6 +10,9 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from one_dragon.base.config.schedule_config import ScheduleConfig, ScheduleTask
+from one_dragon.base.operation.application.application_run_state import (
+    ApplicationRunResult,
+)
 
 
 @dataclass(slots=True)
@@ -50,6 +53,10 @@ class ScheduleService:
     def pending_count(self) -> int:
         """返回尚未启动的请求数。"""
         return len(self._pending)
+
+    def pending_for(self, instance_idx: int) -> int:
+        """只统计指定账号的等待请求。"""
+        return sum(request.task.instance_idx == instance_idx for request in self._pending)
 
     @property
     def running_task_id(self) -> str | None:
@@ -123,18 +130,26 @@ class ScheduleService:
         except Exception as error:
             status, message = 'failed', f'任务执行异常：{error}'
         else:
-            reason = getattr(result, 'finish_reason', None)
-            reason = str(getattr(reason, 'value', reason)).upper()
+            if isinstance(result, ApplicationRunResult):
+                reason = result.outcome
+            else:
+                # 兼容只返回结束原因的旧宿主。显式返回的业务失败仍必须生效。
+                raw = getattr(result, 'finish_reason', None)
+                reason = str(getattr(raw, 'value', raw)).lower()
+                operation = getattr(result, 'operation_result', None)
+                data = getattr(operation, 'data', None)
+                if reason == 'completed' and hasattr(result, 'operation_result') and getattr(operation, 'success', None) is not True:
+                    reason = 'failed'
+                if reason == 'not_started' and isinstance(data, dict) and data.get('configuration_skipped') is True:
+                    reason = 'skipped'
             status, message = {
-                'COMPLETED': ('completed', '任务已完成'),
-                'STOPPED': ('cancelled', '任务已停止'),
-                'FAILED': ('failed', '任务执行失败'),
-                'NOT_STARTED': ('failed', '任务未能启动'),
+                'completed': ('completed', '任务已完成'),
+                'partial': ('partial', '部分完成，另有任务跳过或未执行'),
+                'skipped': ('skipped', '本次任务已跳过'),
+                'stopped': ('cancelled', '任务已停止'),
+                'failed': ('failed', '任务失败或未取得成功结果'),
+                'not_started': ('failed', '任务未能启动'),
             }.get(reason, ('failed', f'无法识别任务执行结果：{reason}'))
-            operation = getattr(result, 'operation_result', None)
-            data = getattr(operation, 'data', None)
-            if reason == 'NOT_STARTED' and isinstance(data, dict) and data.get('configuration_skipped') is True:
-                status, message = 'skipped', '配置未就绪，已跳过本次任务'
             detail = getattr(result, 'status', '')
             if isinstance(detail, str) and detail:
                 message = f'{message}：{detail}'

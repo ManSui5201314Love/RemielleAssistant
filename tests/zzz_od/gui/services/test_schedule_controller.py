@@ -106,6 +106,31 @@ def task(task_id: str = 'a', **changes: Any) -> ScheduleTask:
     return ScheduleTask(id=task_id, name=task_id, instance_idx=1, app_id='daily', **changes)
 
 
+def test_home_summary_only_shows_selected_account_and_its_queue(host: Any) -> None:
+    controller = host.controller
+    controller.upsert(task('first', time='11:00'))
+    controller.upsert(ScheduleTask(id='second', name='second', time='10:00', instance_idx=2, app_id='daily'))
+    host.ctx.run_context.is_busy = True
+    controller.run_now('second')
+    host.ctx.current_instance_idx = 1
+    first = controller.overview_summary()
+    assert first['next_name'] == 'first' and first['enabled_count'] == 1 and first['pending_count'] == 0
+    host.ctx.current_instance_idx = 2
+    second = controller.overview_summary()
+    assert second['next_name'] == 'second' and second['enabled_count'] == 1 and second['pending_count'] == 1
+
+
+def test_idle_schedule_tick_does_not_copy_all_plans(host: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import PropertyMock
+    controller = host.controller
+    controller.upsert(task())
+    reader = PropertyMock(side_effect=AssertionError('不应每秒复制所有计划'))
+    with monkeypatch.context() as patch:
+        patch.setattr(type(controller.service), 'tasks', reader)
+        controller._notify_changed()
+    reader.assert_not_called()
+
+
 def test_crud_and_summary(host: Any) -> None:
     controller = host.controller
     assert controller.upsert(task())
@@ -181,9 +206,12 @@ def test_none_submission_remains_queued_until_admitted(host: Any) -> None:
 
 
 def test_future_result_is_collected_by_qt_tick(host: Any) -> None:
+    from one_dragon.base.operation.operation_base import OperationResult
+
     host.controller.upsert(task())
     host.controller.run_now('a')
-    host.ctx.run_context.future.set_result(ApplicationRunResult(RunFinishReason.COMPLETED, 'daily', 1, 'one_dragon'))
+    host.ctx.run_context.future.set_result(ApplicationRunResult(
+        RunFinishReason.COMPLETED, 'daily', 1, 'one_dragon', operation_result=OperationResult(True)))
     assert host.config.get_task('a').last_status == 'running'
     host.controller._tick()
     assert host.config.get_task('a').last_status == 'completed'

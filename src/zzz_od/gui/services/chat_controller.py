@@ -36,6 +36,7 @@ from zzz_od.ai.memory_tools import (
 from zzz_od.ai.persona import system_prompt
 from zzz_od.ai.provider import Cancelled, DeepSeekProvider, ProviderError
 from zzz_od.ai.storage import ChatSettings, ConversationStore, SecretStore
+from zzz_od.ai.task_receipt import make_receipt, receipt_text, valid_receipt
 from zzz_od.ai.tool_activity import TOOL_TITLES, result_summary, validate_steps
 from zzz_od.ai.web_tools import (
     WEB_TOOL_DEFINITIONS,
@@ -43,6 +44,7 @@ from zzz_od.ai.web_tools import (
     WebTools,
     validate_sources,
 )
+from zzz_od.gui.services.chat_task_tracker import ChatTaskTracker
 from zzz_od.gui.services.miyoushe_controller import MiyousheController
 from zzz_od.miyoushe.record_models import dashboard_for_model
 from zzz_od.miyoushe.service import (
@@ -113,6 +115,7 @@ class ChatController(QObject):
     question_requested = Signal(object)
     sources_changed = Signal()
     tool_steps_changed = Signal()
+    receipt_changed = Signal(object)
     diagrams_changed = Signal()
     ui_changed = Signal()
     memory_changed = Signal()
@@ -143,6 +146,9 @@ class ChatController(QObject):
         self.store: ConversationStore = ConversationStore(self.root / 'ai' / 'conversations')
         self.memory_store: MemoryStore = MemoryStore(self.root / 'ai' / 'memory')
         self.tools: GameTools = GameTools(ctx, schedules)
+        self.task_tracker: ChatTaskTracker = ChatTaskTracker(self.tools, self.store, self)
+        self.task_tracker.updated.connect(self._receipt_updated)
+        self.task_tracker.save_failed.connect(self._receipt_save_failed)
         self._provider_factory: Callable[..., Any] = provider_factory or DeepSeekProvider
         self._web_factory: Callable[..., WebTools] = web_factory or WebTools
         self._account: int = ctx.current_instance_idx
@@ -168,6 +174,7 @@ class ChatController(QObject):
         self._timer: QTimer = QTimer(self)
         self._timer.setInterval(500)
         self._timer.timeout.connect(self._expire_approval)
+        self._timer.timeout.connect(self.task_tracker.poll)
         self._timer.start()
         self.reload()
 
@@ -224,6 +231,7 @@ class ChatController(QObject):
                 revision = None
             self.memory_store.clear(account, expected_revision=revision, preserve_enabled=False)
             self.store.delete_account(account)
+            self.task_tracker.discard(account)
         except (ValueError, OSError):
             self._fail('账号关联的 AI 数据未能全部清理，账号条目已保留；已清理的条目不会恢复，请检查目录权限后重试')
             return False
@@ -300,7 +308,8 @@ class ChatController(QObject):
         if self._pending is None or not isinstance(self._pending[2], ToolRequest):
             return None
         request_id, _, request, _ = self._pending
-        return {'id': request_id, 'title': request.title, 'details': request.details}
+        confirm = '跳过缺项并运行' if request.start_check and request.start_check.skipped else '确认执行'
+        return {'id': request_id, 'title': request.title, 'details': request.details, 'confirm_text': confirm}
 
     def _fail(self, message: str) -> None:
         """仅记录预先清理过的界面消息，不输出 Provider 请求或原始异常。"""
@@ -330,6 +339,7 @@ class ChatController(QObject):
                 self.current_conversation_id = self.conversations[0]['id']
             if self.current_conversation_id:
                 self.messages = self.store.load(self._account, self.current_conversation_id)['messages']
+                self.task_tracker.restore(self._account, self.current_conversation_id, self.messages)
         except (ValueError, OSError) as error:
             self._fail(str(error))
             self.messages = []
@@ -375,6 +385,7 @@ class ChatController(QObject):
             return
         self.current_conversation_id = conversation_id
         self.messages = messages
+        self.task_tracker.restore(self._account, conversation_id, messages)
         self.status_text, self.status_is_error = '我在，接着说吧。', False
         self.changed.emit()
 
@@ -383,6 +394,7 @@ class ChatController(QObject):
             return
         try:
             self.store.delete(self._account, self.current_conversation_id)
+            self.task_tracker.discard(self._account, self.current_conversation_id)
         except (ValueError, OSError) as error:
             self._fail(str(error))
             return
@@ -787,13 +799,48 @@ class ChatController(QObject):
             if automatic:
                 result = {**result, 'approval': 'automatic'}
         try:
-            self.store.append(invocation.turn.account, invocation.turn.conversation_id, 'system',
-                              f'{"自动同意 · " if automatic else ""}{request.title}\n{request.details}\n结果：{self.tools.describe_result(result)}')
+            account, conversation_id = invocation.turn.account, invocation.turn.conversation_id
+            if (request.name == 'start_task' and result.get('state') == 'accepted' and result.get('request_id')
+                    and self.tools.run_future(result['request_id'], account) is not None):
+                receipt = make_receipt(result['request_id'], request.title.removeprefix('启动 '), automatic, result)
+                text = receipt_text(receipt)
+                index = self.store.append(account, conversation_id, 'system', text, task_receipt=receipt)
+                self.task_tracker.track(account, conversation_id, receipt)
+                if self._active(invocation.turn) and index == len(self.messages):
+                    self.messages.append({'role': 'system', 'state': 'complete', 'content': text, 'task_receipt': receipt})
+                    self.tool_steps_changed.emit()
+                elif self._active(invocation.turn):
+                    self.reload()
+            else:
+                self.store.append(account, conversation_id, 'system',
+                                  f'{"自动同意 · " if automatic else ""}{request.title}\n{request.details}\n结果：{self.tools.describe_result(result)}')
         except (ValueError, OSError):
             # 操作已经产生真实结果，不能因为审计写失败而让模型再次执行。
             invocation.turn.save_warning = '操作结果已返回，但本地对话记录写入失败，请检查磁盘；不要重复执行此操作'
             self._fail(invocation.turn.save_warning)
-        invocation.result.set_result(result)
+        finally:
+            if not invocation.result.done():
+                invocation.result.set_result(result)
+
+    @Slot(int, str, object)
+    def _receipt_updated(self, account: int, conversation_id: str, receipt: dict[str, Any]) -> None:
+        if (self._closed.is_set() or account != self._account or account != self.ctx.current_instance_idx
+                or conversation_id != self.current_conversation_id):
+            return
+        for message in self.messages:
+            current = message.get('task_receipt')
+            if message['role'] == 'system' and valid_receipt(current) and current['request_id'] == receipt['request_id']:
+                message.update(task_receipt=receipt, content=receipt_text(receipt))
+                self.receipt_changed.emit(message)
+                return
+
+    @Slot(int, str)
+    def _receipt_save_failed(self, account: int, conversation_id: str) -> None:
+        if account == self._account and conversation_id == self.current_conversation_id:
+            warning = '任务记录保存失败，请在运行报告中核对结果，无需重复提交'
+            if self._turn and self._turn.account == account and self._turn.conversation_id == conversation_id:
+                self._turn.save_warning = warning
+            self._fail(warning)
 
     def answer_question(self, request_id: str, choice_id: str | None, text: str = '') -> bool:
         """只在明确提交后续接 Agent；无效输入保留卡片，旧卡和重复提交无效。"""
@@ -972,6 +1019,7 @@ class ChatController(QObject):
             return
         try:
             self.cancel()
+            self.task_tracker.close()
             self.miyoushe.shutdown()
             if self._turn is not None:
                 turn = self._turn

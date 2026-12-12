@@ -15,6 +15,7 @@ from zzz_od.gui.view.ai.remielle_chat_interface import RemielleChatInterface
 
 class DummyController(QObject):
     changed = Signal()
+    receipt_changed = Signal(object)
     delta = Signal(str)
     activity = Signal(str)
     approval_requested = Signal(object)
@@ -63,6 +64,181 @@ def page():
     app.processEvents()
     yield widget, controller, app
     widget.close()
+
+
+def task_message(state='partial', request_id='a' * 32):
+    from zzz_od.ai.task_receipt import make_receipt, receipt_text
+    rows = [{'name': '咖啡店', 'state': 'succeeded', 'status': '已购买咖啡'},
+            {'name': '体力计划', 'state': 'skipped', 'status': '请先添加体力计划'},
+            {'name': '录像店', 'state': 'running' if state == 'running' else 'succeeded', 'status': ''}]
+    receipt = make_receipt(request_id, '每日任务', True, {'state': state, 'tasks': rows})
+    return {'role': 'system', 'state': 'complete', 'content': receipt_text(receipt), 'task_receipt': receipt}
+
+
+@pytest.mark.parametrize('theme', [Theme.LIGHT, Theme.DARK])
+def test_inline_task_receipt_updates_in_both_views_without_model_or_rebuilding(page, theme):
+    from zzz_od.gui.dialog.pet_chat_window import PetChatWindow
+    widget, controller, app = page
+    setTheme(theme)
+    controller.messages = [task_message('running'), {'role': 'assistant', 'content': '正在处理。'}]
+    controller.changed.emit()
+    pet = PetChatWindow(controller)
+    pet.resize(640, 660)
+    pet.show()
+    app.processEvents()
+    try:
+        main = widget.transcript.items[0].receipt
+        small = pet.page.transcript.items[0].receipt
+        body = widget.transcript.items[1].body
+        main.toggle.click()
+        assert main.details.isVisible() and not small.details.isVisible()
+        controller.messages[0] = task_message()
+        controller.receipt_changed.emit(controller.messages[0])
+        app.processEvents()
+        assert widget.transcript.items[1].body is body
+        assert widget.transcript.items[0].receipt is main and pet.page.transcript.items[0].receipt is small
+        for view in (main, small):
+            assert '部分完成' in view.status.text()
+            assert '跳过' in view.summary.text()
+            assert view.toggle.geometry().right() < view.width()
+            assert view.status.geometry().right() < view.width()
+        assert main.toggle.isChecked() and not small.toggle.isChecked()
+        main.attention.click()
+        app.processEvents()
+        assert [row.title.text() for row in main.rows if not row.isHidden()] == ['体力计划']
+        assert '请先添加体力计划' in main.rows[1].reason.text()
+        main.copy_button.click()
+        assert '已购买咖啡' in app.clipboard().text() and '请先添加体力计划' in app.clipboard().text()
+        controller.send.assert_not_called()
+        controller.approve.assert_not_called()
+        controller.messages[0] = task_message(request_id='b' * 32)
+        controller.changed.emit()
+        assert not main.toggle.isChecked() and not main.attention.isChecked()
+    finally:
+        pet.close()
+        setTheme(Theme.LIGHT)
+
+
+def test_locate_latest_task_outside_recent_page_without_sending_or_losing_draft(page):
+    widget, controller, app = page
+    controller.current_conversation_id = 'long-history'
+    older = task_message(request_id='b' * 32)
+    current = task_message()
+    forged = dict(older, role='assistant')
+    controller.messages = [older, current] + [{'role': 'user', 'content': f'第{i}条'} for i in range(300)] + [forged]
+    controller.changed.emit()
+    widget.input.setPlainText('还没写完')
+    app.processEvents()
+    assert widget.receipt_button.isVisible() and len(widget.transcript.items) == 40
+    widget.receipt_button.click()
+    app.processEvents()
+    widget.receipt_button.click()
+    app.processEvents()
+    target = next(item for item in widget.transcript.items if item.receipt is not None)
+    assert target.receipt.data['request_id'] == 'a' * 32 and target.receipt.details.isVisible()
+    assert abs(widget.transcript.verticalScrollBar().value() - target.y()) <= 2
+    assert len(widget.transcript.items) == 40 and widget.transcript.newer_button.isVisible()
+    widget.transcript.newer_button.click()
+    app.processEvents()
+    assert len(widget.transcript.items) == 80
+    widget.transcript.jump_button.click()
+    app.processEvents()
+    assert '第299条' in widget.transcript.toPlainText() and len(widget.transcript.items) == 40
+    assert widget.transcript.newer_button.isHidden()
+    assert widget.input.toPlainText() == '还没写完'
+    controller.send.assert_not_called()
+    controller.current_conversation_id = 'other'
+    controller.messages = [forged]
+    controller.changed.emit()
+    assert widget.receipt_button.isHidden()
+
+
+def test_draft_grows_with_lines_and_pending_action_preserves_cancel_and_draft(page):
+    widget, controller, app = page
+    widget.resize(640, 660)
+    app.processEvents()
+    initial = widget.input.height()
+    text = '待确认的计划\n' * 18
+    widget.input.setPlainText(text)
+    app.processEvents()
+    assert initial < widget.input.height() < widget.height() / 4
+    assert widget.input.verticalScrollBar().maximum() > 0
+    controller.busy = True
+    controller.pending_approval = {'id': 'pending', 'title': '运行日常', 'details': '<b>账号</b>：测试角色',
+                                   'confirm_text': '跳过缺项并运行'}
+    controller.changed.emit()
+    app.processEvents()
+    assert widget.approval_details.toPlainText() == '<b>账号</b>：测试角色'
+    assert widget.approval_details.height() < 56
+    assert widget.approve_button.text() == '跳过缺项并运行'
+    assert widget.model_combo.isHidden() and widget.stop_button.isVisible()
+    widget.stop_button.click()
+    controller.cancel.assert_called_once()
+    controller.busy = False
+    controller.pending_approval = None
+    controller.changed.emit()
+    assert widget.input.toPlainText() == text and widget.model_combo.isVisible()
+    widget.input.clear()
+    app.processEvents()
+    assert widget.input.height() == initial
+
+
+def test_receipt_focus_excludes_finished_cycles_and_can_reveal_disabled(page):
+    widget, controller, app = page
+    message = task_message()
+    receipt = message['task_receipt']
+    receipt['tasks'] += [
+        {'name': '已刮', 'state': 'skipped', 'status': '本周期已完成'},
+        {'name': '未开启的任务', 'state': 'disabled', 'status': '任务未启用'}]
+    receipt['total'] = 5
+    controller.messages = [message]
+    controller.changed.emit()
+    app.processEvents()
+    view = widget.transcript.items[0].receipt
+    view.toggle.click()
+    assert view.rows[-1].isHidden()
+    view.disabled_toggle.click()
+    assert not view.rows[-1].isHidden()
+    view.attention.click()
+    assert [row.title.text() for row in view.rows if not row.isHidden()] == ['体力计划']
+    assert not view.disabled_toggle.isVisible()
+    view.attention.click()
+    assert not view.rows[-1].isHidden()
+    controller.send.assert_not_called()
+
+
+def test_expanding_and_updating_receipt_preserves_reading_position_and_draft(page):
+    widget, controller, app = page
+    controller.messages = [task_message('running')] + [
+        {'role': 'assistant', 'content': f'此前的对话 {index}' * 7} for index in range(9)]
+    controller.changed.emit()
+    for _ in range(4):
+        app.processEvents()
+    scroll = widget.transcript.verticalScrollBar()
+    assert scroll.maximum() > 100
+    scroll.setValue(30)
+    widget.input.setPlainText('尚未发送的草稿')
+    widget.transcript.items[0].receipt.toggle.click()
+    for _ in range(4):
+        app.processEvents()
+    assert scroll.value() == 30
+    controller.messages[0] = task_message()
+    controller.receipt_changed.emit(controller.messages[0])
+    for _ in range(4):
+        app.processEvents()
+    assert scroll.value() == 30
+    assert widget.input.toPlainText() == '尚未发送的草稿'
+
+
+def test_invalid_or_model_owned_receipt_is_plain_text(page):
+    widget, controller, app = page
+    invalid = task_message()
+    invalid['task_receipt']['action'] = 'start_task'
+    controller.messages = [invalid, {**task_message(), 'role': 'assistant'}]
+    controller.changed.emit()
+    app.processEvents()
+    assert all(item.receipt is None and item.body.isVisible() for item in widget.transcript.items)
+    controller.send.assert_not_called()
 
 
 def test_settings_and_send_cancel(page) -> None:

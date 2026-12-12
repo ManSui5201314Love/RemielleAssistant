@@ -19,6 +19,7 @@ from one_dragon.base.operation.application.application_run_context import (
     RunFinishReason,
 )
 from one_dragon.base.operation.application_run_record import AppRunRecordPeriod
+from one_dragon.base.operation.operation_base import OperationResult
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.gui.view.tasks.remielle_tasks_interface import RemielleTasksInterface
 
@@ -218,6 +219,29 @@ def test_filter_period_disabled_and_empty(page: RemielleTasksInterface) -> None:
     assert page.empty_label.text() == '没有匹配的任务'
 
 
+def test_compact_picker_and_filters_select_the_visible_task_without_enabling(page, app):
+    page.window().show()
+    page.resize(720, 700)
+    page.show()
+    app.processEvents()
+    assert not page.compact_picker.isHidden() and page.task_list.isHidden()
+    page.category.setCurrentText('已启用')
+    assert page.compact_picker.count() == 2
+    page.compact_picker.setCurrentIndex(1)
+    assert page._selected_id == 'weekly'
+    page.category.setCurrentText('运行失败')
+    assert page.compact_picker.count() == 1 and page._selected_id == 'weekly'
+    page.search.setText('找不到')
+    assert page.compact_picker.isHidden() and not page.run_button.isEnabled()
+    page.search.clear()
+    page.resize(1050, 720)
+    app.processEvents()
+    assert page.compact_picker.isHidden() and not page.task_list.isHidden()
+    assert page._selected_id == 'weekly'
+    page.ctx.app_group_manager.set_one_dragon_app_enable.assert_not_called()
+    page.ctx.run_context.submit_application.assert_not_called()
+
+
 def test_missing_configuration_filter_and_actionable_reason(page):
     from one_dragon.base.operation.application.application_preparation import (
         ApplicationIssue,
@@ -375,7 +399,8 @@ def test_background_result_is_queued_and_preserved(
     future = page.ctx.run_context.submit_application.return_value
     worker = Thread(
         target=lambda: future.set_result(
-            ApplicationRunResult(reason, 'daily', 1, DEFAULT_GROUP_ID)
+            ApplicationRunResult(reason, 'daily', 1, DEFAULT_GROUP_ID,
+                                 operation_result=OperationResult(reason == RunFinishReason.COMPLETED))
         )
     )
     worker.start()
@@ -389,6 +414,14 @@ def test_background_result_is_queued_and_preserved(
     page.show_info_bar.assert_called_once()
     page.on_interface_shown()
     assert page.show_info_bar.call_count == 1
+
+
+def test_empty_completed_result_is_not_a_success_notification(page):
+    page._run_selected()
+    page.ctx.run_context.submit_application.return_value.set_result(
+        ApplicationRunResult(RunFinishReason.COMPLETED, 'daily', 1, DEFAULT_GROUP_ID))
+    QApplication.processEvents()
+    assert '失败' in page.result_label.text() and '已完成' not in page.result_label.text()
 
 
 def test_future_exception_and_destroyed_page_are_safe(

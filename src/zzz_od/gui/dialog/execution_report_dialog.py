@@ -18,9 +18,6 @@ from qfluentwidgets import (
     TextEdit,
 )
 
-from one_dragon.base.operation.application.application_run_context import (
-    RunFinishReason,
-)
 from one_dragon.base.operation.application.execution_history import ExecutionHistory
 from one_dragon.utils.log_utils import log
 from zzz_od.gui.services.execution_report_actions import (
@@ -269,8 +266,8 @@ class ExecutionReportDialog(MessageBoxBase):
             return
         try:
             result = future.result()
-            message = {RunFinishReason.COMPLETED: '重试已完成', RunFinishReason.FAILED: '重试失败',
-                       RunFinishReason.STOPPED: '重试已停止', RunFinishReason.NOT_STARTED: '重试未启动'}.get(result.finish_reason, '结果未知')
+            message = {'completed': '重试已完成', 'failed': '重试失败', 'partial': '重试部分完成',
+                       'skipped': '重试已跳过', 'stopped': '重试已停止', 'not_started': '重试未启动'}.get(result.outcome, '结果未知')
             if result.status:
                 message = f'{message} · {result.status}'
         except Exception as error:

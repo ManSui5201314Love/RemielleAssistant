@@ -29,7 +29,11 @@ def _result_summary(result: dict[str, Any], name: str) -> tuple[str, str]:
     """受理与完成分开；拒绝、跳过和错误保留真实状态。"""
     state = result.get('state')
     if state == 'accepted':
-        return 'accepted', '请求已受理，游戏任务尚未报告完成'
+        return 'accepted', '提交时尚未完成，实际结果见对应任务记录'
+    if name == 'get_run_result' and state in {'partial', 'skipped', 'not_started'}:
+        return ('skipped' if state == 'skipped' else 'complete'), {
+            'partial': '任务仅部分完成，请查看逐项原因', 'skipped': '本次任务已跳过', 'not_started': '任务未能启动',
+        }[state]
     if state in {'declined', 'skipped', 'cancelled'} or (state == 'expired' and name not in {
             'get_miyoushe_account', 'get_miyoushe_notes', 'get_miyoushe_dashboard'}):
         return ('cancelled' if state == 'expired' else state), {

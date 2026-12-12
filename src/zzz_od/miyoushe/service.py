@@ -37,9 +37,11 @@ class MiyousheService:
         self._cache: dict[tuple[int, str], tuple[float, dict[str, Any]]] = {}
         self._stale: set[tuple[int, str]] = set()
         self._inflight: set[int] = set()
+        self._bindings: dict[int, tuple[int, int, int] | None] = {}
 
     def _invalidate(self, account: int) -> None:
         self._epochs[account] = self._epochs.get(account, 0) + 1
+        self._bindings.pop(account, None)
         for key in [key for key in self._cache if key[0] == account]:
             self._cache.pop(key, None)
         self._stale = {key for key in self._stale if key[0] != account}
@@ -67,11 +69,38 @@ class MiyousheService:
             self.store.delete(account)
             self._invalidate(account)
 
-    def snapshot(self, account: int) -> dict[str, Any]:
+    def snapshot_version(self, account: int) -> tuple[Any, ...]:
+        """只比较绑定、缓存和到期状态。返回值只供本机界面判断是否需要刷新。"""
+        with self._lock:
+            try:
+                revision = self.store.revision(account)
+            except OSError:
+                return ('unavailable', account)
+            version: list[Any] = [account, revision, self._epochs.get(account), account in self._expired]
+            now = time.monotonic()
+            for name, ttl in (('get_miyoushe_notes', 60), ('get_miyoushe_dashboard', 300)):
+                key = (account, name)
+                cached = self._cache.get(key)
+                version.append((cached[0], key in self._stale or now - cached[0] >= ttl) if cached else None)
+            return tuple(version)
+
+    def _binding(self, account: int) -> Binding | None:
+        """跨窗口换绑、注销或损坏时，让原有缓存和在途请求同时失效。"""
+        revision = self.store.revision(account)
+        if account in self._bindings and self._bindings[account] != revision:
+            self._invalidate(account)
+        binding = self.store.load(account)
+        if self.store.revision(account) != revision:
+            self._invalidate(account)
+            raise ValueError('米游社绑定发生变化，请重新查询')
+        self._bindings[account] = revision
+        return binding
+
+    def snapshot(self, account: int, *, include_cached: bool = True) -> dict[str, Any]:
         """不联网的有限快照；从这里开始就没有凭据字段。"""
         with self._lock:
             try:
-                binding = self.store.load(account)
+                binding = self._binding(account)
             except (ValueError, OSError) as error:
                 return {'ok': False, 'state': 'error', 'error': str(error), 'roles': [], 'selected_role': None}
             if binding is None:
@@ -86,9 +115,13 @@ class MiyousheService:
             }
             if state == 'expired':
                 result['error'] = '米游社登录已失效，请重新扫码'
-            cached = self._cache.get((account, 'get_miyoushe_notes'))
-            if cached is not None and time.monotonic() - cached[0] < 60:
+            if not include_cached or state != 'connected':
+                return result
+            note_key = (account, 'get_miyoushe_notes')
+            cached = self._cache.get(note_key)
+            if cached is not None:
                 result['notes'] = deepcopy(cached[1])
+                result['notes_stale'] = note_key in self._stale or time.monotonic() - cached[0] >= 60
             key = (account, 'get_miyoushe_dashboard')
             dashboard = self._cache.get(key)
             if dashboard is not None and state == 'connected':
@@ -106,11 +139,8 @@ class MiyousheService:
             with self._lock:
                 if cancel.is_set():
                     raise MiyousheError('cancelled', '米游社请求已取消')
-                summary = self.snapshot(account)
+                summary = self.snapshot(account, include_cached=False)
                 if not summary['ok'] or name == 'get_miyoushe_account':
-                    summary.pop('notes', None)
-                    summary.pop('dashboard', None)
-                    summary.pop('dashboard_stale', None)
                     return summary
                 if summary['state'] != 'connected':
                     return {'ok': False, 'state': summary['state'], 'error': (
@@ -124,8 +154,8 @@ class MiyousheService:
                 if account in self._inflight:
                     raise MiyousheError('busy', '当前账号正在查询米游社，请等待本次查询结束')
                 epoch = self._epochs.get(account, 0)
-                binding = self.store.load(account)
-                if binding is None or binding.selected is None:
+                binding = self._binding(account)
+                if binding is None or binding.selected is None or epoch != self._epochs.get(account, 0):
                     raise MiyousheError('cancelled', '米游社绑定已变化，请重新查询')
                 self._inflight.add(account)
                 admitted = True
@@ -135,15 +165,13 @@ class MiyousheService:
                 with self._lock:
                     if epoch == self._epochs.get(account, 0) and not cancel.is_set():
                         self._stale.add(key)
-                        if name == 'get_miyoushe_notes':
-                            self._cache.pop(key, None)
                         if error.kind == 'expired':
                             self._expired.add(account)
                             for cache_key in [item for item in self._cache if item[0] == account]:
                                 self._cache.pop(cache_key, None)
                 raise
             with self._lock:
-                current = self.store.load(account)
+                current = self._binding(account)
                 if (cancel.is_set() or epoch != self._epochs.get(account, 0) or current is None
                         or current.auth != auth or current.selected_uid != binding.selected_uid):
                     raise MiyousheError('cancelled', '米游社绑定已变化或查询已取消，请重新查询')
@@ -178,12 +206,13 @@ class MiyousheService:
         for force in (False, True):
             prepared = self.client.prepare_notes_credentials(auth, cancel, force=force)
             with self._lock:
-                current = self.store.load(account)
+                current = self._binding(account)
                 if (cancel.is_set() or epoch != self._epochs.get(account, 0) or current is None
                         or current.auth != auth or current.selected_uid != binding.selected_uid):
                     raise MiyousheError('cancelled', '米游社绑定已变化或查询已取消，请重新查询')
                 if prepared != auth:
                     self.store.save(account, prepared, current.roles, current.selected_uid)
+                    self._bindings[account] = self.store.revision(account)
             auth = prepared
             try:
                 query = self.client.dashboard if name == 'get_miyoushe_dashboard' else self.client.notes

@@ -24,6 +24,7 @@ from zzz_od.ai.generative_ui.state import validate_state
 from zzz_od.ai.generative_ui.tools import validate_document
 from zzz_od.ai.generative_ui.validator import bounded, validate_component
 from zzz_od.ai.provider import INTENSITIES, MODELS
+from zzz_od.ai.task_receipt import ACTIVE, receipt_text, valid_receipt
 from zzz_od.ai.tool_activity import validate_steps
 from zzz_od.ai.web_tools import validate_sources
 
@@ -127,6 +128,7 @@ class ConversationStore:
     def __init__(self, root: Path, protect: Callable[[bytes], bytes] = _protect,
                  unprotect: Callable[[bytes], bytes] = _unprotect) -> None:
         self.root: Path = root
+        self._titles: dict[Path, tuple[tuple[int, int, int, int], dict[str, str]]] = {}
         self._protect: Callable[[bytes], bytes] = protect
         self._unprotect: Callable[[bytes], bytes] = unprotect
 
@@ -191,16 +193,28 @@ class ConversationStore:
             raise ValueError(f'无法读取会话，原文件已保留：{error}') from error
 
     def list(self, account: int) -> list[dict[str, Any]]:
-        """损坏的会话仍显示在列表中，可由用户明确删除。"""
+        """只复用当前账号未变化的标题。正文、加密续接和写入前校验仍从原文件读取。"""
         values = []
+        current = {}
         for path in self._directory(account).glob('*.json'):
             if re.fullmatch('[a-f0-9]{32}', path.stem) is None:
                 continue
             try:
-                value = self.load(account, path.stem)
-                values.append({key: value[key] for key in ('id', 'title', 'updated_at')})
-            except ValueError:
+                stat = path.stat()
+                revision = stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+                saved = self._titles.get(path)
+                if saved is not None and saved[0] == revision:
+                    entry = saved[1]
+                else:
+                    value = self.load(account, path.stem)
+                    entry = {key: value[key] for key in ('id', 'title', 'updated_at')}
+                current[path] = (revision, entry)
+                values.append(entry.copy())
+            except FileNotFoundError:
+                continue
+            except (ValueError, OSError):
                 values.append({'id': path.stem, 'title': '无法读取的会话（可删除）', 'updated_at': ''})
+        self._titles = current
         return sorted(values, key=lambda item: item['updated_at'], reverse=True)
 
     def delete_account(self, account: int) -> None:
@@ -221,10 +235,13 @@ class ConversationStore:
                state: str = 'complete', *, tool_steps: list[dict[str, str]] | None = None,
                sources: list[dict[str, Any]] | None = None,
                diagrams: list[dict[str, Any]] | None = None,
+               task_receipt: dict[str, Any] | None = None,
                ui: dict[str, Any] | None = None) -> int:
         """消息先落盘再更新界面，防止两个写入者丢失历史。"""
         if role not in {'user', 'assistant', 'system'} or state not in {'complete', 'error', 'cancelled'} or not isinstance(content, str) or len(content) > 120_000:
             raise ValueError('消息内容或状态无效')
+        if task_receipt is not None and (role != 'system' or not valid_receipt(task_receipt)):
+            raise ValueError('任务回执必须来自本机操作记录')
         path = self._path(account, conversation_id)
         validate_steps([] if tool_steps is None else tool_steps)
         validate_sources([] if sources is None else sources)
@@ -236,6 +253,8 @@ class ConversationStore:
             if len(data['messages']) >= 2000:
                 raise ValueError('此会话记录已满，请新建会话；原记录继续保留')
             data['messages'].append({'role': role, 'content': content, 'state': state})
+            if task_receipt is not None:
+                data['messages'][-1]['task_receipt'] = deepcopy(task_receipt)
             if tool_steps:
                 data['messages'][-1]['tool_steps'] = [dict(step) for step in tool_steps]
             if sources:
@@ -249,10 +268,34 @@ class ConversationStore:
             self._write(path, data)
             return len(data['messages']) - 1
 
+    def update_task_receipt(self, account: int, conversation_id: str, receipt: dict[str, Any]) -> bool:
+        """只更新原操作消息，不创建会话、不改变消息顺序、标题排序和加密续接。"""
+        if not valid_receipt(receipt):
+            raise ValueError('任务回执数据无效')
+        path = self._path(account, conversation_id)
+        with file_lock(path.with_suffix('.lock')):
+            if not path.exists():
+                return False
+            data = self.load(account, conversation_id)
+            matches = [item for item in data['messages'] if item['role'] == 'system'
+                       and valid_receipt(item.get('task_receipt'))
+                       and item['task_receipt']['request_id'] == receipt['request_id']]
+            if len(matches) != 1:
+                return False
+            old = matches[0]['task_receipt']
+            if (old['state'] not in ACTIVE or old['title'] != receipt['title']
+                    or old['automatic'] != receipt['automatic']
+                    or old['report_id'] and old['report_id'] != receipt['report_id']):
+                return False
+            matches[0].update(task_receipt=receipt, content=receipt_text(receipt))
+            self._write(path, data, touch=False)
+            return True
+
     @staticmethod
-    def _write(path: Path, data: dict[str, Any]) -> None:
+    def _write(path: Path, data: dict[str, Any], *, touch: bool = True) -> None:
         """统一检查体积，完整答案与协议必须在同一次替换中落盘。"""
-        data['updated_at'] = datetime.now().astimezone().isoformat()
+        if touch:
+            data['updated_at'] = datetime.now().astimezone().isoformat()
         encoded = json.dumps(data, ensure_ascii=False, allow_nan=False).encode('utf-8')
         if len(encoded) > 16_000_000:
             raise ValueError('会话记录已满，请新建会话；原记录继续保留')
@@ -443,3 +486,4 @@ class ConversationStore:
         path = self._path(account, conversation_id)
         with file_lock(path.with_suffix('.lock')):
             path.unlink(missing_ok=True)
+            self._titles.pop(path, None)

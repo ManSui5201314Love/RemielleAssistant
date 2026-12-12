@@ -8,7 +8,7 @@ from zzz_od.gui.widgets.remielle_theme import skin_palette
 
 STATE_LABELS: dict[str, str] = {
     'running': '进行中', 'waiting': '等你决定', 'complete': '已返回', 'failed': '失败',
-    'declined': '未执行', 'skipped': '已跳过', 'cancelled': '已取消', 'accepted': '已受理，尚未完成',
+    'declined': '未执行', 'skipped': '已跳过', 'cancelled': '已取消', 'accepted': '已提交',
 }
 
 

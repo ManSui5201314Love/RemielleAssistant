@@ -1,6 +1,7 @@
 """原生聊天消息、受限 Markdown 和固定输入区。"""
 from __future__ import annotations
 
+import math
 import re
 from copy import deepcopy
 from typing import Any
@@ -42,10 +43,12 @@ from qfluentwidgets import (
 )
 
 from one_dragon.utils.os_utils import get_resource_path
+from zzz_od.ai.task_receipt import valid_receipt
 from zzz_od.ai.web_tools import public_url
 from zzz_od.gui.generative_ui.renderer import UIContent
 from zzz_od.gui.widgets.chat_diagram import ChatDiagrams
 from zzz_od.gui.widgets.chat_markdown import ChatMarkdown
+from zzz_od.gui.widgets.chat_task_receipt import ChatTaskReceipt
 from zzz_od.gui.widgets.chat_tool_card import ChatToolCard
 from zzz_od.gui.widgets.remielle_theme import skin_palette
 
@@ -56,6 +59,7 @@ class ChatAvatar(QWidget):
     def __init__(self, parent: QWidget | None = None, size: int = 36) -> None:
         super().__init__(parent)
         self.picture: QPixmap = QPixmap(get_resource_path('assets', 'ui', 'remielle', 'app-icon.png'))
+        self._avatar = QPixmap()
         self.setFixedSize(size, size)
         self.setAccessibleName('蕾米埃尔头像')
 
@@ -68,7 +72,11 @@ class ChatAvatar(QWidget):
         painter.setClipPath(path)
         painter.fillRect(self.rect(), QColor(skin_palette().panel_bottom))
         if not self.picture.isNull():
-            painter.drawPixmap(self.rect(), self.picture)
+            # 原图比标题头像大很多，先按当前屏幕的物理像素平滑缩小，避免纹理闪烁和锯齿。
+            pixels = round(self.width() * self.devicePixelRatioF())
+            if self._avatar.width() != pixels:
+                self._avatar = self.picture.scaledToWidth(pixels, Qt.TransformationMode.SmoothTransformation)
+            painter.drawPixmap(self.rect(), self._avatar)
 
 
 class ChatComposer(TextEdit):
@@ -84,6 +92,14 @@ class ChatComposer(TextEdit):
         font = self.font()
         font.setPointSizeF(13)
         self.setFont(font)
+        self.setFixedHeight(50)
+        self.document().documentLayout().documentSizeChanged.connect(self._fit_draft)
+
+    def _fit_draft(self) -> None:
+        """按实际换行增高，超出六行后保留正文阅读空间。"""
+        height = max(50, min(136, math.ceil(self.document().size().height()) + 12))
+        if self.height() != height:
+            self.setFixedHeight(height)
 
     def inputMethodEvent(self, event: QInputMethodEvent) -> None:
         self._preedit = bool(event.preeditString())
@@ -207,6 +223,7 @@ class ChatMessage(QWidget):
     open_requested = Signal(str)
     ui_state_changed = Signal(object, str, object)
     form_submitted = Signal(str, object, bool)
+    receipt_resizing = Signal()
 
     def __init__(self, role: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -219,6 +236,7 @@ class ChatMessage(QWidget):
         self._ui: dict[str, Any] | None = None
         self._active_form: dict[str, str] | None = None
         self._ui_identity: dict[str, Any] = {}
+        self.receipt: ChatTaskReceipt | None = None
         self.setMinimumWidth(0)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -265,6 +283,7 @@ class ChatMessage(QWidget):
         inside.addWidget(self.sources)
         if role == 'user':
             container = QWidget(self)
+            self.user_column: QWidget = container
             container.setMaximumWidth(570)
             column = QVBoxLayout(container)
             column.setContentsMargins(0, 0, 0, 0)
@@ -282,6 +301,32 @@ class ChatMessage(QWidget):
     def set_message(self, message: dict[str, Any]) -> None:
         content = message.get('content', '')
         state = message.get('state', 'complete')
+        if self.role == 'system':
+            receipt = message.get('task_receipt')
+            if (self.receipt is not None and self.receipt.data is receipt
+                    and (content, state) == (self._content, self._state)):
+                return
+            if valid_receipt(receipt):
+                if self.receipt is None:
+                    self.receipt = ChatTaskReceipt(self.bubble)
+                    self.receipt.about_to_resize.connect(self.receipt_resizing.emit)
+                    self.bubble.layout().addWidget(self.receipt)
+                    self.apply_theme()
+                self.receipt.set_receipt(receipt)
+                self._content, self._state = content, state
+                for widget in (self.name, self.state_label, self.tools, self.ui_content, self.body,
+                               self.diagrams, self.sources, self.copy_button):
+                    widget.hide()
+                return
+            if self.receipt is not None:
+                self.bubble.layout().removeWidget(self.receipt)
+                self.receipt.hide()
+                self.receipt.deleteLater()
+                self.receipt = None
+                self.name.show()
+                self.state_label.show()
+                self._state, self._content = '', ''
+                self.apply_theme()
         sources = message.get('sources', [])
         steps = message.get('tool_steps', [])
         diagrams = message.get('diagrams', [])
@@ -314,6 +359,10 @@ class ChatMessage(QWidget):
             self._color_links()
         elif body_changed:
             self.body.setPlainText(content)
+            if self.role == 'user':
+                metrics = self.body.fontMetrics()
+                width = max((metrics.horizontalAdvance(line) for line in content.splitlines()), default=0)
+                self.user_column.setMaximumWidth(max(74, min(570, width + 46)))
         self.sources.set_sources(sources)
         self.body._fit()
 
@@ -355,8 +404,10 @@ class ChatMessage(QWidget):
 
     def apply_theme(self) -> None:
         palette = skin_palette()
-        background = palette.hover if self.role == 'user' else 'transparent'
-        if self.role == 'system':
+        background = palette.selected if self.role == 'user' else 'transparent'
+        if self.receipt is not None:
+            self.receipt.apply_theme()
+        elif self.role == 'system':
             background = palette.panel_top
         self.bubble.setStyleSheet(f'QFrame#chatBubble {{ background: {background}; border: none; border-radius: 20px; }}')
         self.body.setStyleSheet(f'QTextBrowser {{ background: transparent; color: {palette.text}; border: none; padding: 0; }}')
@@ -408,6 +459,10 @@ class ChatTranscript(QScrollArea):
         self.messages_layout: QVBoxLayout = QVBoxLayout()
         self.messages_layout.setSpacing(28)
         self.flow.addLayout(self.messages_layout)
+        self.newer_button = QPushButton('加载后续消息', self.content)
+        self.flow.addWidget(self.newer_button, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.newer_button.hide()
+        self.newer_button.clicked.connect(self._newer)
         self.tail: QWidget = QWidget(self.content)
         self.tail_layout: QVBoxLayout = QVBoxLayout(self.tail)
         self.tail_layout.setContentsMargins(0, 0, 0, 0)
@@ -430,6 +485,7 @@ class ChatTranscript(QScrollArea):
         self._live: dict[str, Any] | None = None
         self._identity: str | None = None
         self._start: int = 0
+        self._end: int | None = None
         self.items: list[ChatMessage] = []
         self._follow: bool = True
         self._anchor: tuple[int, int] | None = None
@@ -448,11 +504,14 @@ class ChatTranscript(QScrollArea):
         self._follow = follow
         self._updating = True
         self._messages, self._stream, self._live = messages, stream, live
-        if reset:
+        if reset or self._start > len(messages):
             self._identity = identity
             self._start = max(0, len(messages) - 40)
-        visible = messages[self._start:]
-        if stream or live:
+            self._end = None
+        if self._end is not None and self._end >= len(messages):
+            self._end = None
+        visible = messages[self._start:self._end]
+        if self._end is None and (stream or live):
             visible = [*visible, {'role': 'assistant', 'content': stream, 'state': 'streaming', **(live or {})}]
         while len(self.items) > len(visible):
             item = self.items.pop()
@@ -465,6 +524,7 @@ class ChatTranscript(QScrollArea):
                 old.deleteLater()
                 item = ChatMessage(message.get('role', 'system'), self.content)
                 item.open_requested.connect(self.open_requested.emit)
+                item.receipt_resizing.connect(self._hold_position)
                 item.ui_state_changed.connect(self._ui_state_changed)
                 item.form_submitted.connect(self.form_submitted.emit)
                 self.items.insert(index, item)
@@ -472,6 +532,7 @@ class ChatTranscript(QScrollArea):
             if index == len(self.items):
                 item = ChatMessage(message.get('role', 'system'), self.content)
                 item.open_requested.connect(self.open_requested.emit)
+                item.receipt_resizing.connect(self._hold_position)
                 item.ui_state_changed.connect(self._ui_state_changed)
                 item.form_submitted.connect(self.form_submitted.emit)
                 self.items.append(item)
@@ -483,13 +544,57 @@ class ChatTranscript(QScrollArea):
                        'response_id': ui.get('response_id') if isinstance(ui, dict) else None}
             self.items[index].set_message({**message, 'ui_identity': context})
         self.older_button.setVisible(self._start > 0)
+        self.newer_button.setVisible(self._end is not None)
         self._updating = False
+        self._restore_timer.start(0)
+
+    def latest_receipt_index(self) -> int | None:
+        """只定位本会话中通过校验的系统记录，忽略模型提供的同名字段。"""
+        for index in range(len(self._messages) - 1, -1, -1):
+            message = self._messages[index]
+            if message.get('role') == 'system' and valid_receipt(message.get('task_receipt')):
+                return index
+        return None
+
+    def reveal_receipt(self) -> None:
+        index = self.latest_receipt_index()
+        if index is None:
+            return
+        if index < self._start or (self._end is not None and index >= self._end):
+            # 直接定位久远的任务时只构建一页，避免在 GUI 线程一次创建几百条消息。
+            self._start = index
+            self._end = index + 40
+            self.set_messages(self._messages, self._stream, identity=self._identity or '', live=self._live)
+        receipt = self.items[index - self._start].receipt
+        if receipt is None:
+            return
+        if receipt.data['tasks']:
+            receipt.toggle.setChecked(True)
+        self._follow = False
+        self._anchor = (index, 0)
+        self._restore_timer.start(0)
+
+    def update_receipt(self, message: dict[str, Any]) -> None:
+        """进度只更新对应消息，保留输入框、历史阅读位置及其他正文。"""
+        receipt = message.get('task_receipt')
+        if message.get('role') != 'system' or not valid_receipt(receipt):
+            return
+        for item in self.items:
+            if item.receipt is not None and item.receipt.data['request_id'] == receipt['request_id']:
+                if not self._follow:
+                    self._hold_position()
+                item.set_message(message)
+                self._restore_timer.start(0)
+                return
+
+    def _hold_position(self) -> None:
+        self._follow = False
+        self._anchor = self._capture_anchor()
         self._restore_timer.start(0)
 
     def _ui_state_changed(self, identity: dict[str, Any], component_id: str, state: dict[str, Any]) -> None:
         """局部交互固定当前阅读锚点，即使原来正好停在底部也不自动下跳。"""
-        self._follow = False
-        self._anchor = self._capture_anchor()
+        self._hold_position()
         self.ui_state_changed.emit(identity, component_id, state)
 
     def toPlainText(self) -> str:
@@ -511,7 +616,17 @@ class ChatTranscript(QScrollArea):
         self._start = max(0, self._start - 40)
         self.set_messages(self._messages, self._stream, identity=self._identity or '', live=self._live)
 
+    def _newer(self) -> None:
+        if self._end is not None:
+            self._hold_position()
+            self._end += 40
+            self.set_messages(self._messages, self._stream, identity=self._identity or '', live=self._live)
+
     def scroll_to_latest(self) -> None:
+        if self._end is not None:
+            self._end = None
+            self._start = max(0, len(self._messages) - 40)
+            self.set_messages(self._messages, self._stream, identity=self._identity or '', live=self._live)
         self._anchor = None
         self._follow = True
         self._restore_view()
@@ -560,7 +675,7 @@ class ChatTranscript(QScrollArea):
 
     def _jump_visibility(self) -> None:
         bar = self.verticalScrollBar()
-        self.jump_button.setVisible(bar.maximum() - bar.value() > 80)
+        self.jump_button.setVisible(self._end is not None or bar.maximum() - bar.value() > 80)
         self.jump_button.raise_()
 
     def resizeEvent(self, event: QResizeEvent) -> None:

@@ -5,7 +5,11 @@ import math
 from copy import deepcopy
 from typing import Any
 
+from zzz_od.ai.task_receipt import TASK_STATES
 from zzz_od.ai.web_tools import validate_sources
+
+_RUN_LABELS = {'completed': '已完成', 'partial': '部分完成', 'skipped': '跳过', 'failed': '失败',
+               'stopped': '已停止', 'not_started': '未启动', 'interrupted': '中断', 'running': '运行中'}
 
 
 def _number(value: Any) -> int | float | None:
@@ -88,9 +92,9 @@ class DataCatalog:
             metrics = [_metric('count', '本页返回', len(rows), '条'), _metric('total', '匹配记录', result.get('total'), '条')]
             chart = None
             if name == 'get_execution_history' and rows:
-                states = ('completed', 'failed', 'stopped', 'not_started', 'interrupted', 'running')
-                chart = {'kind': 'bar', 'labels': ['已完成', '失败', '已停止', '未启动', '中断', '运行中'],
-                         'series': [{'name': '本页记录', 'values': [sum(row.get('state') == state for row in rows) for state in states]}],
+                states = TASK_STATES if result.get('kind') == 'tasks' else _RUN_LABELS
+                chart = {'kind': 'bar', 'labels': list(states.values()),
+                         'series': [{'name': '本页记录', 'values': [sum(row.get('outcome', row.get('state')) == state for row in rows) for state in states]}],
                          'unit': '条', 'scope': '仅当前查询返回的一页；不是全部历史成功率'}
             datasets.append(('本地查询摘要', {'metrics': metrics}, chart))
         descriptors: list[dict[str, Any]] = []
@@ -104,13 +108,13 @@ class DataCatalog:
             elif name in {'list_tasks', 'get_execution_history'}:
                 items = []
                 for index, row in enumerate(result.get('items', [])[:40]):
-                    status = row.get('record_status') if name == 'list_tasks' else row.get('state')
-                    known = {0: '待运行', 1: '完成', 2: '失败', 3: '运行中'} if name == 'list_tasks' else {
-                        'completed': '完成', 'failed': '失败', 'stopped': '停止', 'not_started': '未启动', 'interrupted': '中断', 'running': '运行中'}
+                    status = row.get('record_status') if name == 'list_tasks' else row.get('outcome', row.get('state'))
+                    known = {0: '待运行', 1: '完成', 2: '失败', 3: '运行中'} if name == 'list_tasks' else (
+                        TASK_STATES if result.get('kind') == 'tasks' else _RUN_LABELS)
                     valid_status = type(status) is (int if name == 'list_tasks' else str) and status in known
                     items.append({'id': f'item_{index}', 'label': str(row.get('name') or row.get('app_id') or row.get('id', '未知'))[:200],
                                   'group': known[status] if valid_status else '未知',
-                                  'done': (status == (1 if name == 'list_tasks' else 'completed')) if valid_status else None})
+                                  'done': (status in {1, 'completed', 'succeeded'}) if valid_status else None})
                 checklist = {'origin': 'program', 'items': items} if items else None
             self._items[identity] = {'dashboard': dashboard, 'chart': chart, 'checklist': checklist, 'source': bound_source}
             supports = [kind for kind in ('dashboard', 'chart', 'checklist') if self._items[identity][kind] is not None]

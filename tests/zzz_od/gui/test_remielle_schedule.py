@@ -208,6 +208,36 @@ def test_card_actions_use_current_plan_and_delete_requires_confirmation(setup, m
     controller.remove.assert_called_once_with('old')
 
 
+def test_filter_next_plan_sort_by_time_and_plain_names_do_not_edit_tasks(setup):
+    from datetime import datetime
+    ctx, controller, parent = setup
+    controller.service.tasks = [
+        replace(task(), time='21:00', name='<b>晚间</b>'),
+        replace(task(), time='06:15', id='early', instance_idx=2, name='补给', last_status='partial'),
+        replace(task(), id='off', enabled=False, name='休息'),
+    ]
+    controller.service.next_run = lambda item, now: datetime.fromisoformat('2030-01-01T' + item.time) if item.enabled else None
+    page = ScheduleInterface(ctx, controller, parent)
+    first, early, off = page.cards
+    from PySide6.QtCore import Qt
+    assert first.name_label.textFormat() == Qt.TextFormat.PlainText
+    assert '补给' in page.upcoming.text()
+    page.by_time.click()
+    assert [page.cards_layout.itemAt(i).widget() for i in range(3)] == [early, first, off]
+    page.category.setCurrentText('当前账号')
+    assert early.isHidden() and '晚间' in page.upcoming.text()
+    page.category.setCurrentText('需要处理')
+    assert not early.isHidden() and '部分完成' in early.status_label.text()
+    page.search.setText('21:00')
+    assert page.upcoming.isHidden()
+    page.empty_action.click()
+    assert not first.isHidden() and not off.isHidden()
+    page.by_time.click()
+    assert page.cards_layout.itemAt(0).widget() is first
+    controller.upsert.assert_not_called()
+    controller.run_now.assert_not_called()
+
+
 def test_search_and_enabled_filter_keep_cards_and_allow_reset(setup):
     ctx, controller, parent = setup
     controller.service.tasks = [task(), replace(task(), id='second', name='周末补给',

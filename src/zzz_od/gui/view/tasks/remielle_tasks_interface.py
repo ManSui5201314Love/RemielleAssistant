@@ -10,9 +10,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QHideEvent, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QBoxLayout,
     QHBoxLayout,
     QListWidgetItem,
@@ -24,7 +25,6 @@ from qfluentwidgets import (
     CaptionLabel,
     ComboBox,
     FluentIcon,
-    IconWidget,
     ListWidget,
     PrimaryPushButton,
     PushButton,
@@ -32,7 +32,7 @@ from qfluentwidgets import (
     SubtitleLabel,
     SwitchButton,
     ToolButton,
-    isDarkTheme,
+    TransparentTogglePushButton,
 )
 
 from one_dragon.base.operation.application.application_const import DEFAULT_GROUP_ID
@@ -41,7 +41,6 @@ from one_dragon.base.operation.application.application_preparation import (
 )
 from one_dragon.base.operation.application.application_run_context import (
     ApplicationRunResult,
-    RunFinishReason,
 )
 from one_dragon.base.operation.application_run_record import (
     AppRunRecord,
@@ -52,10 +51,14 @@ from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.application.task_preparation import TaskPreparation
 from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
 from zzz_od.gui.widgets.remielle_theme import (
+    DARK_PALETTE,
+    LIGHT_PALETTE,
+    RemielleIconBadge,
     apply_control_skin,
     apply_primary_skin,
     apply_settings_skin,
 )
+from zzz_od.gui.widgets.task_list_delegate import ROW_DETAIL, TaskListDelegate
 
 if TYPE_CHECKING:
     from one_dragon.base.operation.application.application_group_config import (
@@ -115,7 +118,7 @@ class RemielleTasksInterface(BaseInterface):
         self.account_label: BodyLabel = BodyLabel('', self)
         self.account_label.setTextFormat(Qt.TextFormat.PlainText)
         page_heading.add_action(self.account_label)
-        self.report_button: PushButton = PushButton('运行报告', self)
+        self.report_button: PushButton = PushButton(FluentIcon.HISTORY, '运行报告', self)
         self.report_button.clicked.connect(self._show_report)
         page_heading.add_action(self.report_button)
         root.addWidget(page_heading)
@@ -124,14 +127,24 @@ class RemielleTasksInterface(BaseInterface):
         root.addLayout(self.content_layout, 1)
 
         self.sidebar: QWidget = QWidget(self)
-        self.sidebar.setFixedWidth(230)
+        self.sidebar.setFixedWidth(236)
         left = QVBoxLayout(self.sidebar)
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(10)
         self.search: SearchLineEdit = SearchLineEdit(self.sidebar)
         self.search.setPlaceholderText('搜索任务')
         self.category: ComboBox = ComboBox(self.sidebar)
-        self.category.addItems(['全部', '每日', '每周', '未启用', '待配置'])
+        self.category.addItems(['全部', '每日', '每周', '未启用', '待配置', '已启用', '运行失败'])
+        self.category.setAccessibleName('筛选任务')
         self.group_label: CaptionLabel = CaptionLabel('', self.sidebar)
         self.task_list: ListWidget = ListWidget(self.sidebar)
+        self.task_list.setItemDelegate(TaskListDelegate(self.task_list))
+        self.task_list.setAccessibleName('任务列表')
+        self.compact_picker = ComboBox(self.sidebar)
+        self.compact_picker.setAccessibleName('选择任务')
+        self.compact_picker.setPlaceholderText('选择任务')
+        self.compact_picker.hide()
+        self._narrow: bool = False
         self.task_list.setSpacing(2)
         self.empty_label: BodyLabel = BodyLabel('', self.sidebar)
         self.empty_label.setWordWrap(True)
@@ -140,6 +153,7 @@ class RemielleTasksInterface(BaseInterface):
         self.filter_layout.addWidget(self.category, 1)
         left.addLayout(self.filter_layout)
         left.addWidget(self.group_label)
+        left.addWidget(self.compact_picker)
         left.addWidget(self.task_list, 1)
         left.addWidget(self.empty_label)
         self.content_layout.addWidget(self.sidebar)
@@ -147,13 +161,13 @@ class RemielleTasksInterface(BaseInterface):
         self.detail: QWidget = QWidget(self)
         self.detail.setMinimumWidth(0)
         right = QVBoxLayout(self.detail)
-        right.setContentsMargins(16, 16, 16, 12)
-        right.setSpacing(8)
+        right.setContentsMargins(12, 0, 4, 8)
+        right.setSpacing(10)
         self.task_title: SubtitleLabel = SubtitleLabel('请选择任务', self.detail)
         self.task_title.setWordWrap(True)
         self.status_label: BodyLabel = BodyLabel('', self.detail)
         self.status_label.setWordWrap(True)
-        self.description_label: BodyLabel = BodyLabel('', self.detail)
+        self.description_label: CaptionLabel = CaptionLabel('', self.detail)
         self.description_label.setWordWrap(True)
         self.meta_label: CaptionLabel = CaptionLabel('', self.detail)
         self.meta_label.setWordWrap(True)
@@ -174,25 +188,31 @@ class RemielleTasksInterface(BaseInterface):
         self.up_button.setAccessibleName('任务上移')
         self.down_button.setAccessibleName('任务下移')
         heading = QHBoxLayout()
-        self.task_icon: IconWidget = IconWidget(FluentIcon.CALENDAR, self.detail)
-        self.task_icon.setFixedSize(32, 32)
+        self.task_icon = RemielleIconBadge(FluentIcon.CALENDAR, self.detail)
+        self.show_steps = TransparentTogglePushButton(FluentIcon.INFO, '流程', self.detail)
+        self.show_steps.setToolTip('查看任务说明与执行步骤')
+        self.show_steps.toggled.connect(self.description_label.setVisible)
         heading.addWidget(self.task_icon)
         heading.addWidget(self.task_title, 1)
+        heading.addWidget(self.show_steps)
         heading.addWidget(self.up_button)
         heading.addWidget(self.down_button)
         right.addLayout(heading)
         state_row = QHBoxLayout()
         state_row.addWidget(self.status_label)
-        state_row.addStretch(1)
-        state_row.addWidget(self.meta_label)
+        state_row.addSpacing(12)
+        state_row.addWidget(self.meta_label, 1)
         right.addLayout(state_row)
         right.addWidget(self.description_label)
-        self.preparation_label: BodyLabel = BodyLabel('', self.detail)
+        missing = QHBoxLayout()
+        missing.setSpacing(14)
+        self.preparation_label: CaptionLabel = CaptionLabel('', self.detail)
         self.preparation_label.setWordWrap(True)
-        right.addWidget(self.preparation_label)
-        self.prepare_button: PushButton = PushButton('处理缺项', self.detail)
+        missing.addWidget(self.preparation_label, 1)
+        self.prepare_button: PushButton = PushButton(FluentIcon.EDIT, '处理缺项', self.detail)
         self.prepare_button.clicked.connect(self._resolve_issue)
-        right.addWidget(self.prepare_button)
+        missing.addWidget(self.prepare_button)
+        right.addLayout(missing)
         self.result_label: BodyLabel = BodyLabel('', self.detail)
         self.result_label.setWordWrap(True)
         right.addWidget(self.result_label)
@@ -211,12 +231,18 @@ class RemielleTasksInterface(BaseInterface):
         self.search.textChanged.connect(self._filter_tasks)
         self.category.currentIndexChanged.connect(self._filter_tasks)
         self.task_list.currentItemChanged.connect(self._selection_changed)
+        self.compact_picker.currentIndexChanged.connect(self.task_list.setCurrentRow)
         self.enable_switch.checkedChanged.connect(self._set_enabled)
         self.run_button.clicked.connect(self._run_selected)
         self.setting_button.clicked.connect(self._show_setting)
         self.up_button.clicked.connect(lambda: self._move_selected(-1))
         self.down_button.clicked.connect(lambda: self._move_selected(1))
         self.refresh_status()
+        apply_control_skin(self)
+        for label in (self.task_title, self.status_label, self.description_label, self.meta_label,
+                      self.result_label, self.preparation_label, self.setting_hint):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+        self.preparation_label.setTextColor(LIGHT_PALETTE.gold, DARK_PALETTE.gold)
 
     def _error(self, message: str) -> None:
         """记录失败并给出可见反馈。"""
@@ -405,6 +431,10 @@ class RemielleTasksInterface(BaseInterface):
                 continue
             if category == 3 and app.enabled:
                 continue
+            if category == 5 and not app.enabled:
+                continue
+            if category == 6 and (not record or record.run_status_under_now != AppRunRecord.STATUS_FAIL):
+                continue
             keep_current = not _args and app.app_id == self._selected_id
             if category == 4 and not self._issues.get(app.app_id) and not keep_current:
                 continue
@@ -422,20 +452,19 @@ class RemielleTasksInterface(BaseInterface):
             for index, app in enumerate(visible_apps):
                 item = QListWidgetItem() if rebuild else self.task_list.item(index)
                 if rebuild:
-                    item.setSizeHint(QSize(0, 56))
+                    item.setSizeHint(QSize(0, 60))
                     item.setData(Qt.ItemDataRole.UserRole, app.app_id)
                     self.task_list.addItem(item)
                 marker = '已启用' if app.enabled else '未启用'
-                text = f'{self._name(app)}\n{self._status(app.app_id)} · {self._period(app.app_id)} · {marker}'
-                tooltip = f'{self._name(app)}\n最近运行：{self._last_run(app.app_id)}\n{marker}'
+                detail = self._name(app), self._period(app.app_id), self._status(app.app_id), app.enabled
+                text = f'{detail[0]}\n{detail[2]} · {detail[1]} · {marker}'
+                tooltip = f'{text}\n最近运行：{self._last_run(app.app_id)}'
                 if item.text() != text:
                     item.setText(text)
                 if item.toolTip() != tooltip:
                     item.setToolTip(tooltip)
-                icon_state = (app.enabled, isDarkTheme())
-                if item.data(Qt.ItemDataRole.UserRole + 1) != icon_state:
-                    item.setIcon((FluentIcon.ACCEPT if app.enabled else FluentIcon.REMOVE).icon())
-                    item.setData(Qt.ItemDataRole.UserRole + 1, icon_state)
+                if item.data(ROW_DETAIL) != detail:
+                    item.setData(ROW_DETAIL, detail)
                 if app.app_id == selected:
                     selected_row = index
             if visible_apps:
@@ -443,16 +472,28 @@ class RemielleTasksInterface(BaseInterface):
         finally:
             self.task_list.blockSignals(signals_blocked)
         self.task_list.verticalScrollBar().setValue(scroll_position)
-        self.group_label.setText(
-            f'{self.category.currentText()} · {sum(app.enabled for app in visible_apps)} / {len(visible_apps)} 已开启'
-        )
+        enabled = sum(app.enabled for app in visible_apps)
+        self.group_label.setText(f'共 {len(visible_apps)} 项' if category in {3, 5} else
+                                 f'已启用 {enabled} / {len(visible_apps)} 项')
         self.empty_label.setText(
             '暂无任务'
             if not self.config or not self.config.app_list
             else '没有匹配的任务'
         )
         self.empty_label.setVisible(self.task_list.count() == 0)
+        if self._narrow:
+            self._sync_picker()
         self._selection_changed()
+
+    def _sync_picker(self) -> None:
+        """紧凑模式从同一列表读取选择和筛选结果，避免短窗口只露出半行任务。"""
+        labels = [self.task_list.item(i).text().replace('\n', '   ·   ') for i in range(self.task_list.count())]
+        with QSignalBlocker(self.compact_picker):
+            if labels != [self.compact_picker.itemText(i) for i in range(self.compact_picker.count())]:
+                self.compact_picker.clear()
+                self.compact_picker.addItems(labels)
+            self.compact_picker.setCurrentIndex(self.task_list.currentRow())
+        self.compact_picker.setVisible(bool(labels))
 
     def _selected_app(self) -> ApplicationGroupConfigItem | None:
         if (
@@ -492,20 +533,21 @@ class RemielleTasksInterface(BaseInterface):
         record = self._records.get(app.app_id) if app else None
         status = self._status(app.app_id) if app else ''
         self.status_label.setText(
-            f'当前状态 · {status}' if app else '选择左侧任务查看详情'
+            status if app else '选择任务查看详情'
         )
         description = self._description(app.app_id) if app else ''
         steps = TaskPreparation.STEPS.get(app.app_id, '') if app else ''
         if steps:
             description = f'{description}\n执行流程：{steps}'.strip()
         self.description_label.setText(description)
-        self.description_label.setVisible(bool(description))
+        self.show_steps.setVisible(bool(description))
+        self.description_label.setVisible(bool(description) and self.show_steps.isChecked())
         self.meta_label.setText(
-            f'周期：{self._period(app.app_id)} · 最近运行 {self._last_run(app.app_id)}'
+            f'{self._period(app.app_id)}  ·  最近运行 {self._last_run(app.app_id)}'
             if app
             else ''
         )
-        self.task_icon.setIcon(
+        self.task_icon.set_icon(
             FluentIcon.CALENDAR
             if not record or record.record_period == AppRunRecordPeriod.WEEKLY
             else FluentIcon.DATE_TIME
@@ -515,7 +557,8 @@ class RemielleTasksInterface(BaseInterface):
         self.enable_switch.blockSignals(False)
         self.enable_switch.setEnabled(app is not None and not busy)
         issues = self._issues.get(app.app_id, []) if app else []
-        self.preparation_label.setText('\n'.join(f'待配置 · {issue.message}' for issue in issues[:4]))
+        self.preparation_label.setText(issues[0].message if issues else '')
+        self.prepare_button.setText(f'处理缺项（{len(issues)}）' if len(issues) > 1 else '处理缺项')
         self.preparation_label.setToolTip('\n'.join(issue.message for issue in issues))
         self.preparation_label.setVisible(bool(issues))
         self.prepare_button.setVisible(bool(issues))
@@ -581,7 +624,7 @@ class RemielleTasksInterface(BaseInterface):
                 except Exception:
                     log.exception('嵌入任务设置失败')
                     self._setting_load_failed()
-        self.setting_button.setVisible(self.settings_content is None)
+        self.setting_button.setVisible(self.settings_content is None and (settable or scan_failed))
         self._sync_setting_visibility()
 
     def _sync_setting_visibility(self) -> None:
@@ -655,7 +698,7 @@ class RemielleTasksInterface(BaseInterface):
         self.category.blockSignals(False)
         self._selected_id = app_id
         self._filter_tasks()
-        self.task_list.scrollToItem(self.task_list.currentItem())
+        self.task_list.scrollToItem(self.task_list.currentItem(), QAbstractItemView.ScrollHint.PositionAtCenter)
         return True
 
     def _set_enabled(self, enabled: bool) -> None:
@@ -725,20 +768,11 @@ class RemielleTasksInterface(BaseInterface):
                 result = done.result()
                 run_id = result.run_id
                 report_id = result.report_id
-                descriptions = {
-                    RunFinishReason.COMPLETED: '已完成',
-                    RunFinishReason.STOPPED: '已停止',
-                    RunFinishReason.FAILED: '执行失败，请查看运行日志',
-                    RunFinishReason.NOT_STARTED: '未能启动：初始化失败、超时或任务不可用，请查看运行日志',
-                }
-                outcome = descriptions.get(
-                    result.finish_reason, '返回未知运行结果，请查看日志'
-                )
-                operation = result.operation_result
-                data = operation.data if operation is not None else None
-                if (result.finish_reason == RunFinishReason.NOT_STARTED
-                        and isinstance(data, dict) and data.get('configuration_skipped') is True):
-                    outcome = '配置未就绪，已跳过本次任务'
+                outcome = {
+                    'completed': '已完成', 'partial': '部分完成', 'stopped': '已停止',
+                    'failed': '执行失败，请查看运行日志', 'skipped': '已跳过本次任务',
+                    'not_started': '未能启动：初始化失败、超时或任务不可用，请查看运行日志',
+                }.get(result.outcome, '返回未知运行结果，请查看日志')
                 if result.status:
                     outcome = f'{outcome} · {result.status}'
             except CancelledError:
@@ -798,6 +832,7 @@ class RemielleTasksInterface(BaseInterface):
             return
         self._page_active = True
         apply_control_skin(self)
+        self.preparation_label.setTextColor(LIGHT_PALETTE.gold, DARK_PALETTE.gold)
         self.refresh_status()
         self._sync_setting_visibility()
         self._timer.start()
@@ -822,13 +857,23 @@ class RemielleTasksInterface(BaseInterface):
         super().resizeEvent(event)
         # 详情至少预留约 640px，避免设置卡片被左右分栏挤出视口。
         narrow = self.width() < 960
+        switched = narrow != self._narrow
+        self._narrow = narrow
         self.content_layout.setDirection(
             QBoxLayout.Direction.TopToBottom
             if narrow
             else QBoxLayout.Direction.LeftToRight
         )
-        self.sidebar.setFixedWidth(max(0, self.width() - 56) if narrow else 230)
-        self.sidebar.setMaximumHeight(208 if narrow else 16777215)
+        self.sidebar.setFixedWidth(max(0, self.width() - 56) if narrow else 236)
+        self.sidebar.setMaximumHeight(100 if narrow else 16777215)
+        self.task_list.setVisible(not narrow)
+        self.group_label.setVisible(not narrow)
+        if switched and narrow:
+            self._sync_picker()
+        elif not narrow:
+            self.compact_picker.hide()
+            if switched and self.task_list.currentItem() is not None:
+                self.task_list.scrollToItem(self.task_list.currentItem())
         self.filter_layout.setDirection(
             QBoxLayout.Direction.LeftToRight
             if narrow

@@ -128,6 +128,7 @@ class GroupApplication(Application):
             )
             if app is None:
                 self._record_failure(config_item.app_id, app_name, '未找到应用')
+                self.ctx.run_context.record_task_result(config_item.app_id, 'failed', '未找到应用', self._group_id)
                 return self.round_success(status=GroupApplication.STATUS_NEXT)
             app_name = app.op_name
             self.ctx.run_context.current_group_id = self._group_id

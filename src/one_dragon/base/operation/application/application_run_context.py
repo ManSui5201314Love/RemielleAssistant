@@ -17,6 +17,7 @@ from one_dragon.base.operation.application.application_run_state import (
 from one_dragon.base.operation.application.application_run_state import (
     ExecutionSession,
     RunPhase,
+    TaskOutcome,
 )
 from one_dragon.base.operation.application.application_run_state import (
     RunFinishReason as RunFinishReason,
@@ -426,15 +427,24 @@ class ApplicationRunContext:
     ) -> ApplicationRunResult:
         """创建运行结果对象。"""
         execution = self._execution
+        status = (self.last_application_result.status or '') if self.last_application_result else ''
+        # 异常或停止时，尚未收口的子项与持久报告使用相同终态。
+        unfinished = 'stopped' if finish_reason == RunFinishReason.STOPPED else 'failed'
+        tasks = tuple(TaskOutcome(
+            str(item['app_id']), int(item['instance_idx']), str(item['group_id']),
+            unfinished if item['state'] == 'running' else str(item['state']),
+            status if item['state'] == 'running' else str(item['status']),
+        ) for item in self.task_results)
         return ApplicationRunResult(
             finish_reason=finish_reason,
             app_id=((execution.app_id if execution else self.current_app_id) if app_id is None else app_id) or '',
             instance_idx=(execution.instance_idx if execution else self.current_instance_idx) if instance_idx is None else instance_idx,
             group_id=(execution.group_id if execution else self.current_group_id) if group_id is None else group_id,
-            status=self.last_application_result.status or '' if self.last_application_result else '',
+            status=status,
             report_id=self._report_id,
             run_id=execution.run_id if execution else '',
             operation_result=self.last_application_result,
+            task_results=tasks,
         )
 
     def _finish_running(
@@ -546,6 +556,20 @@ class ApplicationRunContext:
         with self._state_lock:
             return (future is not None and self._execution is not None
                     and self._execution.future is future)
+
+    def submission_progress(self, future: Future[ApplicationRunResult] | None) -> dict[str, object] | None:
+        """读取指定提交的本地进度。收尾占锁时略过当前帧，避免界面等待磁盘。"""
+        if not self._state_lock.acquire(blocking=False):
+            return None
+        try:
+            session = self._execution
+            if future is None or session is None or session.future is not future:
+                return None
+            return {'phase': self.run_phase.value, 'instance_idx': session.instance_idx,
+                    'report_id': self._report_id, 'run_id': session.run_id,
+                    'tasks': [item.copy() for item in self.task_results]}
+        finally:
+            self._state_lock.release()
 
     def execution_snapshot(self) -> dict[str, object]:
         """原子读取根运行身份，供外部入口确认后操作时核对，避免误认下一次运行。"""

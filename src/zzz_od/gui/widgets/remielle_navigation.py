@@ -72,6 +72,9 @@ class RemielleNavigationHeader(NavigationWidget):
         name = QVBoxLayout()
         name.setSpacing(2)
         title = BodyLabel('蕾米埃尔小助手', self)
+        font = title.font()
+        font.setWeight(font.Weight.DemiBold)
+        title.setFont(font)
         title.setTextColor(LIGHT_PALETTE.text, DARK_PALETTE.text)
         name.addWidget(title)
         self.version_label: CaptionLabel = CaptionLabel(f'版本 {APP_VERSION}', self)
@@ -88,8 +91,6 @@ class RemielleNavigationHeader(NavigationWidget):
         self.search.setAccessibleName('搜索功能入口')
         self.search.setToolTip('搜索功能入口（Ctrl+K）')
         layout.addWidget(self.search)
-        layout.addSpacing(4)
-        layout.addWidget(CaptionLabel('工作空间', self))
         self.empty_label: CaptionLabel = CaptionLabel('没有匹配的任务入口', self)
         self.empty_label.hide()
         layout.addWidget(self.empty_label)
@@ -98,7 +99,7 @@ class RemielleNavigationHeader(NavigationWidget):
 
     def setCompacted(self, isCompacted: bool) -> None:
         self.isCompacted = False
-        self.setFixedSize(ROW_WIDTH, 200)
+        self.setFixedSize(ROW_WIDTH, 202 if not self.empty_label.isHidden() else 178)
 
 
 class RemielleNavigationAction(NavigationWidget):
@@ -257,10 +258,13 @@ class RemielleNavigationInterface(NavigationInterface):
             if item.isSelected or target.isEnter:
                 painter.setBrush(QColor(palette.selected if item.isSelected else palette.canvas))
                 painter.drawRoundedRect(rect, 8, 8)
-            item.icon().paint(painter, 12, 10, 16, 16)
-            painter.setFont(item.font())
+            item.icon().paint(painter, 14, (target.height() - 16) // 2, 16, 16)
+            row_font = item.font()
+            if item.isSelected:
+                row_font.setWeight(row_font.Weight.DemiBold)
+            painter.setFont(row_font)
             painter.setPen(QColor(palette.violet if item.isSelected else palette.text))
-            painter.drawText(QRectF(40, 0, target.width() - 50, target.height()),
+            painter.drawText(QRectF(44, 0, target.width() - 54, target.height()),
                              Qt.AlignmentFlag.AlignVCenter, item.text())
             if item.hasFocus():
                 painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -367,5 +371,6 @@ class RemielleNavigationInterface(NavigationInterface):
             item.setVisible(visible)
             matches += int(visible)
         self.header.empty_label.setVisible(bool(normalized) and matches == 0)
+        self.header.setCompacted(False)
         if not normalized:
             self._search_visibility.clear()

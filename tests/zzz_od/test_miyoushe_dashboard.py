@@ -185,6 +185,40 @@ def test_dashboard_cancel_or_account_rebind_drops_all_late_sections(tmp_path):
     assert 'dashboard' not in svc.snapshot(1)
 
 
+def test_notes_expiry_never_reverts_to_older_dashboard_or_answers_as_fresh(tmp_path):
+    svc, api = service(tmp_path)
+    svc.query(1, 'get_miyoushe_dashboard', {}, Event())
+    svc.query(1, 'get_miyoushe_notes', {}, Event(), force=True)
+    key = (1, 'get_miyoushe_notes')
+    stamp, notes = svc._cache[key]
+    version = svc.snapshot_version(1)
+    svc._cache[key] = stamp - 65, notes
+    assert svc.snapshot_version(1) != version
+    snapshot = svc.snapshot(1)
+    assert snapshot['notes']['energy']['current'] == 9
+    assert snapshot['notes_stale'] and not snapshot['dashboard_stale']
+    api.notes.side_effect = MiyousheError('network', '测试断网')
+    assert not svc.query(1, 'get_miyoushe_notes', {}, Event())['ok']
+    assert svc.snapshot(1)['notes_stale']
+    assert 'notes' not in svc.query(1, 'get_miyoushe_account', {}, Event())
+    api.notes.side_effect = None
+    assert svc.query(1, 'get_miyoushe_notes', {}, Event())['cached'] is False
+    assert not svc.snapshot(1)['notes_stale']
+
+
+def test_external_role_replacement_cannot_reuse_other_roles_dashboard(tmp_path):
+    svc, api = service(tmp_path)
+    svc.query(1, 'get_miyoushe_dashboard', {}, Event())
+    from dataclasses import replace
+    other = replace(ROLE, uid='200000001', nickname='其他角色')
+    svc.store.save(1, AUTH, [other], other.uid)
+    snapshot = svc.snapshot(1)
+    assert snapshot['selected_role']['nickname'] == '其他角色'
+    assert 'dashboard' not in snapshot and 'notes' not in snapshot
+    assert not svc.query(1, 'get_miyoushe_dashboard', {}, Event())['cached']
+    assert api.dashboard.call_count == 2
+
+
 def test_dashboard_failure_retains_old_snapshot_with_explicit_stale_state(tmp_path):
     svc, api = service(tmp_path)
     svc.query(1, 'get_miyoushe_dashboard', {}, Event())

@@ -60,7 +60,7 @@ class TaskPreparation:
                 issue('account_mismatch', '当前账户已切换，请刷新页面后重新运行', 'app_accounts_interface')
                 return issues
             if not self.ctx.game_account_config.game_path:
-                issue('game_path', '未设置游戏路径，请在账户管理中设置当前账户的游戏路径', 'app_accounts_interface')
+                issue('game_path', '当前账号还没设置游戏路径', 'app_accounts_interface', 'setting_instance_interface')
             if app_id == 'daily_signin':
                 config = self.ctx.run_context.get_config(app_id, instance_idx, group_id)
                 selected = config.selected_sign

@@ -73,6 +73,38 @@ def test_home_sync_shares_snapshot_and_does_not_query_again_while_fresh(setup):
     assert not controller.dashboard and not controller.notes
 
 
+def test_idle_home_does_not_decrypt_or_copy_dashboard_per_tick(setup):
+    app, controller, service, api = setup
+    auth, roles = prepare(api)
+    service.bind(1, auth, roles)
+    api.dashboard.return_value = {'sections': {'agents': {'ok': True, 'data': []}}}
+    controller.reload()
+    assert controller.ensure_dashboard()
+    until(app, lambda: not controller.busy)
+    service.store.load = Mock(wraps=service.store.load)
+    before = controller.snapshot
+    for _ in range(30):
+        assert not controller.ensure_dashboard()
+    assert controller.snapshot is before
+    service.store.load.assert_not_called()
+    api.dashboard.assert_called_once()
+
+
+def test_external_unbind_clears_home_without_query_or_stale_role(setup):
+    app, controller, service, api = setup
+    auth, roles = prepare(api)
+    service.bind(1, auth, roles)
+    api.dashboard.return_value = {'sections': {'notes': {'ok': True, 'data': {'scratch_card': 'pending'}}}}
+    controller.reload()
+    assert controller.ensure_dashboard()
+    until(app, lambda: not controller.busy)
+    service.store.delete(1)
+    assert not controller.ensure_dashboard()
+    assert not controller.notes and not controller.dashboard
+    assert controller.snapshot['state'] == controller.state == 'not_logged_in'
+    api.dashboard.assert_called_once()
+
+
 def test_failed_home_auto_sync_is_throttled_but_manual_retry_is_available(setup):
     app, controller, service, api = setup
     auth, roles = prepare(api)

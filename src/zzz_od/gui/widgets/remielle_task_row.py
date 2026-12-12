@@ -64,8 +64,9 @@ class RemielleTaskRow(TransparentPushButton):
     def _refresh_theme(self) -> None:
         palette = skin_palette()
         self.name_label.setTextColor(palette.text, palette.text)
-        self.status_label.setStyleSheet(f'color: {palette.violet}; background: {palette.hero_bottom}; '
-                                       'border-radius: 9px; padding: 3px 8px;')
+        color = {'已完成': palette.success, '失败': palette.error, '运行中': palette.violet,
+                 '记录不可用': palette.gold}.get(self.status_label.text(), palette.muted)
+        self.status_label.setTextColor(color, color)
 
     def _update_name(self) -> None:
         self.name_label.setText(self.name_label.fontMetrics().elidedText(

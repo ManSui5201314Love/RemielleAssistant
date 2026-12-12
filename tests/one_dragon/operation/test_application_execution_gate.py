@@ -34,6 +34,28 @@ def execution() -> tuple[ApplicationRunContext, MagicMock, MagicMock]:
     rc.after_app_shutdown()
 
 
+def test_result_holds_its_own_task_details_after_next_run(execution) -> None:
+    rc, _, app = execution
+    first = rc.run_application('daily', 1, 'one_dragon')
+    app.execute.return_value = OperationResult(False, '识别失败')
+    second = rc.run_application('daily', 1, 'one_dragon')
+    assert first.outcome == 'completed' and second.outcome == 'failed'
+    assert first.task_results[0].state == 'succeeded'
+    assert first.task_results[0].status == '完成'
+    assert second.task_results[0].status == '识别失败'
+    assert second.task_results[0].instance_idx == 1
+    assert first.run_id != second.run_id
+
+
+def test_exception_closes_running_child_in_result_even_without_report(execution) -> None:
+    rc, _, app = execution
+    app.execute.side_effect = RuntimeError('测试中断')
+    result = rc.run_application('daily', 1, 'one_dragon')
+    assert result.finish_reason == RunFinishReason.FAILED
+    assert result.task_results[0].state == 'failed'
+    assert '测试中断' in result.task_results[0].status
+
+
 def test_stopped_thread_keeps_run_ownership_until_cleanup(execution) -> None:
     rc, ctx, app = execution
     entered, finish = Event(), Event()
@@ -59,6 +81,33 @@ def test_stopped_thread_keeps_run_ownership_until_cleanup(execution) -> None:
             finish.set()
         assert future.result(timeout=3).finish_reason == RunFinishReason.STOPPED
     assert not rc.is_busy
+
+
+def test_progress_is_bound_to_submission_and_detached(execution) -> None:
+    rc, _, app = execution
+    entered, release = Event(), Event()
+
+    def execute() -> OperationResult:
+        entered.set()
+        assert release.wait(3)
+        return OperationResult(True, '完成')
+
+    app.execute.side_effect = execute
+    future = rc.submit_application('daily', 1, 'one_dragon')
+    try:
+        assert entered.wait(3)
+        assert rc.submission_progress(None) is None
+        progress = rc.submission_progress(future)
+        assert progress['phase'] == 'RUNNING'
+        assert progress['tasks'][0]['state'] == 'running'
+        progress['tasks'][0]['state'] = 'succeeded'
+        assert rc.submission_progress(future)['tasks'][0]['state'] == 'running'
+        rc.switch_context_pause_and_run()
+        assert rc.submission_progress(future)['phase'] == 'PAUSED'
+    finally:
+        release.set()
+        future.result(timeout=3)
+    assert rc.submission_progress(future) is None
 
 
 def test_async_submission_reserves_before_worker_starts(execution) -> None:

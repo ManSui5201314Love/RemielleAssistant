@@ -174,6 +174,7 @@ def test_disabled_and_already_done_children_are_not_failures(execution: Callable
     host.runtime._application_factory_map['child_1'].get_run_record.return_value = SimpleNamespace(check_and_update_status=lambda: None, is_done=True)
     assert run(host) == RunFinishReason.COMPLETED
     assert not host.called
+    assert host.runtime.last_run_result.outcome == 'skipped'
 
 
 @pytest.mark.parametrize('enabled', [True, False])
@@ -185,6 +186,7 @@ def test_missing_child_is_reported_only_when_enabled(execution: Callable[..., An
     assert host.called == [(1, 1)]
     if enabled:
         assert host.runtime.last_application_result.data['failed_apps'][0]['app_id'] == 'child_0'
+        assert host.runtime.last_run_result.task_results[0].state == 'failed'
 
 
 def test_child_exception_restores_parent_context_before_next_task(execution: Callable[..., Any]) -> None:

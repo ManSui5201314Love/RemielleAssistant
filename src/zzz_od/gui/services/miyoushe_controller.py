@@ -31,6 +31,7 @@ class MiyousheController(QObject):
         self.notes: dict[str, Any] = {}
         self.dashboard: dict[str, Any] = {}
         self._dashboard_attempts: dict[tuple[int, str], float] = {}
+        self._version: tuple[Any, ...] | None = None
         self.action: str = ''
         self._job: str = ''
         self._cancel: Event = Event()
@@ -48,6 +49,7 @@ class MiyousheController(QObject):
     def reload(self) -> None:
         if self._closed.is_set():
             return
+        self._version = self.service.snapshot_version(self.account)
         self.snapshot = self.service.snapshot(self.account)
         self.notes = self.snapshot.get('notes', {})
         self.dashboard = self.snapshot.get('dashboard', {})
@@ -76,14 +78,14 @@ class MiyousheController(QObject):
 
     def ensure_dashboard(self) -> bool:
         """主页可见时自动同步；失败后至少一分钟才自动重试。"""
+        if self.busy or self._closed.is_set():
+            return False
+        if self._version != self.service.snapshot_version(self.account):
+            self.reload()
         if self.busy or self._closed.is_set() or self.snapshot.get('state') != 'connected':
             return False
         if self.dashboard and not self.snapshot.get('dashboard_stale'):
-            observed = self.dashboard.get('observed_at')
-            # 服务快照重新计算过期状态，不向本机绑定写入游戏数据。
-            self.snapshot = self.service.snapshot(self.account)
-            if observed and not self.snapshot.get('dashboard_stale'):
-                return False
+            return False
         role = self.snapshot.get('selected_role') or {}
         key = (self.account, role.get('uid', ''))
         now = time.monotonic()

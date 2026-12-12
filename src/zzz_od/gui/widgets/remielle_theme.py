@@ -12,6 +12,7 @@ from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     CheckBox,
+    ExpandSettingCard,
     FluentIcon,
     HyperlinkButton,
     ListWidget,
@@ -22,6 +23,7 @@ from qfluentwidgets import (
     SubtitleLabel,
     SwitchButton,
     TitleLabel,
+    TransparentTogglePushButton,
     isDarkTheme,
     qconfig,
     setCustomStyleSheet,
@@ -83,22 +85,24 @@ def translucent(color: str, alpha: int) -> QColor:
     return result
 
 
-def apply_primary_skin(button: PrimaryPushButton) -> None:
+def apply_primary_skin(button: PrimaryPushButton | TransparentTogglePushButton) -> None:
     """只修改产品操作按钮，不覆盖用户保存的全局主题色。"""
+    # 筛选按钮只在选中时使用强调色；其余状态保留透明背景。
+    selector = 'TransparentTogglePushButton:checked' if isinstance(button, TransparentTogglePushButton) else 'PrimaryPushButton'
     styles: list[str] = []
     for dark in (False, True):
         palette = skin_palette(dark)
         normal = palette.violet
         hover, pressed = ('#d5bef6', '#bca0e7') if dark else ('#654794', '#573b84')
         styles.append(f'''
-            PrimaryPushButton {{
+            {selector} {{
                 background: {normal}; color: {palette.on_accent};
                 border: 1px solid transparent; border-radius: 8px;
             }}
-            PrimaryPushButton:hover {{ background: {hover}; }}
-            PrimaryPushButton:pressed {{ background: {pressed}; }}
-            PrimaryPushButton:focus {{ border: 2px solid {palette.text}; }}
-            PrimaryPushButton:disabled {{
+            {selector}:hover {{ background: {hover}; }}
+            {selector}:pressed {{ background: {pressed}; }}
+            {selector}:focus {{ border: 2px solid {palette.text}; }}
+            {selector}:disabled {{
                 background: {palette.hover}; color: {palette.muted};
                 border-color: transparent;
             }}
@@ -133,7 +137,7 @@ def apply_control_skin(root: QWidget) -> None:
         apply_text_style(control)
         if control.property('remielleControlSkin'):
             continue
-        if isinstance(control, PrimaryPushButton):
+        if isinstance(control, PrimaryPushButton | TransparentTogglePushButton):
             apply_primary_skin(control)
         elif isinstance(control, SwitchButton):
             control.setCheckedIndicatorColor(LIGHT_PALETTE.violet, DARK_PALETTE.violet)
@@ -187,6 +191,11 @@ def apply_settings_skin(root: QWidget) -> None:
             # 不提前单独 polish 子标签，否则 Qt 会缓存旧的父级像素字体。
             height = QFontMetrics(title_font).height() + QFontMetrics(content_font).height() + 20
             card.setFixedHeight(max(card.height(), height))
+            # 展开组在创建时缓存标题栏高度。换字体后同步滚动区，避免第二行被裁切。
+            group = card.parentWidget()
+            if isinstance(group, ExpandSettingCard) and group.card is card:
+                group.setViewportMargins(0, card.height(), 0, 0)
+                group.setFixedHeight(card.height() + (group.view.height() if group.isExpand else 0))
         # 展开组已经去掉子卡边框，保留它的原有绘制约定。
         if 'paintEvent' in card.__dict__:
             continue
@@ -215,6 +224,11 @@ class RemielleIconBadge(QWidget):
         self.setFixedSize(34, 34)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         qconfig.themeChangedFinished.connect(self.update)
+
+    def set_icon(self, icon: FluentIcon) -> None:
+        if self._icon != icon:
+            self._icon = icon
+            self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
         color = getattr(skin_palette(), self._tone)

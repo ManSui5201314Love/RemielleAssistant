@@ -102,6 +102,7 @@ class ScheduleConfig(YamlConfig):
         self.load_error: str | None = None
         self._tasks: list[ScheduleTask] = []
         self._revisions: dict[str, int] = {}
+        self._change_count: int = 0
         self.data = {'version': 1, 'tasks': []}
         source = Path(self.file_path)
         if not source.exists():
@@ -131,6 +132,11 @@ class ScheduleConfig(YamlConfig):
     def get_task(self, task_id: str) -> ScheduleTask | None:
         """获取计划副本；删除后的计划返回空值。"""
         return next((deepcopy(task) for task in self._tasks if task.id == task_id), None)
+
+    @property
+    def change_count(self) -> int:
+        """编辑或运行状态成功落盘后才变化，供界面快速判断是否需要刷新。"""
+        return self._change_count
 
     def revision(self, task_id: str) -> int:
         """返回用户编辑次数，运行状态更新不会影响此值。"""
@@ -169,6 +175,7 @@ class ScheduleConfig(YamlConfig):
             self.data = previous
             raise
         self._tasks = validated
+        self._change_count += 1
         for task_id in edited_ids:
             self._revisions[task_id] = self.revision(task_id) + 1
 

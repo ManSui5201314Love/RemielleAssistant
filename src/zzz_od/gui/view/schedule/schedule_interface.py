@@ -37,6 +37,7 @@ from qfluentwidgets import (
     StrongBodyLabel,
     SubtitleLabel,
     TitleLabel,
+    TransparentTogglePushButton,
     TransparentToolButton,
     isDarkTheme,
     qconfig,
@@ -47,7 +48,12 @@ from one_dragon.base.operation.application.application_const import ONE_DRAGON_A
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
-from zzz_od.gui.widgets.remielle_theme import apply_control_skin, apply_primary_skin
+from zzz_od.gui.widgets.remielle_theme import (
+    DARK_PALETTE,
+    LIGHT_PALETTE,
+    apply_control_skin,
+    apply_primary_skin,
+)
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
@@ -56,6 +62,7 @@ if TYPE_CHECKING:
 STATUS_TEXT = {
     'queued': '排队中', 'running': '运行中', 'success': '已完成', 'completed': '已完成',
     'failed': '失败', 'cancelled': '已取消', 'skipped': '已跳过',
+    'partial': '部分完成',
     'expired': '已过期', 'interrupted': '已中断',
 }
 WEEKDAYS = ('周一', '周二', '周三', '周四', '周五', '周六', '周日')
@@ -63,7 +70,7 @@ WEEKDAYS = ('周一', '周二', '周三', '周四', '周五', '周六', '周日'
 
 def available_targets(ctx: ZContext) -> dict[str, str]:
     """只提供现有运行系统允许用户启动的应用。"""
-    result = {ONE_DRAGON_APP_ID: '蕾米埃尔小助手 · 日常任务'}
+    result = {ONE_DRAGON_APP_ID: '每日任务'}
     for app_id in ctx.run_context.standalone_apps:
         if app_id == ONE_DRAGON_APP_ID:
             continue
@@ -121,7 +128,6 @@ class ScheduleEditor(MessageBoxBase):
         self.policy_combo.addItem('忙碌时跳过', userData='skip')
         self.enabled_check: CheckBox = CheckBox('启用计划', self)
         self.enabled_check.setChecked(True)
-        form.addRow(SubtitleLabel('运行内容', self))
         for label, widget in (('名称', self.name_edit), ('账号', self.account_combo),
                               ('运行目标', self.target_combo), ('重复方式', self.repeat_combo),
                               ('执行时间', self.time_edit), ('执行日期', self.date_edit),
@@ -129,11 +135,10 @@ class ScheduleEditor(MessageBoxBase):
                               ('', self.enabled_check)):
             if widget is self.repeat_combo:
                 form.addRow(SubtitleLabel('时间安排', self))
-            elif widget is self.policy_combo:
-                form.addRow(SubtitleLabel('冲突处理', self))
             form.addRow(label, widget)
         self.viewLayout.addWidget(self.form_widget)
         self.error_label: BodyLabel = BodyLabel('', self)
+        self.error_label.setTextFormat(Qt.TextFormat.PlainText)
         self.error_label.setWordWrap(True)
         self.error_label.hide()
         self.viewLayout.addWidget(self.error_label)
@@ -237,8 +242,9 @@ class ScheduleTaskCard(RemielleCard):
         self.task: ScheduleTask = task
         self.page: ScheduleInterface = page
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(12)
+        self.next_at: datetime | None = None
+        layout.setContentsMargins(20, 16, 18, 16)
+        layout.setSpacing(8)
         header = QHBoxLayout()
         header.setSpacing(10)
         self.enabled_check: CheckBox = CheckBox(self)
@@ -264,7 +270,6 @@ class ScheduleTaskCard(RemielleCard):
         for button in (run_button, edit_button, self.more_button):
             header.addWidget(button)
         self.buttons.update({'立即运行': run_button, '编辑': edit_button})
-        layout.addLayout(header)
 
         self.more_menu: RoundMenu = RoundMenu(parent=self)
         self.copy_action: Action = Action(FluentIcon.COPY, '复制计划', self.more_menu)
@@ -276,9 +281,10 @@ class ScheduleTaskCard(RemielleCard):
         self.more_menu.addAction(self.delete_action)
 
         self.detail_layout: QBoxLayout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-        self.detail_layout.setSpacing(20)
+        self.detail_layout.setSpacing(22)
         time_layout = QVBoxLayout()
         time_layout.setSpacing(2)
+        time_layout.addStretch(1)
         self.time_label: TitleLabel = TitleLabel('', self)
         self.repeat_label: CaptionLabel = CaptionLabel('', self)
         self.repeat_label.setWordWrap(True)
@@ -288,6 +294,7 @@ class ScheduleTaskCard(RemielleCard):
         self.detail_layout.addLayout(time_layout, 1)
         details = QVBoxLayout()
         details.setSpacing(4)
+        details.addLayout(header)
         self.summary_label: BodyLabel = BodyLabel('', self)
         self.summary_label.setWordWrap(True)
         details.addWidget(self.summary_label)
@@ -297,26 +304,29 @@ class ScheduleTaskCard(RemielleCard):
         self.status_label: CaptionLabel = CaptionLabel('', self)
         self.status_label.setWordWrap(True)
         details.addWidget(self.status_label)
-        self.detail_layout.addLayout(details, 3)
+        self.detail_layout.addLayout(details, 5)
         layout.addLayout(self.detail_layout)
         cancel_button = PushButton('取消排队', self)
         cancel_button.clicked.connect(lambda: page._invoke(page.controller.cancel_pending, self.task.id))
         layout.addWidget(cancel_button, alignment=Qt.AlignmentFlag.AlignRight)
         self.buttons['取消排队'] = cancel_button
         self.search_text: str = ''
-        self.refresh_state()
+        for label in (self.name_label, self.summary_label, self.status_label, self.repeat_label, self.next_label):
+            label.setTextFormat(Qt.TextFormat.PlainText)
         apply_control_skin(self)
+        font = self.name_label.font()
+        font.setPointSizeF(13)
+        self.name_label.setFont(font)
 
     def _show_more_menu(self) -> None:
         self.more_menu.exec(self.more_button.mapToGlobal(self.more_button.rect().bottomLeft()))
 
-    def refresh_state(self) -> None:
+    def refresh_state(self, names: dict[int, str], targets: dict[str, str], now: datetime) -> None:
         """读取当前计划与账号名称，所有回调也使用最新计划对象。"""
         task = self.task
-        names = {instance.idx: instance.name for instance in self.page.ctx.one_dragon_config.instance_list}
         account = names.get(task.instance_idx, f'账号已删除（{task.instance_idx}）')
-        target = available_targets(self.page.ctx).get(task.app_id, f'目标不可用（{task.app_id}）')
-        period = {'daily': '每天', 'weekly': '每周 ' + '、'.join(WEEKDAYS[day - 1] for day in task.weekdays),
+        target = targets.get(task.app_id, f'目标不可用（{task.app_id}）')
+        period = {'daily': '每天', 'weekly': '、'.join(WEEKDAYS[day - 1] for day in task.weekdays),
                   'once': task.date or ''}[task.repeat]
         self.name_label.setText(task.name)
         self.enabled_check.setChecked(task.enabled)
@@ -325,14 +335,22 @@ class ScheduleTaskCard(RemielleCard):
         self.time_label.setText(task.time)
         self.repeat_label.setText(period)
         self.summary_label.setText(f'{account}  ·  {target}')
-        self.search_text = f'{task.name} {account} {target} {task.app_id} {task.id}'.casefold()
-        next_run = self.page.controller.service.next_run(task, datetime.now())
-        next_text = next_run.strftime('%m-%d %H:%M') if next_run else ('已停用' if not task.enabled else '无后续时间')
-        self.next_label.setText(f'下次 {next_text}  ·  忙碌时{"排队" if task.busy_policy == "queue" else "跳过"}')
+        self.search_text = f'{task.name} {account} {target} {task.app_id} {task.id} {task.time} {period}'.casefold()
+        self.next_at = self.page.controller.service.next_run(task, now)
+        next_text = '已停用' if not task.enabled else '无后续时间'
+        if self.next_at:
+            next_text = f'下次 {self.page.relative_time(self.next_at, now)}'
+        self.next_label.setText(f'{next_text}  ·  忙碌时{"排队" if task.busy_policy == "queue" else "跳过"}')
         status = STATUS_TEXT.get(task.last_status, task.last_status or '尚未运行')
         self.status_label.setText(
             f'{status}  ·  {task.last_message}' if task.last_message else status
         )
+        self.status_label.setVisible(bool(task.last_status or task.last_message))
+        tone = {'completed': 'success', 'success': 'success', 'failed': 'error', 'partial': 'gold',
+                'interrupted': 'error', 'running': 'violet', 'queued': 'violet'}.get(task.last_status, 'muted')
+        self.status_label.setTextColor(getattr(LIGHT_PALETTE, tone), getattr(DARK_PALETTE, tone))
+        tone = 'violet' if self.next_at else 'muted'
+        self.time_label.setTextColor(getattr(LIGHT_PALETTE, tone), getattr(DARK_PALETTE, tone))
         self.buttons['取消排队'].setVisible(task.last_status == 'queued')
         self.buttons['取消排队'].setEnabled(task.last_status == 'queued')
         self.buttons['立即运行'].setEnabled(
@@ -373,18 +391,25 @@ class ScheduleInterface(BaseInterface):
         self.new_button.clicked.connect(lambda: self.open_editor())
         heading.add_action(self.new_button)
         layout.addWidget(heading)
-        explanation = CaptionLabel('按电脑本地时间执行。请保持助手开启，错过的时段不会补跑。', content)
-        explanation.setWordWrap(True)
-        layout.addWidget(explanation)
+        self.upcoming = BodyLabel('', content)
+        self.upcoming.setTextFormat(Qt.TextFormat.PlainText)
+        self.upcoming.setWordWrap(True)
+        self.upcoming.setAccessibleName('筛选结果中最早的执行计划')
+        layout.addWidget(self.upcoming)
         filters = QHBoxLayout()
         self.search: SearchLineEdit = SearchLineEdit(content)
-        self.search.setPlaceholderText('搜索计划、账号或运行目标')
+        self.search.setPlaceholderText('搜索计划、账号、任务或时间')
         self.search.setAccessibleName('搜索定时计划')
         filters.addWidget(self.search, 1)
         self.category: ComboBox = ComboBox(content)
-        self.category.addItems(['全部计划', '已启用', '已停用'])
+        self.category.addItems(['全部计划', '已启用', '已停用', '当前账号', '需要处理'])
         self.category.setAccessibleName('筛选定时计划')
         filters.addWidget(self.category)
+        self.by_time = TransparentTogglePushButton(FluentIcon.DATE_TIME, '按时间', content)
+        self.by_time.setAccessibleName('按下次执行时间排序')
+        self.by_time.setToolTip('按下次执行时间排序，不改变实际排队顺序')
+        self.by_time.toggled.connect(self._filter_cards)
+        filters.addWidget(self.by_time)
         layout.addLayout(filters)
         self.run_controls: QWidget = QWidget(content)
         toolbar = FlowLayout(self.run_controls, needAni=False)
@@ -411,6 +436,7 @@ class ScheduleInterface(BaseInterface):
         layout.addLayout(status_row)
         layout.addWidget(self.run_controls)
         self.error_label: BodyLabel = BodyLabel('', content)
+        self.error_label.setTextFormat(Qt.TextFormat.PlainText)
         self.error_label.setWordWrap(True)
         self.error_label.hide()
         layout.addWidget(self.error_label)
@@ -425,6 +451,9 @@ class ScheduleInterface(BaseInterface):
         self.cards_layout.setContentsMargins(0, 0, 0, 0)
         self.cards_layout.setSpacing(12)
         layout.addLayout(self.cards_layout)
+        explanation = CaptionLabel('使用电脑本地时间。助手退出或电脑休眠期间错过的计划不会补跑。', content)
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
         layout.addStretch(1)
         scroll.setWidget(content)
         outer.addWidget(scroll)
@@ -435,6 +464,8 @@ class ScheduleInterface(BaseInterface):
         controller.error.connect(self._show_error)
         self.search.textChanged.connect(self._filter_cards)
         self.category.currentIndexChanged.connect(self._filter_cards)
+        apply_control_skin(content)
+        self.upcoming.setTextColor(LIGHT_PALETTE.violet, DARK_PALETTE.violet)
         self.refresh()
 
     def _show_error(self, message: str) -> None:
@@ -449,17 +480,23 @@ class ScheduleInterface(BaseInterface):
 
     def refresh(self) -> None:
         tasks = self.controller.service.tasks
+        names = {item.idx: item.name for item in self.ctx.one_dragon_config.instance_list}
+        miyoushe = getattr(getattr(self.window(), 'chat_controller', None), 'miyoushe', None)
+        if miyoushe is not None and miyoushe.account in names:
+            nickname = (miyoushe.snapshot.get('selected_role') or {}).get('nickname')
+            if nickname:
+                names[miyoushe.account] = nickname
+        targets = available_targets(self.ctx)
+        now = datetime.now()
         self.new_button.setEnabled(getattr(self.ctx, 'ready_for_application', True))
         existing = {card.task.id: card for card in self.cards}
         cards = []
-        for index, task in enumerate(tasks):
+        for task in tasks:
             card = existing.pop(task.id, None)
             if card is None:
                 card = ScheduleTaskCard(self, task)
             card.task = task
-            card.refresh_state()
-            if self.cards_layout.indexOf(card) != index:
-                self.cards_layout.insertWidget(index, card)
+            card.refresh_state(names, targets, now)
             cards.append(card)
         for card in existing.values():
             self.cards_layout.removeWidget(card)
@@ -469,7 +506,8 @@ class ScheduleInterface(BaseInterface):
         self.cards = cards
         self._filter_cards()
         run = self.ctx.run_context
-        self.running_label.setText(f'当前状态：{run.run_status_text}  ·  排队 {self.controller.service.pending_count} 项')
+        pending = self.controller.service.pending_count
+        self.running_label.setText(f'{run.run_status_text}  ·  排队 {pending} 项' if pending else run.run_status_text)
         self.pause_button.setText('继续' if run.is_context_pause else '暂停')
         self.pause_button.setIcon(FluentIcon.PLAY if run.is_context_pause else FluentIcon.PAUSE)
         self.pause_button.setEnabled(run.is_context_running or run.is_context_pause)
@@ -482,16 +520,34 @@ class ScheduleInterface(BaseInterface):
         if self.controller.error_message:
             self._show_error(self.controller.error_message)
 
+    @staticmethod
+    def relative_time(moment: datetime, now: datetime) -> str:
+        days = (moment.date() - now.date()).days
+        day = {0: '今天', 1: '明天', 2: '后天'}.get(days, moment.strftime('%m-%d'))
+        return f'{day} {moment:%H:%M}'
+
     def _filter_cards(self, *_args: object) -> None:
         query = self.search.text().strip().casefold()
         category = self.category.currentIndex()
         count = 0
-        for card in self.cards:
-            visible = (not query or query in card.search_text) and (
-                category == 0 or card.task.enabled == (category == 1)
-            )
+        active = self.ctx.one_dragon_config.current_active_instance
+        next_card = None
+        ordered = sorted(self.cards, key=lambda row: row.next_at or datetime.max) if self.by_time.isChecked() else self.cards
+        for index, card in enumerate(ordered):
+            if self.cards_layout.indexOf(card) != index:
+                self.cards_layout.insertWidget(index, card)
+            matches = (True, card.task.enabled, not card.task.enabled,
+                       card.task.instance_idx == getattr(active, 'idx', None),
+                       card.task.last_status in {'failed', 'interrupted', 'partial', 'expired', 'skipped'})
+            visible = (not query or query in card.search_text) and matches[category]
             card.setVisible(visible)
             count += int(visible)
+            if visible and card.next_at and (next_card is None or card.next_at < next_card.next_at):
+                next_card = card
+        self.upcoming.setVisible(next_card is not None)
+        self.upcoming.setText(f'{"筛选内下次执行" if category or query else "下次执行"}    '
+                              f'{self.relative_time(next_card.next_at, datetime.now())}   ·   {next_card.task.name}'
+                              if next_card else '')
         self.count_label.setText(
             f'{len(self.cards)} 项计划 · {sum(card.task.enabled for card in self.cards)} 项启用'
             if count == len(self.cards) else f'显示 {count} / {len(self.cards)} 项计划'

@@ -124,14 +124,17 @@ class SemanticButton(QPushButton):
 
     def apply_theme(self) -> None:
         palette = skin_palette()
+        # plain_label 的局部样式优先于父按钮；换肤直接同步文字，动画帧只改底色。
+        caption_style = f'color: {palette.text}; border: none; background: transparent;'
+        if self.caption.styleSheet() != caption_style:
+            self.caption.setStyleSheet(caption_style)
         color = semantic_color(self.accent, self.label)
         rgb = f'{color.red()}, {color.green()}, {color.blue()}'
         alpha = round((25 if isDarkTheme() else 16) + self._emphasis * 30)
         edge = round(35 + self._emphasis * 100)
         self.setStyleSheet(f'QPushButton {{ background: rgba({rgb}, {alpha}); border: 1px solid rgba({rgb}, {edge}); border-radius: 10px; }} '
                            f'QPushButton:hover {{ background: rgba({rgb}, {alpha + 12}); }} '
-                           f'QPushButton:focus {{ border: 2px solid {palette.violet}; }} '
-                           f'QLabel {{ color: {palette.text}; border: none; background: transparent; }}')
+                           f'QPushButton:focus {{ border: 2px solid {palette.violet}; }}')
 
 
 class ResponsiveGrid(QWidget):

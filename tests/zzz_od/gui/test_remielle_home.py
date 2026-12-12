@@ -66,7 +66,7 @@ def test_daily_count_excludes_weekly_and_disabled_and_unknown_charge(page):
     assert '每周任务' in page.last_text.text()
 
 
-def test_home_shows_real_miyoushe_energy_roster_and_gacha(page, tmp_path):
+def test_home_shows_real_miyoushe_energy_roster_and_gacha(page, tmp_path, app):
     from threading import Event
 
     from zzz_od.gui.services.miyoushe_controller import MiyousheController
@@ -78,26 +78,52 @@ def test_home_shows_real_miyoushe_energy_roster_and_gacha(page, tmp_path):
     api.prepare_notes_credentials.side_effect = lambda auth, cancel, force=False: auth
     api.dashboard.return_value = {'sections': {
         'profile': {'ok': True, 'data': {'active_days': 123, 'achievements': 456, 'agent_count': 34, 'bangboo_count': 21}},
-        'agents': {'ok': True, 'data': [{'id': 1011, 'name': '安比', 'level': 60}]},
+        'agents': {'ok': True, 'data': [{'id': 1011, 'name': '安比', 'level': 60, 'rarity': 'A'}]},
         'notes': {'ok': True, 'data': {'energy': {'current': 180, 'maximum': 240},
                                       'engagement': {'current': 400, 'maximum': 400}}},
-        'gacha': {'ok': True, 'data': {'pools': {'GACHA_TYPE_CHARACTER_UP': {'ok': True, 'data': {
-            'complete': False, 'records': [{'id': '123', 'name': '蕾米埃尔', 'rarity': 'S', 'time': '2026-12-05T10:00:00+08:00'}]}}}}}}}
+        'gacha': {'ok': True, 'data': {'pools': {'GACHA_TYPE_WEAPON_UP': {'ok': True, 'data': {
+            'complete': False, 'records': [{'id': '123', 'name': '深海访客', 'item_type': '音擎', 'rarity': 'S',
+                                            'time': '2026-12-05T10:00:00+08:00'}]}}}}}}}
     svc = MiyousheService(MiyousheStore(tmp_path), api)
     svc.bind(0, Credentials('123456', 'a' * 32, {'ltuid': '123456', 'ltoken': 'private'}),
              [Role('100000001', 'prod_gf_cn', '测试角色', '官服', 60)])
     assert svc.query(0, 'get_miyoushe_dashboard', {}, Event())['ok']
     controller = MiyousheController(svc, 0)
     try:
+        page._apply_layout(1100)
         page.set_miyoushe_controller(controller)
+        assert page.local_status.parentWidget() is page.side
         page.refresh_status()
         assert page.stats[2].value.text() == '180 / 240'
         assert '米游社' in page.stats[2].note.text()
         assert '测试角色' in page.miyoushe_card.profile.text()
         assert page.stats[0].value.text() == '测试角色'
         assert page.miyoushe_card.agent_gallery.tiles[0].picture.accessibleName() == '安比图片'
-        assert '蕾米埃尔' in page.miyoushe_card.gacha.text()
+        assert '深海访客' in page.miyoushe_card.gacha.text()
         assert '400/400' in page.miyoushe_card.daily.text()
+        page.miyoushe_card.gacha_button.click()
+        app.processEvents()
+        dialog = page._miyoushe_dialog
+        assert dialog.isVisible() and dialog.panel.records.category.currentData() == 'gacha'
+        assert dialog.panel.records.pool.currentData() == 'GACHA_TYPE_WEAPON_UP'
+        assert dialog.panel.records.table.item(0, 1).text() == '深海访客'
+        dialog.close()
+        page.miyoushe_card.roster_button.click()
+        app.processEvents()
+        assert page._miyoushe_dialog is dialog and dialog.panel.records.category.currentData() == 'agents'
+        assert dialog.panel.records.table.item(0, 0).text() == '安比'
+        dialog.close()
+        api.dashboard.assert_called_once()
+        page.ctx.current_instance_idx = 1
+        page.ctx.one_dragon_config.current_active_instance.name = '新账号'
+        page.refresh_status()
+        assert page.miyoushe_card.profile.text() == '新账号'
+        assert page.local_status.parentWidget() is page.game_column
+        assert not page.miyoushe_card.agent_gallery.tiles
+        assert page.miyoushe_card.gacha_title.isHidden() and page.miyoushe_card.daily.isHidden()
+        assert not page.miyoushe_card.daily.metrics['engagement'][2].text()
+        assert page.stats[2].isHidden() and not page.stats[2].note.toolTip()
+        assert page.stats[2].progress.value() == 0
         controller.account_changed(1)
         assert '测试角色' not in page.miyoushe_card.profile.text()
         assert page.stats[2].value.text() == '未知'
@@ -159,12 +185,88 @@ def test_plan_status_update_preserves_row_and_updates_accessible_content(page):
     assert '失败' in daily.toolTip()
 
 
+def test_home_only_pending_filter_tracks_new_results_without_mutating_selection(page):
+    page.refresh_status()
+    row = page.plan_rows['daily']
+    page.pending_only.click()
+    assert row.isHidden() and not page.filtered_empty.isHidden()
+    page.ctx.run_context.get_run_record('daily', 0).run_status_under_now = 2
+    page.refresh_status()
+    assert not row.isHidden() and page.filtered_empty.isHidden()
+    assert page.plan_rows['daily'] is row
+    page.pending_only.click()
+    assert all(not item.isHidden() for item in page.plan_rows.values())
+    assert page.miyoushe_card.profile.text() == '测试账号'
+    assert page.miyoushe_card.metric_strip.isHidden()
+    page.window().switchTo.assert_not_called()
+
+
 def test_busy_cannot_start(page, monkeypatch):
     page.ctx.run_context.is_busy = True
     monkeypatch.setattr(page, 'show_info_bar', Mock())
     page._start_one_dragon()
     assert not page.ctx.signal.start_onedragon
     page.main_window.switchTo.assert_not_called()
+
+
+def test_home_repairs_path_in_account_settings_and_returns_without_starting(page, monkeypatch):
+    window = page.main_window
+    window.stackedWidget.addWidget(page)
+    accounts = QWidget()
+    accounts.setObjectName('app_accounts_interface')
+    accounts.stacked_widget = QStackedWidget(accounts)
+    for route in ('miyoushe_account_interface', 'setting_instance_interface'):
+        child = QWidget()
+        child.setObjectName(route)
+        accounts.stacked_widget.addWidget(child)
+    window.stackedWidget.addWidget(accounts)
+    window.switchTo = window.stackedWidget.setCurrentWidget
+    page.miyoushe_card.open_button.click()
+    assert window.stackedWidget.currentWidget() is accounts
+    window.switchTo(page)
+    missing = [('缺少路径', 'app_accounts_interface', 'setting_instance_interface')]
+    monkeypatch.setattr(home, 'check_pre_flight', lambda ctx: missing)
+    page.refresh_status()
+    assert not page.configure_button.isHidden()
+    page.configure_button.click()
+    assert window.stackedWidget.currentWidget() is accounts
+    assert accounts.stacked_widget.currentWidget().objectName() == 'setting_instance_interface'
+    missing.clear()
+    window._preparation_return_bar.return_button.click()
+    assert window.stackedWidget.currentWidget() is page
+    page.refresh_status()
+    assert page.configure_button.isHidden() and page.checks_text.text() == '基础配置已就绪'
+    assert not page.ctx.signal.start_onedragon
+
+
+@pytest.mark.parametrize('change', ['none', 'account', 'busy', 'generation', 'cancel'])
+def test_home_opens_only_selected_missing_task_if_still_idle(page, monkeypatch, change):
+    run = page.ctx.run_context
+    run.get_application_issues = lambda app_id, *_: [home.ApplicationIssue('missing_plan', '没有计划', app_id)]
+    opened = Mock(return_value=True)
+    monkeypatch.setattr(home, 'open_preparation_issue', opened)
+    monkeypatch.setattr(page, 'show_info_bar', Mock())
+
+    def choose():
+        if change == 'account':
+            page.ctx.current_instance_idx += 1
+        elif change == 'busy':
+            run.is_busy = True
+        elif change == 'generation':
+            run.stop_generation += 1
+        return home.PreFlightAction.CANCEL if change == 'cancel' else home.PreFlightAction.CONFIGURE
+
+    dialog = SimpleNamespace(cancelButton=Mock(), exec=choose, selected_issue_index=1)
+    factory = Mock(return_value=dialog)
+    monkeypatch.setattr(home, 'PreFlightCheckDialog', factory)
+    page.refresh_status()
+    page.configure_button.click()
+    assert factory.call_args.args[0] == ['每日任务：没有计划', '每周任务：没有计划']
+    if change == 'none':
+        assert opened.call_count == 1 and opened.call_args.args[2].app_id == 'weekly'
+    else:
+        opened.assert_not_called()
+    assert not page.ctx.signal.start_onedragon
 
 
 def test_preflight_cancel_cannot_start(page, monkeypatch):
@@ -225,12 +327,25 @@ def test_mascot_preserves_original_gifs_and_click_cycle(page):
 
 
 def test_initializing_does_not_create_empty_group_cache(page):
+    page.refresh_status()
+    assert page.plan_text.isHidden()
     page.ctx.ready_for_application = False
     page.ctx.app_group_manager.get_one_dragon_group_config = Mock(side_effect=AssertionError('不应读取'))
     page.refresh_status()
     assert '初始化' in page.status_label.text()
+    assert not page.plan_text.isHidden()
     assert not page.start_button.isEnabled()
     page.ctx.app_group_manager.get_one_dragon_group_config.assert_not_called()
+
+
+def test_unbound_and_configuration_error_after_a_successful_load(page):
+    page.refresh_status()
+    assert page.miyoushe_card.roster_title.isHidden() and page.stats[2].isHidden()
+    assert page.miyoushe_card.open_button.text() == '连接米游社'
+    page.ctx.app_group_manager.get_one_dragon_group_config = Mock(side_effect=OSError('暂不可读'))
+    page.refresh_status()
+    assert not page.plan_text.isHidden() and '不可用' in page.plan_text.text()
+    assert not page.plan_rows and page.filtered_empty.isHidden()
 
 
 def test_record_error_does_not_hide_charge_or_schedule(page):

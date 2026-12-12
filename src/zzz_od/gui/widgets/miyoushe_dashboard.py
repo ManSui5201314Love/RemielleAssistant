@@ -5,6 +5,7 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QBoxLayout,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -17,15 +18,24 @@ from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     ComboBox,
+    FluentIcon,
+    ProgressBar,
     PushButton,
     SubtitleLabel,
     TableWidget,
     TitleLabel,
+    TransparentPushButton,
 )
 
 from zzz_od.gui.services.miyoushe_controller import MiyousheController
 from zzz_od.gui.widgets.miyoushe_images import MiyoushePicture
-from zzz_od.gui.widgets.remielle_theme import DARK_PALETTE, LIGHT_PALETTE
+from zzz_od.gui.widgets.remielle_card import RemielleCard
+from zzz_od.gui.widgets.remielle_theme import (
+    DARK_PALETTE,
+    LIGHT_PALETTE,
+    apply_text_style,
+    tone_colors,
+)
 from zzz_od.miyoushe.item_images import weapon_images
 from zzz_od.miyoushe.record_models import GACHA_POOLS, gacha_item_type
 
@@ -42,10 +52,12 @@ def plain_label(label: BodyLabel | CaptionLabel | SubtitleLabel | TitleLabel) ->
 class MiyousheGallery(QWidget):
     """图片与文字直接排在页面上，按宽度换行，不再加一层卡片。"""
 
-    def __init__(self, parent: QWidget | None = None, *, limit: int = 6, tile_size: int = 88) -> None:
+    def __init__(self, parent: QWidget | None = None, *, limit: int = 6, tile_size: int = 88,
+                 summary: bool = False) -> None:
         super().__init__(parent)
         self.limit: int = limit
         self.tile_size: int = tile_size
+        self._summary = summary
         self.tiles: list[QWidget] = []
         self._signature: tuple = ()
         self._beside: bool = False
@@ -95,12 +107,19 @@ class MiyousheGallery(QWidget):
             name.setToolTip(row['name'])
             if beside:
                 name.setWordWrap(True)
+                apply_text_style(name)
+                font = name.font()
+                font.setBold(True)
+                name.setFont(font)
             else:
                 name.setText(name.fontMetrics().elidedText(row['name'], Qt.TextElideMode.ElideRight, self.tile_size))
+                name.setAlignment(Qt.AlignmentFlag.AlignCenter)
             column.addWidget(name)
             detail = (f'Lv.{row["level"]} · {row.get("rarity", "未知")}' if 'level' in row
                       else f'{row.get("item_type", "未知")} · {row.get("rarity", "未知")} 级')
             caption = CaptionLabel(detail, tile)
+            if not beside:
+                caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
             caption.setTextColor(LIGHT_PALETTE.muted, DARK_PALETTE.muted)
             column.addWidget(caption)
             if 'pool' in row:
@@ -108,8 +127,13 @@ class MiyousheGallery(QWidget):
                                     row.get('time', '')[:10], tile)
                 date.setToolTip(row.get('time', '').replace('T', ' '))
                 column.addWidget(date)
-                label_type = SubtitleLabel if beside else CaptionLabel
+                label_type = SubtitleLabel if beside and 'interval' in row else CaptionLabel
                 interval = label_type(f'{row["interval"]} 抽' if 'interval' in row else '抽数未知', tile)
+                if 'interval' not in row:
+                    interval.setTextColor(LIGHT_PALETTE.muted, DARK_PALETTE.muted)
+                if not beside:
+                    date.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                    interval.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 interval.setToolTip('与同一频道上一次 S 级之间的抽数，包含本次；上一次不在可见记录中时不推算。')
                 column.addWidget(interval)
             if beside:
@@ -119,7 +143,11 @@ class MiyousheGallery(QWidget):
         self.setVisible(bool(rows))
 
     def _reflow(self) -> None:
-        columns = 1 if self._beside else max(1, min(self.limit, (self.width() + 12) // (self.tile_size + 12)))
+        if self._beside:
+            columns = 2 if self._summary and self.width() >= 556 else 1
+            self.grid.setColumnStretch(1, int(columns == 2))
+        else:
+            columns = max(1, min(self.limit, (self.width() + 12) // (self.tile_size + 12)))
         for index, tile in enumerate(self.tiles):
             self.grid.addWidget(tile, index // columns, index % columns)
 
@@ -154,28 +182,122 @@ def illustrated_gacha(sections: dict, *, s_only: bool = False) -> list[dict]:
     return sorted(records.values(), key=lambda row: row['time'], reverse=True)
 
 
+class DailySummary(QWidget):
+    """按便笺实际返回的项目排版，不把缺失或无上限的数据画成零进度。"""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        content = QVBoxLayout(self)
+        content.setContentsMargins(0, 8, 0, 8)
+        content.setSpacing(6)
+        self.grid = QGridLayout()
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setHorizontalSpacing(18)
+        self.grid.setVerticalSpacing(12)
+        content.addLayout(self.grid)
+        self.metrics: dict[str, tuple[QWidget, CaptionLabel, SubtitleLabel, ProgressBar]] = {}
+        for key, caption, tone in (
+            ('engagement', '活跃度', 'violet'), ('bounty_commission', '悬赏委托', 'rose'),
+            ('weekly_task', '周常进度', 'gold'), ('survey_points', '调查点数', 'aqua'),
+        ):
+            item = QWidget(self)
+            layout = QVBoxLayout(item)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(6)
+            title = CaptionLabel(caption, item)
+            number = SubtitleLabel(item)
+            number.setTextFormat(Qt.TextFormat.PlainText)
+            bar = ProgressBar(item, useAni=False)
+            bar.setFixedHeight(4)
+            bar.setCustomBarColor(*tone_colors(tone))
+            bar.setAccessibleName(caption)
+            for widget in (title, number, bar):
+                layout.addWidget(widget)
+            self.metrics[key] = (item, title, number, bar)
+            item.hide()
+        self.note = CaptionLabel(self)
+        plain_label(self.note)
+        content.addWidget(self.note)
+        self._summary: str = ''
+        self._columns: int = 0
+        self._active: tuple[str, ...] = ()
+
+    def set_notes(self, notes: dict, stale: bool) -> None:
+        summary, active = [], []
+        for key, (item, title, number, bar) in self.metrics.items():
+            value = notes.get(key)
+            if not value:
+                item.hide()
+                number.clear()
+                bar.setValue(0)
+                continue
+            active.append(key)
+            current, maximum = value['current'], value['maximum']
+            number.setText(f'{current}/{maximum}')
+            summary.append(f'{title.text()} {number.text()}')
+            bar.setVisible(maximum > 0)
+            if maximum > 0:
+                bar.setValue(min(100, round(100 * current / maximum)))
+            item.show()
+        scratch = {'done': '刮刮卡已刮', 'pending': '刮刮卡未刮'}.get(notes.get('scratch_card'))
+        store = {'revenue_available': '录像店收益可领取', 'open': '录像店营业中',
+                 'closed': '录像店未营业'}.get(notes.get('video_store'))
+        details = [value for value in (scratch, store) if value]
+        if not active and not details:
+            details.append('街区日常 · 未知')
+        if stale:
+            details.append('旧快照')
+        self.note.setText('  ·  '.join(details))
+        self.note.setVisible(bool(details))
+        self._summary = ' · '.join([*summary, *details])
+        self.setAccessibleName(self._summary)
+        if tuple(active) != self._active:
+            self._active = tuple(active)
+            self._columns = 0
+        self._reflow()
+
+    def text(self) -> str:
+        return self._summary
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._reflow()
+
+    def _reflow(self) -> None:
+        columns = max(1, min(len(self._active), (self.width() + 18) // 124))
+        if columns == 3 and len(self._active) == 4:
+            columns = 2
+        if columns == self._columns:
+            return
+        self._columns = columns
+        for item, *_ in self.metrics.values():
+            self.grid.removeWidget(item)
+        for index, key in enumerate(self._active):
+            self.grid.addWidget(self.metrics[key][0], index // columns, index % columns)
+
+
 class MiyousheOverviewCard(QWidget):
     """总览直接显示游戏数据，所有详情与刷新仍使用同一个控制器。"""
 
     openRequested = Signal()
+    recordsRequested = Signal(str, str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.controller: MiyousheController | None = None
+        self._account_name: str = '未知'
+        self._account: int | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(14)
-        heading = QHBoxLayout()
-        heading.addWidget(CaptionLabel('我的绳网档案', self), 1)
-        self.refresh_button = PushButton('同步游戏数据', self)
-        self.open_button = PushButton('查看详情', self)
-        heading.addWidget(self.refresh_button)
-        heading.addWidget(self.open_button)
-        layout.addLayout(heading)
-        spotlight = QHBoxLayout()
+        layout.setSpacing(16)
+        self.banner = RemielleCard(self, hero=True)
+        self.banner.setMinimumHeight(216)
+        spotlight = QHBoxLayout(self.banner)
+        spotlight.setContentsMargins(24, 18, 20, 18)
+        spotlight.setSpacing(16)
         identity = QVBoxLayout()
-        identity.setSpacing(8)
-        self.profile = TitleLabel('未知', self)
+        identity.setSpacing(5)
+        self.profile = TitleLabel('未知', self.banner)
         plain_label(self.profile)
         identity.addWidget(self.profile)
         self.role_caption = CaptionLabel(self)
@@ -185,12 +307,13 @@ class MiyousheOverviewCard(QWidget):
         self.account_progress = CaptionLabel(self)
         plain_label(self.account_progress)
         identity.addWidget(self.account_progress)
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(20)
-        grid.setVerticalSpacing(12)
+        self.metric_strip = QWidget(self.banner)
+        grid = QHBoxLayout(self.metric_strip)
+        grid.setContentsMargins(0, 9, 0, 9)
+        grid.setSpacing(10)
         self.metrics: dict[str, BodyLabel] = {}
-        for index, key in enumerate(('active_days', 'achievements', 'agent_count', 'bangboo_count')):
-            metric = QWidget(self)
+        for key in ('active_days', 'achievements', 'agent_count', 'bangboo_count'):
+            metric = QWidget(self.metric_strip)
             metric_column = QVBoxLayout(metric)
             metric_column.setContentsMargins(0, 0, 0, 0)
             metric_column.setSpacing(2)
@@ -202,30 +325,61 @@ class MiyousheOverviewCard(QWidget):
                                   'agent_count': '代理人', 'bangboo_count': '邦布'}[key], metric)
             title.setTextColor(LIGHT_PALETTE.muted, DARK_PALETTE.muted)
             metric_column.addWidget(title)
-            grid.addWidget(metric, index // 2, index % 2)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
-        identity.addLayout(grid)
+            grid.addWidget(metric, 1)
+        identity.addWidget(self.metric_strip)
+        actions = QHBoxLayout()
+        actions.setSpacing(10)
+        self.refresh_button = PushButton(FluentIcon.SYNC, '同步游戏数据', self.banner)
+        self.open_button = PushButton(FluentIcon.PEOPLE, '查看详情', self.banner)
+        actions.addWidget(self.refresh_button)
+        actions.addWidget(self.open_button)
+        actions.addStretch(1)
+        identity.addLayout(actions)
         spotlight.addLayout(identity, 1)
-        self.featured = MiyoushePicture(self, size=QSize(168, 168))
-        spotlight.addWidget(self.featured, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addLayout(spotlight)
-        self.notes_row = QVBoxLayout()
-        self.notes_row.setSpacing(8)
+        self.portrait = QWidget(self.banner)
+        portrait = QVBoxLayout(self.portrait)
+        portrait.setContentsMargins(0, 0, 0, 0)
+        portrait.setSpacing(6)
+        self.featured = MiyoushePicture(self.portrait, size=QSize(148, 148))
+        self.featured_name = CaptionLabel(self.portrait)
+        self.featured_name.setTextFormat(Qt.TextFormat.PlainText)
+        self.featured_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.featured_name.setFixedWidth(148)
+        portrait.addWidget(self.featured)
+        portrait.addWidget(self.featured_name)
+        spotlight.addWidget(self.portrait, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.banner)
+        self._compact: bool = False
+        self._agents: list[dict] = []
+        self.notes_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.notes_row.setSpacing(24)
         layout.addLayout(self.notes_row)
-        self.roster, self.daily, self.gacha = (BodyLabel(self) for _ in range(3))
-        for label in (self.roster, self.daily, self.gacha):
+        self.roster, self.gacha = CaptionLabel(self), CaptionLabel(self)
+        for label in (self.roster, self.gacha):
             plain_label(label)
-        self.daily.setTextColor(LIGHT_PALETTE.muted, DARK_PALETTE.muted)
-        self.notes_row.addWidget(self.daily)
+        self.daily = DailySummary(self)
+        self.notes_row.addWidget(self.daily, 2)
         roster_heading = QHBoxLayout()
-        roster_heading.addWidget(SubtitleLabel('代理人', self), 1)
+        self.roster_title = SubtitleLabel('代理人', self)
+        roster_heading.addWidget(self.roster_title, 1)
         roster_heading.addWidget(self.roster)
+        self.roster_button = TransparentPushButton('全部档案  ›', self)
+        self.roster_button.setAccessibleName('查看全部代理人档案')
+        self.roster_button.clicked.connect(lambda: self.recordsRequested.emit('agents', ''))
+        roster_heading.addWidget(self.roster_button)
         layout.addLayout(roster_heading)
-        self.agent_gallery = MiyousheGallery(self)
+        self.agent_gallery = MiyousheGallery(self, tile_size=104)
         layout.addWidget(self.agent_gallery)
-        layout.addWidget(SubtitleLabel('最近的 S 级调频', self))
-        self.gacha_gallery = MiyousheGallery(self, limit=4)
+        self.gacha_title = SubtitleLabel('最近的 S 级调频', self)
+        gacha_heading = QHBoxLayout()
+        gacha_heading.addWidget(self.gacha_title, 1)
+        self.gacha_button = TransparentPushButton('调频记录  ›', self)
+        self.gacha_button.setAccessibleName('查看调频记录和逐抽明细')
+        self._latest_pool = ''
+        self.gacha_button.clicked.connect(lambda: self.recordsRequested.emit('gacha', self._latest_pool))
+        gacha_heading.addWidget(self.gacha_button)
+        layout.addLayout(gacha_heading)
+        self.gacha_gallery = MiyousheGallery(self, limit=4, tile_size=108, summary=True)
         layout.addWidget(self.gacha_gallery)
         layout.addWidget(self.gacha)
         self.source = CaptionLabel(self)
@@ -234,6 +388,34 @@ class MiyousheOverviewCard(QWidget):
         self.open_button.clicked.connect(self.openRequested)
         self.refresh_button.clicked.connect(self._refresh_data)
         self.refresh()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        compact = event.size().width() < 540
+        if compact == self._compact:
+            return
+        self._compact = compact
+        self.notes_row.setDirection(QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight)
+        self.notes_row.setSpacing(4 if compact else 24)
+        self._arrange_agents()
+
+    def _arrange_agents(self) -> None:
+        roster = self._agents
+        # 小窗口或仅有一名代理人时，直接在图集中显示，避免同一张脸出现两次。
+        featured = next((item for item in roster if item.get('chosen')), roster[0] if roster else {})
+        show = len(roster) > 1 and not self._compact and bool(featured.get('icon_url'))
+        self.portrait.setVisible(show)
+        self.featured.set_source(featured.get('icon_url', '') if show else '', featured.get('name', '代理人'))
+        caption = f'{featured["name"]} · Lv.{featured["level"]}' if show else ''
+        self.featured_name.setText(self.featured_name.fontMetrics().elidedText(caption, Qt.TextElideMode.ElideRight, 148))
+        self.featured_name.setToolTip(caption)
+        self.agent_gallery.set_items([item for item in roster if item is not featured] if show else roster)
+
+    def set_account_name(self, name: str, account: int | None = None) -> None:
+        """未连接米游社时沿用本地账号名，等级与区服仍只来自官方快照。"""
+        if (name, account) != (self._account_name, self._account):
+            self._account_name, self._account = name, account
+            self.refresh()
 
     def set_controller(self, controller: MiyousheController) -> None:
         if self.controller is not None:
@@ -248,16 +430,27 @@ class MiyousheOverviewCard(QWidget):
 
     def refresh(self) -> None:
         controller = self.controller
+        # 主窗口和米游社控制器可能先后收到切号信号，过渡时不能展示上一个账号的快照。
+        if controller and self._account is not None and self._account != controller.account:
+            controller = None
         snapshot = controller.snapshot if controller else {}
         role = snapshot.get('selected_role') or {}
         dashboard = controller.dashboard if controller else {}
         sections = dashboard.get('sections', {})
         connected = snapshot.get('state') == 'connected'
+        has_data = connected or bool(sections)
+        for element in (self.daily, self.roster_title, self.roster, self.roster_button,
+                        self.gacha_title, self.gacha, self.gacha_button):
+            element.setVisible(has_data)
+        self.banner.setMinimumHeight(216 if has_data else 152)
+        self.refresh_button.setVisible(connected)
+        self.metric_strip.setVisible(connected)
         self.refresh_button.setEnabled(bool(controller and connected and not controller.busy))
         self.refresh_button.setText('正在同步…' if controller and controller.action == 'dashboard' else '同步游戏数据')
         self.open_button.setText('查看详情' if role else '连接米游社')
-        self.profile.setText(role.get('nickname', '未知'))
-        self.role_caption.setText(f'绳网等级 {role["level"]} · {role["region_name"]}' if role else '尚未连接米游社')
+        self.profile.setText(role.get('nickname') or self._account_name)
+        self.role_caption.setText(f'绳网等级 {role["level"]} · {role["region_name"]}' if role else
+                                  '连接米游社后，可查看电量、代理人和调频记录。')
         profile = sections.get('profile', {})
         values = profile.get('data', {}) if profile.get('ok') else {}
         account_progress = []
@@ -273,21 +466,9 @@ class MiyousheOverviewCard(QWidget):
         roster = agents.get('data', []) if agents.get('ok') else []
         self.roster.setText(f'已同步 {len(roster)} 位' if agents.get('ok') else '未知')
         self.roster.setToolTip(' · '.join(item['name'] for item in roster[:6]) if roster else agents.get('error', '请先同步游戏数据'))
-        featured = next((item for item in roster if item.get('chosen')), roster[0] if roster else {})
-        self.featured.set_source(featured.get('icon_url', ''), featured.get('name', '代理人'))
-        self.featured.setVisible(bool(roster))
-        self.agent_gallery.set_items([item for item in roster if item is not featured] if len(roster) > 1 else roster)
-        notes = controller.notes if controller else {}
-        daily = []
-        for key, title in (('engagement', '活跃度'), ('bounty_commission', '悬赏委托'),
-                           ('survey_points', '调查点数'), ('weekly_task', '周常进度')):
-            value = notes.get(key)
-            if value:
-                daily.append(f'{title} {value["current"]}/{value["maximum"]}')
-        scratch = {'done': '刮刮卡已刮', 'pending': '刮刮卡未刮'}.get(notes.get('scratch_card'))
-        store = {'revenue_available': '录像店收益可领取', 'open': '录像店营业中', 'closed': '录像店未营业'}.get(notes.get('video_store'))
-        daily.extend(value for value in (scratch, store) if value)
-        self.daily.setText(' · '.join(daily) if daily else '街区日常 · 未知')
+        self._agents = roster
+        self._arrange_agents()
+        self.daily.set_notes(controller.notes if controller else {}, bool(snapshot.get('notes_stale')))
         pools = sections.get('gacha', {}).get('data', {}).get('pools', {})
         records = [item for outcome in pools.values() if outcome.get('ok') for item in outcome['data']['records']]
         succeeded = sum(outcome.get('ok', False) for outcome in pools.values())
@@ -302,7 +483,10 @@ class MiyousheOverviewCard(QWidget):
         hint = ('仅包含成功同步频道的本轮可见记录，不代表全部历史；在详情中切换频道。' if succeeded else
                 sections.get('gacha', {}).get('error', '请先同步游戏数据'))
         self.gacha.setToolTip('；'.join([hint, *gacha_errors]))
-        self.gacha_gallery.set_items(illustrated_gacha(sections, s_only=True))
+        pictures = illustrated_gacha(sections, s_only=True)
+        self._latest_pool = pictures[0]['pool'] if pictures else next(
+            (key for key, outcome in pools.items() if outcome.get('ok')), '')
+        self.gacha_gallery.set_items(pictures, beside=True)
         failures = [f'{name}：{item["error"]}' for name, item in sections.items() if not item.get('ok')]
         labels = {'profile': '账号概况', 'agents': '代理人', 'bangboos': '邦布', 'notes': '便笺', 'gacha': '调频记录'}
         for key, title in labels.items():
@@ -312,12 +496,14 @@ class MiyousheOverviewCard(QWidget):
         source = (f'米游社接口快照 · {observed[:19].replace("T", " ")}' if observed else status)
         if snapshot.get('dashboard_stale'):
             source += ' · 旧快照，等待刷新'
-        if controller and (controller.busy or controller.state not in {'connected', 'not_logged_in'}):
+        show_status = controller and (controller.busy or controller.state not in {'connected', 'not_logged_in'})
+        if show_status and observed:
             source += f'\n{status}'
         if failures:
             source += f' · {len(failures)} 项暂不可用'
         self.source.setToolTip('；'.join(failures))
         self.source.setText(source)
+        self.source.setVisible(has_data or bool(show_status))
 
 
 class MiyousheRecordsView(QWidget):
