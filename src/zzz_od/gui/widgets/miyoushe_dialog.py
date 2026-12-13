@@ -1,6 +1,8 @@
 """米游社扫码与便笺视图；主窗口、账号页和桌宠复用同一状态。"""
 from __future__ import annotations
 
+from pathlib import Path
+
 import cv2
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QHideEvent, QImage, QPixmap
@@ -10,7 +12,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -21,13 +22,15 @@ from qfluentwidgets import (
     PrimaryPushButton,
     ProgressBar,
     PushButton,
+    ScrollArea,
     SubtitleLabel,
     qconfig,
 )
 
+from one_dragon.utils.os_utils import get_work_dir
 from zzz_od.gui.services.miyoushe_controller import MiyousheController
 from zzz_od.gui.widgets.miyoushe_dashboard import MiyousheRecordsView
-from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
+from zzz_od.gui.widgets.remielle_mascot import DEFAULT_ASSET_DIR
 from zzz_od.gui.widgets.remielle_theme import (
     apply_control_skin,
     apply_primary_skin,
@@ -47,11 +50,22 @@ class MiyoushePanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(26, 22, 26, 22)
         layout.setSpacing(14)
-        layout.addWidget(RemiellePageHeader('米游社游戏档案', self))
+        self._layout = layout
+        self._top_space = QWidget(self)
+        self._top_space.setFixedHeight(32)
+        layout.addWidget(self._top_space)
+        self.illustration = QLabel(self)
+        picture = QPixmap(str(Path(get_work_dir()) / DEFAULT_ASSET_DIR / '02.gif'))
+        if not picture.isNull():
+            self.illustration.setPixmap(picture.scaledToHeight(128, Qt.TransformationMode.SmoothTransformation))
+        layout.addWidget(self.illustration, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.heading = SubtitleLabel('连接米游社', self)
+        layout.addWidget(self.heading)
         self.account_label: CaptionLabel = CaptionLabel(self)
         self.account_label.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.account_label)
-        self.instruction = BodyLabel('用米游社 App 扫码，在手机上确认登录。', self)
+        self.instruction = BodyLabel('用米游社 App 扫码，查看电量、代理人和调频记录。', self)
+        self.instruction.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.instruction.setWordWrap(True)
         layout.addWidget(self.instruction)
         self.qr_box: QFrame = QFrame(self)
@@ -111,7 +125,8 @@ class MiyoushePanel(QWidget):
         layout.addWidget(self.notes_label)
         self.records = MiyousheRecordsView(controller, self)
         layout.addWidget(self.records)
-        buttons = QHBoxLayout()
+        self._buttons = buttons = QHBoxLayout()
+        buttons.addStretch(1)
         buttons.setSpacing(8)
         self.login_button: PrimaryPushButton = PrimaryPushButton('获取二维码', self)
         apply_primary_skin(self.login_button)
@@ -120,7 +135,7 @@ class MiyoushePanel(QWidget):
         self.logout_button: PushButton = PushButton('退出本机登录', self)
         for button in (self.login_button, self.cancel_button, self.refresh_button):
             buttons.addWidget(button)
-        buttons.addStretch()
+        buttons.addStretch(1)
         layout.insertLayout(layout.indexOf(self.notes_cards), buttons)
         layout.addWidget(self.logout_button, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addStretch()
@@ -166,17 +181,22 @@ class MiyoushePanel(QWidget):
         roles = controller.snapshot.get('roles', [])
         selected = controller.snapshot.get('selected_role') or {}
         self.account_label.setText(selected.get('nickname', '未知'))
+        self.account_label.setVisible(bool(selected))
+        self.heading.setText('游戏档案' if roles else '连接米游社')
+        align = Qt.AlignmentFlag.AlignLeft if roles else Qt.AlignmentFlag.AlignHCenter
+        self.heading.setAlignment(align)
+        self.status_label.setAlignment(align)
+        self._buttons.setStretch(0, 0 if roles else 1)
+        self.records.setVisible(bool(roles))
+        self._top_space.setVisible(not roles and not controller.qr_url)
+        self.illustration.setVisible(not roles and not controller.qr_url and not controller.busy)
         self.account_label.setToolTip(f'本地配置编号 {controller.account:02d} · 仅扫码登录')
         self.status_label.setText(controller.status_text)
-        self.status_label.setVisible(controller.busy or controller.state != 'connected')
+        idle = controller.state == 'not_logged_in' and not controller.busy
+        self.status_label.setVisible(not idle and (controller.busy or controller.state != 'connected'))
         self._set_qr(controller.qr_url)
-        if not controller.qr_url:
-            self.qr_label.setText('二维码已过期\n点击「重新扫码」继续' if controller.state == 'qr_expired'
-                                  else '正在获取二维码…' if controller.action == 'login' and controller.busy
-                                  else '在这里连接你的米游社\n点击下方按钮获取二维码')
-        self.qr_box.setVisible(not roles or bool(controller.qr_url) or controller.action == 'login'
-                               or controller.state == 'qr_expired')
-        self.instruction.setVisible(not self.qr_box.isHidden())
+        self.qr_box.setVisible(bool(controller.qr_url))
+        self.instruction.setVisible(idle and not roles and not controller.qr_url)
         self.role_combo.blockSignals(True)
         self.role_combo.clear()
         self.role_combo.addItem('选择与当前账号对应的绝区零角色…', userData='')
@@ -197,7 +217,7 @@ class MiyoushePanel(QWidget):
         self.notes_label.setVisible(bool(roles) and not controller.notes)
         self.notes_cards.setVisible(bool(roles) and bool(controller.notes))
         self.notes_source.setVisible(bool(roles) and bool(controller.notes))
-        observed = controller.notes.get('observed_at', '查询时间未知')[:19].replace('T', ' ')
+        observed = (controller.notes.get('observed_at') or '查询时间未知')[:19].replace('T', ' ')
         suffix = ' · 旧快照，等待刷新' if controller.snapshot.get('notes_stale') else ''
         self.notes_source.setText(f'米游社接口快照 · {observed}{suffix}')
         for key, label in self.note_values.items():
@@ -254,7 +274,8 @@ class MiyousheDialog(QDialog):
         self.setMinimumSize(420, 480)
         self.resize(570, 760)
         self.panel: MiyoushePanel = MiyoushePanel(controller, self)
-        self.scroll = scroll = QScrollArea(self)
+        self.scroll = scroll = ScrollArea(self)
+        scroll.enableTransparentBackground()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(self.panel)

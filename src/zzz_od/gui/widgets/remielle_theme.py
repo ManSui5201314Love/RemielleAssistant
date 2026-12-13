@@ -181,6 +181,7 @@ def apply_settings_skin(root: QWidget) -> None:
         for dark in (False, True):
             palette = skin_palette(dark)
             styles.append(f'SettingCard QLabel {{ font-size: 13pt; color: {palette.text}; }} '
+                          f'SettingCard QLabel#titleLabel {{ font-size: 13pt; color: {palette.text}; }} '
                           f'SettingCard QLabel#contentLabel {{ font-size: 10.5pt; color: {palette.muted}; }}')
         # QLabel 没有注册 Fluent 的样式监听器，附加样式放在已注册的设置卡上。
         setCustomStyleSheet(card, styles[0], styles[1])

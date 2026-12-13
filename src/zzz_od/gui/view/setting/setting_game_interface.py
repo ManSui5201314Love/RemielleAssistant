@@ -102,7 +102,7 @@ class SettingGameInterface(VerticalScrollInterface):
         self.hdr_btn_disable = PushButton(text=gt('禁用 HDR'), icon=FluentIcon.SETTING, parent=self)
         self.hdr_btn_disable.clicked.connect(self._on_hdr_disable_clicked)
         self.hdr_btn = MultiPushSettingCard(icon=FluentIcon.SETTING, title='切换 HDR 状态',
-                                            content='仅影响手动启动游戏，蕾米埃尔小助手启动游戏会自动禁用 HDR',
+                                            content='仅影响手动启动。助手启动时会关闭 HDR。',
                                             btn_list=[self.hdr_btn_disable, self.hdr_btn_enable])
         basic_group.addSettingCard(self.hdr_btn)
 
@@ -116,7 +116,7 @@ class SettingGameInterface(VerticalScrollInterface):
         overlay_group = ExpandSettingCardGroup(
             icon=FluentIcon.DEVELOPER_TOOLS,
             title='Overlay 调试面板',
-            content='按调试按钮（默认 F12）循环三档：关闭 / normal 显示常规面板 / debug 显示全部面板',
+            content='按调试快捷键轮换常规、详细和关闭三种状态。',
             content_wrap=True,
         )
 
@@ -194,7 +194,7 @@ class SettingGameInterface(VerticalScrollInterface):
         background_group = ExpandSettingCardGroup(
             icon=FluentIcon.ROBOT,
             title='后台模式（测试版）',
-            content='需要虚拟手柄驱动和 PrintWindow 截图方式。运行时会短暂抢占鼠标进行点击操作，无需游戏窗口置顶。请勿在前台玩支持手柄的游戏。',
+            content='需虚拟手柄和 PrintWindow 截图。会短暂占用鼠标，请勿同时玩其他手柄游戏。',
         )
 
         self.background_mode_switch = SwitchSettingCard(
@@ -270,7 +270,7 @@ class SettingGameInterface(VerticalScrollInterface):
         self.launch_argument_advance = TextSettingCard(
             icon=FluentIcon.COMMAND_PROMPT,
             title='高级参数',
-            input_placeholder='如果你不知道这是做什么的 请不要填写'
+            input_placeholder='可选，留空使用默认参数'
         )
         launch_argument_group.addSettingCard(self.launch_argument_advance)
 
@@ -328,6 +328,7 @@ class SettingGameInterface(VerticalScrollInterface):
             self._ds4_cards[action] = card
 
         gamepad_display_combo.setCurrentIndex(0)
+        self._toggle_gamepad_cards(gamepad_display_combo.currentIndex())
 
         return gamepad_group
 

@@ -1,4 +1,5 @@
 """运行页、工具入口与设置分发的离线回归测试。"""
+import logging
 import os
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -14,6 +15,10 @@ from one_dragon.base.operation.application.application_preparation import (
 )
 from one_dragon.base.operation.application.application_run_context import (
     RunFinishReason,
+)
+from one_dragon.base.operation.application.application_run_state import (
+    ApplicationRunResult,
+    TaskOutcome,
 )
 from one_dragon.base.operation.context_event_bus import ContextEventBus
 from one_dragon.base.operation.operation_base import OperationResult
@@ -40,7 +45,7 @@ def run_page(app, monkeypatch):
         stop_running=Mock(), switch_context_pause_and_run=Mock(),
         get_group_issues=Mock(return_value=[]), get_application_name=Mock(return_value='体力计划'),
         is_app_registered=Mock(return_value=True),
-        stop_generation=0,
+        stop_generation=0, monitor_tasks=Mock(return_value=()),
     )
     ctx = SimpleNamespace(
         ready_for_application=True, run_context=run, current_instance_idx=1,
@@ -49,7 +54,10 @@ def run_page(app, monkeypatch):
         notify_config=SimpleNamespace(get_prop_adapter=Mock()),
         one_dragon_config=SimpleNamespace(instance_run='current', after_done='none'),
         signal=SimpleNamespace(start_onedragon=False),
-        app_group_manager=SimpleNamespace(get_one_dragon_group_config=Mock()),
+        app_group_manager=SimpleNamespace(get_one_dragon_group_config=Mock(return_value=SimpleNamespace(app_list=[
+            SimpleNamespace(app_id='disabled', app_name='已停用', enabled=False),
+            SimpleNamespace(app_id='coffee', app_name='咖啡店', enabled=True),
+        ]))),
     )
 
     def options(page):
@@ -296,3 +304,75 @@ def test_inline_dispatch_reports_missing_host_instead_of_false_success(app, monk
     assert not manager.show_inline_setting('inline', widget, 'daily', widget)
     assert not manager.show_inline_setting('missing', widget, 'daily', widget)
     widget.close()
+
+
+def test_monitor_uses_enabled_order_then_live_and_final_snapshot_for_this_account(run_page):
+    page = run_page
+    items = page.tasks.items
+    assert items.count() == 1 and '咖啡店' in items.item(0).text()
+    run = page.ctx.run_context
+    run.is_busy = True
+    run.monitor_tasks.return_value = (TaskOutcome('charge', 1, 'daily', 'running', ''),)
+    page.on_context_state_changed()
+    assert '执行中' in items.item(0).text()
+    run.monitor_tasks.return_value = None
+    page.on_context_state_changed()
+    assert '执行中' in items.item(0).text()
+    run.is_busy = False
+    run.monitor_tasks.return_value = ()
+    run.last_run_result = ApplicationRunResult(RunFinishReason.COMPLETED, 'daily', 1, 'daily', task_results=(
+        TaskOutcome('charge', 1, 'daily', 'skipped', '尚未选择副本'),
+        TaskOutcome('unused', 1, 'daily', 'disabled', ''),
+    ))
+    page.on_context_state_changed()
+    assert '未取得成功结果' in page.run_detail.text()
+    run.last_run_result.operation_result = OperationResult(True, '完成')
+    page.on_context_state_changed()
+    assert '没有执行任务' in page.run_detail.text()
+    assert items.count() == 1 and '跳过' in items.item(0).text()
+    assert page.tasks.detail.text() == '尚未选择副本'
+    page.log_card.receiver.new_logs.append('[INFO] 仅限上个账号的日志')
+    page.log_card.update_logs()
+    page.log_search.setText('上个账号')
+    page.ctx.current_instance_idx = 2
+    page.on_context_state_changed()
+    assert not page.log_card.toPlainText() and not page.log_search.text()
+    assert '咖啡店' in items.item(0).text()
+    assert '尚未选择副本' not in page.tasks.detail.text() and '上次' not in page.run_detail.text()
+
+
+def test_log_search_filters_level_and_keeps_literal_text_until_clear(run_page):
+    log = run_page.log_card
+    log.start()
+    for level, text in ((logging.INFO, '失败次数为零'), (logging.WARNING, '<b>活动&通知</b>'), (logging.ERROR, '异常')):
+        log.receiver.handle(logging.LogRecord('test', level, '', 0, text, (), None))
+    log.update_logs()
+    assert '<b>活动&通知</b>' in log.toPlainText()
+    assert log.empty.isHidden()
+    run_page.warnings.setChecked(True)
+    assert '失败次数为零' not in log.toPlainText() and '异常' in log.toPlainText()
+    run_page.log_search.setText('通知')
+    assert '活动' in log.toPlainText() and '异常' not in log.toPlainText()
+    log.pause()
+    log.start()
+    assert '活动' in log.toPlainText()
+    run_page._clear_log()
+    run_page.warnings.setChecked(False)
+    run_page.log_search.clear()
+    assert not log.toPlainText()
+    assert not log.empty.isHidden() and '等待' in log.message.text()
+
+
+def test_log_burst_is_bounded_and_expired_matches_disappear(run_page):
+    log = run_page.log_card
+    log.receiver.new_logs.extend(['[WARNING] old', '[INFO] first'])
+    log.update_logs()
+    run_page.warnings.setChecked(True)
+    assert 'old' in log.toPlainText()
+    log.receiver.new_logs.extend(f'[INFO] line-{i}' for i in range(2000))
+    assert len(log.receiver.new_logs) <= 512
+    log.update_logs()
+    assert not log.toPlainText() and '没有符合' in log.message.text()
+    run_page.warnings.setChecked(False)
+    assert 'line-1999' in log.toPlainText() and 'line-1500' not in log.toPlainText()
+    assert len(log.toPlainText().splitlines()) == log.maximumBlockCount()

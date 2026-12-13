@@ -557,6 +557,20 @@ class ApplicationRunContext:
             return (future is not None and self._execution is not None
                     and self._execution.future is future)
 
+    def monitor_tasks(self) -> tuple[TaskOutcome, ...] | None:
+        """运行页只读取正在执行的快照。收尾占用锁时保留上一帧。"""
+        if not self._state_lock.acquire(blocking=False):
+            return None
+        try:
+            if self._execution is None:
+                return ()
+            return tuple(TaskOutcome(
+                str(item['app_id']), int(item['instance_idx']), str(item['group_id']),
+                str(item['state']), str(item['status']),
+            ) for item in self.task_results)
+        finally:
+            self._state_lock.release()
+
     def submission_progress(self, future: Future[ApplicationRunResult] | None) -> dict[str, object] | None:
         """读取指定提交的本地进度。收尾占锁时略过当前帧，避免界面等待磁盘。"""
         if not self._state_lock.acquire(blocking=False):

@@ -1,24 +1,28 @@
-from collections import deque
 import logging
-from PySide6.QtCore import Signal, QObject, QTimer, QEvent
+import re
+from collections import deque
+from html import escape
+
+from PySide6.QtCore import QEvent, QObject, QTimer, Signal
 from PySide6.QtGui import QMouseEvent
 from qfluentwidgets import PlainTextEdit, isDarkTheme
+
 from one_dragon.utils.log_utils import log as od_log
 from one_dragon.yolo.log_utils import log as yolo_log
-import re
+
 
 class LogSignal(QObject):
     new_log = Signal(str)
 
 class LogReceiver(logging.Handler):
-    def __init__(self):
+    def __init__(self, pending_limit: int | None = None) -> None:
         super().__init__()
         # 限制日志数量
-        self.log_list: deque[str] = deque(maxlen=64)  
+        self.log_list: deque[str] = deque(maxlen=64)
         # 新日志
-        self.new_logs: list[str] = []
+        self.new_logs: deque[str] = deque(maxlen=pending_limit)
         # 是否接收日志
-        self.update = False 
+        self.update = False
 
     def emit(self, record):
         """将新日志记录添加到日志队列"""
@@ -31,14 +35,17 @@ class LogReceiver(logging.Handler):
 
     def get_new_logs(self) -> list[str]:
         """获取新的日志"""
-        new_logs = self.new_logs.copy()
-        self.new_logs.clear()
-        return new_logs
+        # logging.Handler.handle 与界面使用同一把锁，避免读出和清空之间漏掉一条。
+        with self.lock:
+            new_logs = list(self.new_logs)
+            self.new_logs.clear()
+            return new_logs
 
-    def clear_logs(self):
+    def clear_logs(self) -> None:
         """清空日志队列"""
-        self.log_list.clear()
-        self.new_logs.clear()
+        with self.lock:
+            self.log_list.clear()
+            self.new_logs.clear()
 
 
 class LogDisplayCard(PlainTextEdit):
@@ -51,15 +58,18 @@ class LogDisplayCard(PlainTextEdit):
         self.setReadOnly(True)
 
         # 初始化颜色
-        self.init_color()  
+        self.init_color()
 
         # 初始化接收器
-        self.receiver = LogReceiver()
+        self.receiver = LogReceiver(pending_limit=512)
         od_log.addHandler(self.receiver)
         yolo_log.addHandler(self.receiver)
+        receiver = self.receiver
+        self.destroyed.connect(lambda: od_log.removeHandler(receiver))
+        self.destroyed.connect(lambda: yolo_log.removeHandler(receiver))
 
         # 初始化定时器
-        self.update_timer = QTimer()
+        self.update_timer = QTimer(self)
         self.update_timer.timeout.connect(self.update_logs)
 
         # 初始化滚动重置定时器
@@ -75,10 +85,10 @@ class LogDisplayCard(PlainTextEdit):
         self.auto_scroll = False
 
         # 更新频率(毫秒)
-        self.update_frequency = 100 
+        self.update_frequency = 100
 
         # 日志是否运行
-        self.is_running = False  
+        self.is_running = False
 
         # 暂停标记
         self.is_pause = False
@@ -132,15 +142,15 @@ class LogDisplayCard(PlainTextEdit):
         self.auto_scroll = False
         self.update_timer.stop()
         self.scroll_reset_timer.stop()
-        self.update_logs()  # 停止后 最后更新一次日志
         self.receiver.update = False
+        self.update_logs()  # 停止后 最后更新一次日志
 
     def update_logs(self) -> None:
         """更新日志显示区域"""
         new_logs = self.receiver.get_new_logs()
         # 格式化日志
         if len(new_logs) != 0:
-            formatted_logs = self._format_logs(new_logs)  
+            formatted_logs = self._format_logs(new_logs)
             self.appendHtml(formatted_logs)
         if self.auto_scroll:
             self.verticalScrollBar().setValue(self.verticalScrollBar().maximum())  # 滚动到最新位置
@@ -177,7 +187,7 @@ class LogDisplayCard(PlainTextEdit):
         is_at_bottom = scrollbar.value() == scrollbar.maximum()
         is_scrollable = scrollbar.maximum() > scrollbar.minimum()
 
-        if not self.auto_scroll: 
+        if not self.auto_scroll:
             if is_at_bottom and is_scrollable:
                 if self.is_running and not self.is_pause:
                     self.auto_scroll = True
@@ -194,32 +204,32 @@ class LogDisplayCard(PlainTextEdit):
         formatted_log = ""
 
         for log_item in log_list:
-            formatted_log = log_item
-            
+            formatted_log = escape(log_item, quote=False)
+
             # 1. 先处理红色错误关键字
             error_keywords = ['失败', '错误', '异常', '警告', 'ERROR', 'WARNING', 'FAIL', 'Exception', 'Error']
             for keyword in error_keywords:
                 if keyword in formatted_log:
                     formatted_log = formatted_log.replace(
-                        keyword, 
+                        keyword,
                         f'<span style="color: {self._error_color}; font-weight: bold;">{keyword}</span>'
                     )
-            
+
             # 2. 再处理绿色方括号内容(注意避免重复处理已经有HTML标签的部分)
             if '[' in log_item and ']' in log_item:
                 # 使用正则表达式来更精确地处理方括号，避免与HTML标签冲突
 
                 pattern = r'\[([^\]]+)\]'
-                
+
                 def replace_brackets(match):
                     content = match.group(1)
                     # 检查是否已经被HTML标签包围(避免重复处理)
                     if '<span' in content or '</span>' in content:
                         return match.group(0)  # 返回原始内容
                     return f'[<span style="color: {self._color};">{content}</span>]'
-                
+
                 formatted_log = re.sub(pattern, replace_brackets, formatted_log)
-                
+
             formatted_logs.append(formatted_log)
 
         # 检查是否有日志

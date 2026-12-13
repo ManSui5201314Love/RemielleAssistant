@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QResizeEvent
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtGui import QKeySequence, QResizeEvent, QShortcut
 from PySide6.QtWidgets import QBoxLayout, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
@@ -14,19 +14,21 @@ from qfluentwidgets import (
     IconWidget,
     PushButton,
     ScrollArea,
+    SearchLineEdit,
     SubtitleLabel,
     SwitchButton,
+    setCustomStyleSheet,
 )
 
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.branding import APP_VERSION
-from zzz_od.gui.widgets.remielle_card import RemielleCard
+from zzz_od.gui.widgets.remielle_mascot import RemielleMascot
 from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
 from zzz_od.gui.widgets.remielle_theme import (
     DARK_PALETTE,
     LIGHT_PALETTE,
     RemielleIconBadge,
-    apply_entry_skin,
+    SkinTone,
 )
 
 if TYPE_CHECKING:
@@ -34,19 +36,28 @@ if TYPE_CHECKING:
 
 
 class ToolEntryButton(PushButton):
-    """整张卡片承载入口，鼠标与键盘都可以打开原页面。"""
+    """按钮本身保留焦点与键盘操作，图文不截走点击。"""
 
-    def __init__(self, name: str, description: str, icon: FluentIcon,
+    def __init__(self, name: str, description: str, icon: FluentIcon, tone: SkinTone,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent=parent)
-        self.setMinimumHeight(94)
+        self.setMinimumHeight(72)
         self.setAccessibleName(name)
         self.setToolTip(description)
-        apply_entry_skin(self)
+        self.setAccessibleDescription(description)
+        styles = [
+            f'PushButton {{ border: 1px solid transparent; border-bottom-color: {palette.edge};'
+            f' border-radius: 0; background: transparent; }}'
+            f'PushButton:hover {{ background: {palette.hover}; border-radius: 8px; }}'
+            f'PushButton:pressed {{ background: {palette.selected}; }}'
+            f'PushButton:focus {{ border: 1px solid {palette.violet}; border-radius: 8px; }}'
+            for palette in (LIGHT_PALETTE, DARK_PALETTE)
+        ]
+        setCustomStyleSheet(self, *styles)
         row = QHBoxLayout(self)
-        row.setContentsMargins(16, 14, 16, 14)
+        row.setContentsMargins(10, 9, 14, 9)
         row.setSpacing(14)
-        picture = RemielleIconBadge(icon, self)
+        picture = RemielleIconBadge(icon, self, tone)
         text = QWidget(self)
         column = QVBoxLayout(text)
         column.setContentsMargins(0, 0, 0, 0)
@@ -79,14 +90,28 @@ class RemielleToolsInterface(BaseInterface):
         content.setStyleSheet('#remielleToolsContent { background: transparent; }')
         layout = QVBoxLayout(content)
         layout.setContentsMargins(28, 24, 28, 28)
-        layout.setSpacing(18)
-        layout.addWidget(RemiellePageHeader('工具箱', content))
-        assistant = QWidget(content)
-        assistant_column = QVBoxLayout(assistant)
-        assistant_column.setContentsMargins(18, 16, 18, 16)
-        assistant_column.setSpacing(12)
-        assistant_column.addWidget(SubtitleLabel('小助手与桌面陪伴', assistant))
-        self.update_status: CaptionLabel = CaptionLabel(f'当前 {APP_VERSION} · 每次启动自动检查 GitHub 正式版', assistant)
+        layout.setSpacing(14)
+        header = RemiellePageHeader('工具箱', content)
+        self.search = SearchLineEdit(header)
+        self.search.setPlaceholderText('搜索工具')
+        self.search.setAccessibleName('搜索工具')
+        self.search.setMinimumWidth(215)
+        self.search.setMaximumWidth(340)
+        header.add_action(self.search)
+        self.find_shortcut = QShortcut(QKeySequence.StandardKey.Find, self)
+        self.find_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.find_shortcut.activated.connect(self.search.setFocus)
+        layout.addWidget(header)
+        self._assistant = assistant = QWidget(content)
+        banner = QHBoxLayout(assistant)
+        banner.setContentsMargins(0, 0, 0, 0)
+        self.mascot = RemielleMascot(assistant, size=78)
+        banner.addWidget(self.mascot)
+        assistant_column = QVBoxLayout()
+        banner.addLayout(assistant_column, 1)
+        assistant_column.setSpacing(8)
+        self.update_status = CaptionLabel(f'蕾米埃尔小助手 {APP_VERSION}', assistant)
+        self.update_status.setTextFormat(Qt.TextFormat.PlainText)
         self.update_status.setWordWrap(True)
         assistant_column.addWidget(self.update_status)
         actions = QBoxLayout(QBoxLayout.Direction.TopToBottom)
@@ -97,52 +122,53 @@ class RemielleToolsInterface(BaseInterface):
         self.release_notes_button.clicked.connect(self._show_release_notes)
         self.desktop_pet_button: PushButton = PushButton(FluentIcon.PEOPLE, '请蕾米埃尔到桌面', assistant)
         self.desktop_pet_button.clicked.connect(self._show_desktop_pet)
-        for action in (self.check_update_button, self.release_notes_button, self.desktop_pet_button):
+        self._actions = {
+            self.desktop_pet_button: '桌宠 桌面 陪伴 伙伴 蕾米埃尔',
+            self.check_update_button: '检查 更新 版本 下载 升级',
+            self.release_notes_button: '更新信 更新 日志 版本 说明',
+        }
+        for action in self._actions:
             actions.addWidget(action)
         actions.addStretch(1)
         assistant_column.addLayout(actions)
-        self.desktop_pet_button.setToolTip('也可以把首页人物拖到窗口外；右键桌宠调整动作、大小与陪伴方式。')
+        self.desktop_pet_button.setToolTip('也可以直接把左侧的蕾米埃尔拖到桌面')
         layout.addWidget(assistant)
         self.buttons: dict[str, ToolEntryButton] = {}
-        self._grids: list[QGridLayout] = []
+        self._groups: list[tuple[SubtitleLabel, QGridLayout, list[str]]] = []
+        self._keywords: dict[str, str] = {}
         self._columns: int = 0
-        icons = {
-            'game_assistant_interface': FluentIcon.GAME,
-            'standalone_interface': FluentIcon.APPLICATION,
-            'zzz_charge_plan_interface': FluentIcon.CALENDAR,
-            'predefined_team_interface': FluentIcon.PEOPLE,
-            'mouse_sensitivity_checker_interface': FluentIcon.MOVE,
-            'resource_manager_interface': FluentIcon.DOWNLOAD,
-            'app_accounts_interface': FluentIcon.PEOPLE,
-            'like_interface': FluentIcon.INFO,
-            'app_devtools_interface': FluentIcon.DEVELOPER_TOOLS,
-        }
         groups = [
-            ('游戏与任务', [('游戏助手', '战斗、空洞与其他游戏辅助', 'game_assistant_interface'),
-                        ('独立应用', '单独运行已注册应用', 'standalone_interface'),
-                        ('体力计划', '刷本顺序与电量分配', 'zzz_charge_plan_interface'),
-                        ('预设编队', '管理任务使用的队伍', 'predefined_team_interface'),
-                        ('鼠标校准', '检查转向与鼠标灵敏度', 'mouse_sensitivity_checker_interface')]),
-            ('管理与外观', [
-                        ('资源管理', '模型、模板与资源下载', 'resource_manager_interface'),
-                        ('账号管理', '账号切换与多账号配置', 'app_accounts_interface'),
-                        ('关于与鸣谢', '项目说明、帮助与原始作者署名', 'like_interface'),
-                        ('开发工具', '仅开发者模式显示', 'app_devtools_interface')]),
+            ('游戏与任务', [
+                ('游戏助手', '战斗与空洞辅助', 'game_assistant_interface', FluentIcon.GAME, 'violet', '自动战斗'),
+                ('独立应用', '单独运行某个任务', 'standalone_interface', FluentIcon.APPLICATION, 'aqua', '单独 启动'),
+                ('体力计划', '安排刷本顺序与电量', 'zzz_charge_plan_interface', FluentIcon.CALENDAR, 'gold', '副本'),
+                ('预设编队', '管理任务使用的队伍', 'predefined_team_interface', FluentIcon.PEOPLE, 'rose', '配队 阵容'),
+            ]),
+            ('管理与辅助', [
+                ('账号管理', '切换账号与米游社扫码', 'app_accounts_interface', FluentIcon.PEOPLE, 'rose', '登录 账户'),
+                ('资源管理', '下载模型与模板', 'resource_manager_interface', FluentIcon.DOWNLOAD, 'violet', '资源包'),
+                ('鼠标校准', '检查转向与灵敏度', 'mouse_sensitivity_checker_interface', FluentIcon.MOVE, 'aqua', '校正'),
+                ('关于与鸣谢', '项目说明与作者署名', 'like_interface', FluentIcon.INFO, 'gold', '帮助 开源'),
+                ('开发工具', '调试与诊断', 'app_devtools_interface', FluentIcon.DEVELOPER_TOOLS, 'violet', '开发者'),
+            ]),
         ]
         for heading, entries in groups:
-            layout.addWidget(SubtitleLabel(heading, content))
+            label = SubtitleLabel(heading, content)
+            layout.addWidget(label)
             grid = QGridLayout()
-            grid.setSpacing(12)
-            for index, (name, detail, route) in enumerate(entries):
-                button = ToolEntryButton(name, detail, icons[route], content)
-                button.clicked.connect(lambda _checked=False, target=route: self.open_route(target))
-                grid.addWidget(button, index // 2, index % 2)
-                self.buttons[route] = button
+            grid.setHorizontalSpacing(28)
+            grid.setVerticalSpacing(0)
             grid.setColumnStretch(0, 1)
-            grid.setColumnStretch(1, 1)
-            self._grids.append(grid)
+            routes = []
+            for name, detail, route, icon, tone, aliases in entries:
+                button = ToolEntryButton(name, detail, icon, tone, content)
+                button.clicked.connect(lambda _checked=False, target=route: self.open_route(target))
+                self.buttons[route] = button
+                self._keywords[route] = f'{heading} {name} {detail} {aliases}'
+                routes.append(route)
+            self._groups.append((label, grid, routes))
             layout.addLayout(grid)
-        pip = RemielleCard(content)
+        self._pip = pip = QWidget(content)
         pip_row = QHBoxLayout(pip)
         pip_row.setContentsMargins(16, 12, 16, 12)
         pip_row.addWidget(BodyLabel('游戏退到后台时显示画中画', pip), 1)
@@ -150,10 +176,17 @@ class RemielleToolsInterface(BaseInterface):
         self.pip_switch.checkedChanged.connect(self._toggle_pip)
         pip_row.addWidget(self.pip_switch)
         layout.addWidget(pip)
+        self._empty = CaptionLabel('没有找到相关工具', content)
+        layout.addWidget(self._empty)
+        self.search.textChanged.connect(self._filter)
+        self.search.returnPressed.connect(self._open_match)
+        self.search.searchButton.clicked.connect(self._open_match)
+        self._scroll = scroll
         layout.addStretch(1)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(content)
         outer.addWidget(scroll)
+        self._filter()
 
     def open_route(self, route: str) -> None:
         window = self.window()
@@ -167,7 +200,18 @@ class RemielleToolsInterface(BaseInterface):
     def _toggle_pip(self, checked: bool) -> None:
         button = getattr(self.window(), 'pip_btn', None)
         if button is not None and button.active != checked:
-            button.on_click()
+            try:
+                button.on_click()
+            finally:
+                self._sync_pip()
+        else:
+            self._sync_pip()
+
+    def _sync_pip(self) -> None:
+        button = getattr(self.window(), "pip_btn", None)
+        with QSignalBlocker(self.pip_switch):
+            self.pip_switch.setEnabled(button is not None)
+            self.pip_switch.setChecked(bool(button and button.active))
 
     def set_update_status(self, status: str, busy: bool) -> None:
         """检查与下载期间禁止重复请求，实际错误直接显示。"""
@@ -199,25 +243,49 @@ class RemielleToolsInterface(BaseInterface):
         else:
             self.show_info_bar('桌宠尚未准备好', '请等待主窗口初始化后重试。')
 
+    def _filter(self) -> None:
+        words = self.search.text().strip().casefold().split()
+        columns = self._columns or 2
+        self._visible_routes: list[str] = []
+        for heading, grid, routes in self._groups:
+            count = 0
+            for route in routes:
+                button = self.buttons[route]
+                grid.removeWidget(button)
+                allowed = route != 'app_devtools_interface' or self.ctx.env_config.developer_mode
+                visible = allowed and all(word in self._keywords[route] for word in words)
+                button.setVisible(visible)
+                if visible:
+                    grid.addWidget(button, count // columns, count % columns)
+                    self._visible_routes.append(route)
+                    count += 1
+            grid.setColumnStretch(1, 1 if count and columns == 2 else 0)
+            heading.setVisible(bool(count))
+        for action, keywords in self._actions.items():
+            action.setVisible(all(word in keywords for word in words))
+        assistant = any(not action.isHidden() for action in self._actions)
+        self._assistant.setVisible(assistant)
+        pip = all(word in '画中画 后台 小窗 pip' for word in words)
+        self._pip.setVisible(pip)
+        self._empty.setVisible(not (self._visible_routes or assistant or pip))
+        if self.sender() is self.search:
+            self._scroll.verticalScrollBar().setValue(0)
+
+    def _open_match(self) -> None:
+        # 回车只能进入唯一匹配的页面，不能触发更新、开关和桌宠等操作。
+        if (len(self._visible_routes) == 1 and self._pip.isHidden() and self._assistant.isHidden()
+                and self.search.text().strip()):
+            self.open_route(self._visible_routes[0])
+
     def on_interface_shown(self) -> None:
-        self.buttons['app_devtools_interface'].setVisible(self.ctx.env_config.developer_mode)
-        button = getattr(self.window(), 'pip_btn', None)
-        self.pip_switch.blockSignals(True)
-        self.pip_switch.setChecked(bool(button and button.active))
-        self.pip_switch.blockSignals(False)
+        self._filter()
+        self._sync_pip()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._assistant_actions.setDirection(
             QBoxLayout.Direction.LeftToRight if self.width() >= 720 else QBoxLayout.Direction.TopToBottom)
         columns = 2 if self.width() >= 720 else 1
-        if columns == self._columns:
-            return
-        self._columns = columns
-        for grid in self._grids:
-            buttons = [grid.itemAt(index).widget() for index in range(grid.count())]
-            for button in buttons:
-                grid.removeWidget(button)
-            for index, button in enumerate(buttons):
-                grid.addWidget(button, index // columns, index % columns)
-            grid.setColumnStretch(1, 1 if columns == 2 else 0)
+        if columns != self._columns:
+            self._columns = columns
+            self._filter()

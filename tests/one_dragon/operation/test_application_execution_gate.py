@@ -96,6 +96,8 @@ def test_progress_is_bound_to_submission_and_detached(execution) -> None:
     future = rc.submit_application('daily', 1, 'one_dragon')
     try:
         assert entered.wait(3)
+        snapshot = rc.monitor_tasks()
+        assert len(snapshot) == 1 and snapshot[0].state == 'running'
         assert rc.submission_progress(None) is None
         progress = rc.submission_progress(future)
         assert progress['phase'] == 'RUNNING'
@@ -108,6 +110,7 @@ def test_progress_is_bound_to_submission_and_detached(execution) -> None:
         release.set()
         future.result(timeout=3)
     assert rc.submission_progress(future) is None
+    assert rc.monitor_tasks() == () and snapshot[0].state == 'running'
 
 
 def test_async_submission_reserves_before_worker_starts(execution) -> None:
@@ -458,3 +461,10 @@ def test_external_controls_keep_root_identity_and_reject_stale_requests(executio
     assert rc.run_application('daily', 1, 'one_dragon').finish_reason == RunFinishReason.COMPLETED
     assert not rc.control_execution(root['run_id'], 1, 'stop')
     assert rc.stop_generation == 1
+
+
+def test_monitor_skips_a_frame_when_another_thread_holds_state(execution) -> None:
+    rc, _, _ = execution
+    with ThreadPoolExecutor(max_workers=1) as worker, rc._state_lock:
+        assert worker.submit(rc.monitor_tasks).result(timeout=2) is None
+    assert rc.monitor_tasks() == ()

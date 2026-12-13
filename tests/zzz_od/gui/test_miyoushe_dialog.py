@@ -79,6 +79,8 @@ def test_qr_is_decodable_and_expired_code_is_removed(panel, theme):
     app, controller, _, widget = panel
     setTheme(theme)
     app.processEvents()
+    assert widget.qr_box.isHidden() and widget.records.isHidden()
+    assert widget.instruction.isVisible() and widget.login_button.isEnabled()
     color = widget.grab().toImage().pixelColor(12, widget.height() // 2)
     assert color.name() == skin_palette().panel_top
     url = 'https://user.miyoushe.com/qr?ticket=demonstration-only'
@@ -97,7 +99,7 @@ def test_qr_is_decodable_and_expired_code_is_removed(panel, theme):
     controller.changed.emit()
     assert widget.qr_label.pixmap().isNull()
     assert widget.login_button.isEnabled()
-    assert '过期' in widget.status_label.text()
+    assert '过期' in widget.status_label.text() and widget.qr_box.isHidden()
     assert not widget.cancel_button.isVisible()
 
 
@@ -220,7 +222,7 @@ def test_connected_panel_puts_sync_before_records_and_hides_login_instruction(pa
                         'observed_at': '2026-12-05T11:00:00.123456+08:00'}
     controller.changed.emit()
     app.processEvents()
-    assert widget.instruction.isHidden()
+    assert widget.instruction.isHidden() and widget.records.isVisible()
     assert widget.qr_box.isHidden()
     assert widget.refresh_button.y() < widget.notes_cards.y()
     assert widget.notes_source.text() == '米游社接口快照 · 2026-12-05 11:00:00'

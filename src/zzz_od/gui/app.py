@@ -112,9 +112,10 @@ try:
             self.desktop_pet_manager.errorOccurred.connect(
                 lambda message: self.overview_interface.show_info_bar('桌宠设置未保存', message, duration=8000)
             )
-            self.overview_interface.mascot.desktopPetRequested.connect(
-                lambda x, y, pose: self.desktop_pet_manager.show_pet(QPoint(x, y), pose)
-            )
+            for mascot in (self.overview_interface.mascot, self.tools_interface.mascot):
+                mascot.desktopPetRequested.connect(
+                    lambda x, y, pose: self.desktop_pet_manager.show_pet(QPoint(x, y), pose)
+                )
             self.desktop_pet_manager.restore()
             self.tray: ApplicationTray = ApplicationTray(self)
             self.tray.chat_requested.connect(self._open_pet_chat)
@@ -277,8 +278,11 @@ try:
             from zzz_od.gui.view.accounts.app_accounts_interface import (
                 AccountsInterface,
             )
-            self.add_sub_interface(AccountsInterface(self.ctx, parent=self, miyoushe=self.chat_controller.miyoushe,
-                                                      chat=self.chat_controller))
+            self.accounts_interface = AccountsInterface(
+                self.ctx, parent=self, miyoushe=self.chat_controller.miyoushe, chat=self.chat_controller
+            )
+            self.accounts_interface.local_accounts.account_edited.connect(self.navigationInterface.refresh_account)
+            self.add_sub_interface(self.accounts_interface)
 
             # 设置
             from zzz_od.gui.view.setting.app_setting_interface import (
@@ -353,6 +357,8 @@ try:
             self.overview_interface.refresh_status()
             self.tasks_interface.tasks_page.refresh_status()
             self.chat_controller.account_changed()
+            if self.accounts_interface.local_accounts.isVisible():
+                self.accounts_interface.local_accounts.on_interface_shown()
 
         def on_ctx_ready(self) -> None:
             """工厂注册完成后清理早期缓存，界面刷新通过 Qt 信号回到主线程。"""

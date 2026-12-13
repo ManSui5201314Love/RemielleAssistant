@@ -133,10 +133,14 @@ class SettingPushInterface(VerticalScrollInterface):
             icon=FluentIcon.MESSAGE,
             title='通知方式',
             options_list=[
-                ConfigItem(label=i.channel_name, value=i.channel_id)
+                ConfigItem(label='以下渠道暂未维护' if i.channel_id == 'FAKE' else i.channel_name, value=i.channel_id)
                 for i in self.ctx.push_service.channels
             ]
         )
+        selector = self.notification_method_opt.combo_box
+        separator = selector.findData('FAKE')
+        if separator >= 0:
+            selector.setItemEnabled(separator, False)
         self.notification_method_opt.value_changed.connect(self._update_notification_ui)
 
         channel_group = ExpandSettingCardGroup(icon=FluentIcon.MESSAGE, title='通知方式')
@@ -271,6 +275,9 @@ class SettingPushInterface(VerticalScrollInterface):
     def _send_test_message(self):
         """发送测试消息到当前选择的通知方式"""
         selected_method = self.notification_method_opt.getValue()
+        if not selected_method or selected_method == 'FAKE':
+            self._show_error_message('请选择可用的通知方式')
+            return
         test_method = str(selected_method)
         if test_method == "WEBHOOK":
             # 如果是Webhook方式，先验证配置
@@ -424,9 +431,9 @@ class SettingPushInterface(VerticalScrollInterface):
         self._show_success_message('绑定成功')
 
     def on_interface_shown(self) -> None:
-        VerticalScrollInterface.on_interface_shown(self)
-
+        # 首次访问时 push_config 会完成渠道注册，须先于按需构建下拉框和动态字段。
         config = self.ctx.push_service.push_config
+        VerticalScrollInterface.on_interface_shown(self)
 
         self.title_opt.init_with_adapter(get_prop_adapter(self.ctx.notify_config, 'title'))
         self.send_image_opt.init_with_adapter(get_prop_adapter(config, 'send_image'))

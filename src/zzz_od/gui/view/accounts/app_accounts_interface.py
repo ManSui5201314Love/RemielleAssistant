@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtWidgets import QFrame, QScrollArea, QVBoxLayout
-from qfluentwidgets import FluentIcon
+from PySide6.QtWidgets import QFrame, QVBoxLayout
+from qfluentwidgets import FluentIcon, ScrollArea
 
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from one_dragon_qt.widgets.pivot_navi_interface import PivotNavigatorInterface
@@ -14,7 +14,7 @@ from zzz_od.gui.view.setting.zzz_setting_instance_interface import (
 )
 from zzz_od.gui.widgets.miyoushe_dialog import MiyoushePanel
 from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
-from zzz_od.gui.widgets.remielle_theme import apply_control_skin, apply_settings_skin
+from zzz_od.gui.widgets.remielle_theme import apply_control_skin
 
 if TYPE_CHECKING:
     from zzz_od.gui.services.chat_controller import ChatController
@@ -26,7 +26,8 @@ class MiyousheInterface(BaseInterface):
     def __init__(self, controller: MiyousheController):
         super().__init__('miyoushe_account_interface', '米游社', FluentIcon.PEOPLE)
         self.panel: MiyoushePanel = MiyoushePanel(controller, self)
-        scroll = QScrollArea(self)
+        scroll = ScrollArea(self)
+        scroll.enableTransparentBackground()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(self.panel)
@@ -60,13 +61,13 @@ class AccountsInterface(PivotNavigatorInterface):
     def on_interface_shown(self) -> None:
         super().on_interface_shown()
         apply_control_skin(self)
-        apply_settings_skin(self.stacked_widget.currentWidget())
 
     def create_sub_interface(self):
         """
         创建下面的子页面
         :return:
         """
-        self.add_sub_interface(ZSettingInstanceInterface(ctx=self.ctx, miyoushe=self.miyoushe, chat=self.chat))
+        self.local_accounts = ZSettingInstanceInterface(ctx=self.ctx, miyoushe=self.miyoushe, chat=self.chat)
+        self.add_sub_interface(self.local_accounts)
         if self.miyoushe is not None:
             self.add_sub_interface(MiyousheInterface(self.miyoushe))

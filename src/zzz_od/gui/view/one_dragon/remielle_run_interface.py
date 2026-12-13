@@ -5,15 +5,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
+    CheckBox,
     FluentIcon,
     PrimaryPushButton,
     PushButton,
+    SearchLineEdit,
     SubtitleLabel,
+    ToolButton,
 )
 
 from one_dragon.base.operation.application.application_preparation import (
@@ -26,7 +29,6 @@ from one_dragon.utils.log_utils import log
 from one_dragon.utils.os_utils import get_work_dir
 from one_dragon_qt.view.app_run_interface import AppRunner
 from one_dragon_qt.view.one_dragon.one_dragon_run_interface import OneDragonRunInterface
-from one_dragon_qt.widgets.log_display_card import LogDisplayCard
 from one_dragon_qt.widgets.page_stack_wrapper import PageStackWrapper
 from one_dragon_qt.widgets.pivot_navi_interface import PivotNavigatorInterface
 from zzz_od.gui.dialog.pre_flight_check_dialog import (
@@ -38,16 +40,19 @@ from zzz_od.gui.services.preparation_navigation import (
     open_preparation_issue,
     selected_issue_index,
 )
+from zzz_od.gui.view.setting.settings_rows import style_rows
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
-from zzz_od.gui.widgets.remielle_theme import apply_primary_skin
+from zzz_od.gui.widgets.remielle_theme import apply_control_skin
+from zzz_od.gui.widgets.run_log_view import RunLogView
+from zzz_od.gui.widgets.run_task_view import RunTaskView
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
 
 
 class RemielleRunInterface(OneDragonRunInterface):
-    """状态卡、运行选项与整宽日志，不重复展示任务配置列表。"""
+    """运行控制、只读执行明细与本地日志。"""
 
     def __init__(self, ctx: ZContext, parent: QWidget | None = None) -> None:
         self._preflight_open: bool = False
@@ -59,8 +64,12 @@ class RemielleRunInterface(OneDragonRunInterface):
         self._init = True
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 20, 28, 24)
-        root.setSpacing(18)
+        root.setSpacing(14)
         heading = RemiellePageHeader('运行', self)
+        self.report_button = PushButton('运行报告', self, FluentIcon.DOCUMENT)
+        self.report_button.clicked.connect(self._show_report)
+        self.report_button.setEnabled(getattr(self.ctx, 'execution_history', None) is not None)
+        heading.add_action(self.report_button)
         self.options_button: PushButton = PushButton('运行选项', self, FluentIcon.SETTING)
         self.options_button.clicked.connect(self._toggle_options)
         heading.add_action(self.options_button)
@@ -70,13 +79,14 @@ class RemielleRunInterface(OneDragonRunInterface):
         row.setContentsMargins(20, 18, 20, 18)
         text = QVBoxLayout()
         self.state_text: SubtitleLabel = SubtitleLabel('准备就绪', card)
-        self.run_detail: BodyLabel = BodyLabel('在「任务」中选择需要的项目，然后开始运行。', card)
+        self.run_detail: BodyLabel = BodyLabel('', card)
+        self.run_detail.setTextFormat(Qt.TextFormat.PlainText)
         self.run_detail.setWordWrap(True)
         text.addWidget(self.state_text)
         text.addWidget(self.run_detail)
         row.addLayout(text, 1)
         self.start_btn: PrimaryPushButton = PrimaryPushButton('开始', card, FluentIcon.PLAY)
-        apply_primary_skin(self.start_btn)
+        self._display_account = self.ctx.current_instance_idx
         self.stop_btn: PushButton = PushButton('停止', card, FluentIcon.CLOSE)
         self.start_btn.clicked.connect(self._on_start_clicked)
         self.stop_btn.clicked.connect(self._on_stop_clicked)
@@ -84,23 +94,64 @@ class RemielleRunInterface(OneDragonRunInterface):
         row.addWidget(self.stop_btn)
         root.addWidget(card)
         self.options_widget: QWidget = super().get_widget_at_top()
+        style_rows(self.options_widget)
         root.addWidget(self.options_widget)
         self.options_widget.hide()
+        body = QHBoxLayout()
+        body.setSpacing(20)
+        self.tasks = RunTaskView(self.ctx, self)
+        body.addWidget(self.tasks, 2)
+        logs = QVBoxLayout()
+        logs.setSpacing(10)
         log_heading = QHBoxLayout()
         log_heading.addWidget(SubtitleLabel('实时日志', self))
         log_heading.addStretch(1)
-        folder = PushButton('打开日志目录', self, FluentIcon.FOLDER)
+        self.log_search = SearchLineEdit(self)
+        self.log_search.setAccessibleName('搜索日志')
+        self.log_search.setPlaceholderText('搜索日志')
+        self.log_search.setMinimumWidth(105)
+        self.log_search.setMaximumWidth(240)
+        self.warnings = CheckBox('仅警告和错误', self)
+        log_heading.addWidget(self.log_search)
+        log_heading.addWidget(self.warnings)
+        folder = ToolButton(FluentIcon.FOLDER, self)
+        folder.setToolTip('打开日志目录')
+        folder.setAccessibleName('打开日志目录')
         folder.clicked.connect(self._open_log_folder)
-        clear = PushButton('清空显示', self, FluentIcon.DELETE)
+        clear = ToolButton(FluentIcon.DELETE, self)
+        clear.setToolTip('清空显示')
+        clear.setAccessibleName('清空显示')
         clear.clicked.connect(self._clear_log)
         log_heading.addWidget(folder)
         log_heading.addWidget(clear)
-        root.addLayout(log_heading)
-        self.log_card: LogDisplayCard = LogDisplayCard(self)
+        logs.addLayout(log_heading)
+        self.log_card = RunLogView(self)
         self.log_card.setMinimumHeight(150)
-        root.addWidget(self.log_card, 1)
+        self.log_search.textChanged.connect(self._filter_log)
+        self.warnings.toggled.connect(self._filter_log)
+        logs.addWidget(self.log_card, 1)
+        body.addLayout(logs, 5)
+        root.addLayout(body, 1)
+        apply_control_skin(self)
         self.app_runner: AppRunner = AppRunner(self.ctx)
         self.app_runner.finished.connect(self._refresh_visible_state)
+
+    def _filter_log(self) -> None:
+        self.log_card.set_filter(self.log_search.text(), self.warnings.isChecked())
+
+    def _show_report(self) -> None:
+        from zzz_od.gui.dialog.execution_report_dialog import ExecutionReportDialog
+
+        dialog = ExecutionReportDialog(self.ctx.execution_history, self.window(), ctx=self.ctx)
+        dialog.configure_requested.connect(self._open_preparation_issue)
+        dialog.exec()
+        dialog.deleteLater()
+        self._refresh_visible_state()
+
+    def on_interface_hidden(self) -> None:
+        super().on_interface_hidden()
+        if self._init:
+            self.tasks.invalidate()
 
     def _toggle_options(self) -> None:
         self.options_widget.setVisible(self.options_widget.isHidden())
@@ -111,8 +162,13 @@ class RemielleRunInterface(OneDragonRunInterface):
 
     def _open_log_folder(self) -> None:
         folder = Path(get_work_dir()) / '.log'
-        folder.mkdir(exist_ok=True)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        try:
+            folder.mkdir(exist_ok=True)
+            if QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+                return
+        except OSError:
+            log.exception('无法访问日志目录')
+        self.show_info_bar('未能打开日志目录', '请检查目录是否可用及当前权限。')
 
     def _init_app_list(self) -> None:
         """列表编辑统一由任务页承担。"""
@@ -176,13 +232,26 @@ class RemielleRunInterface(OneDragonRunInterface):
             self.show_info_bar('配置页暂不可用', '请在任务或资源管理页面处理提示的缺项。')
 
     def on_context_state_changed(self) -> None:
-        super().on_context_state_changed()
         if not self._init or not self._run_page_active:
             return
         run = self.ctx.run_context
+        snapshot = getattr(run, 'monitor_tasks', None)
+        live = snapshot() if snapshot is not None else ()
+        if live is None:
+            return
+        if self._display_account != self.ctx.current_instance_idx:
+            self._display_account = self.ctx.current_instance_idx
+            self._clear_log()
+            self.log_search.clear()
+            self.warnings.setChecked(False)
+        super().on_context_state_changed()
+        self.tasks.refresh(live)
         if not self.ctx.ready_for_application:
             self.state_text.setText('正在初始化')
             self.start_btn.setEnabled(False)
+            self.run_detail.hide()
+            return
+        self.run_detail.show()
         name = ''
         if run.current_app_id:
             name = (run.get_application_name(run.current_app_id)
@@ -192,12 +261,15 @@ class RemielleRunInterface(OneDragonRunInterface):
             self.run_detail.setText(name or '正在准备或结束当前任务，请稍候。')
         else:
             result = run.last_run_result
+            if result and getattr(result, 'instance_idx', None) not in (self.ctx.current_instance_idx, None):
+                if not any(item.instance_idx == self.ctx.current_instance_idx for item in result.task_results):
+                    result = None
             outcome = {
                 RunFinishReason.COMPLETED: '上次运行已完成', RunFinishReason.FAILED: '上次运行失败，请查看日志',
                 RunFinishReason.STOPPED: '上次运行已停止', RunFinishReason.NOT_STARTED: '上次任务未能启动',
             }
-            detail = outcome.get(result.finish_reason, '') if result else '任务在「任务」页配置，定时执行在「定时计划」中管理。'
-            application_result = getattr(run, 'last_application_result', None)
+            detail = outcome.get(result.finish_reason, '') if result else self.tasks.plan_summary
+            application_result = getattr(result, 'operation_result', None) or getattr(run, 'last_application_result', None)
             has_skips = (application_result is not None and isinstance(application_result.data, dict)
                          and bool(application_result.data.get('skipped_instances') or application_result.data.get('skipped_apps')))
             if (result and (result.finish_reason == RunFinishReason.FAILED

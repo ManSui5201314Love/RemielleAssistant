@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property
 from typing import TYPE_CHECKING
@@ -63,9 +62,9 @@ class PushService:
         """
         初始化推送渠道 由上层决定什么时候初始化
         """
-        if not self._init_lock.acquire(blocking=False):
-            return
-
+        # 主窗口和设置页可能同时首次访问。只等待本地渠道注册，不按秒轮询。
+        if not self._init_lock.acquire(timeout=5):
+            raise TimeoutError('推送服务初始化超时')
         try:
             if self._inited:
                 return
@@ -98,6 +97,10 @@ class PushService:
 
             self._inited = True
         finally:
+            if not self._inited:
+                self.channels.clear()
+                self._id_2_channels.clear()
+                self._id_2_channel_schemas.clear()
             self._init_lock.release()
 
     def _add_channel(self, channel: PushChannel) -> None:
@@ -114,11 +117,6 @@ class PushService:
     @cached_property
     def push_config(self) -> PushConfig:
         self.init_push_channels()
-        start_time = time.time()
-        while not self._inited:
-            time.sleep(1)
-            if time.time() - start_time > 5:
-                raise Exception('推送服务初始化超时')
 
         config = PushConfig()
         config.generate_channel_fields(self._id_2_channel_schemas)

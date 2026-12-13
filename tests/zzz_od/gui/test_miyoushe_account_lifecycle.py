@@ -91,3 +91,45 @@ def test_last_account_and_unknown_account_do_not_clear_credentials(accounts):
     assert [account.idx for account in config.instance_list] == [1]
     assert service.store.load(1) is not None
     remove.assert_not_called()
+
+
+def test_runtime_active_account_and_busy_task_are_checked_before_cleanup(accounts, monkeypatch):
+    _, config, _, controller, widget = accounts
+    widget.ctx.current_instance_idx = 1
+    widget.ctx.run_context = SimpleNamespace(is_busy=False)
+    widget.chat = Mock()
+    controller.remove_account_binding = Mock()
+    monkeypatch.setattr('zzz_od.gui.view.setting.zzz_setting_instance_interface.InfoBar.warning', Mock())
+    widget._on_instance_delete(1)
+    widget.ctx.run_context.is_busy = True
+    widget._on_instance_delete(2)
+    widget._on_instance_active(2)
+    widget._on_add_clicked()
+    widget.chat.remove_account_data.assert_not_called()
+    controller.remove_account_binding.assert_not_called()
+    assert [item.idx for item in config.instance_list] == [1, 2]
+
+
+def test_account_alias_is_saved_once_on_commit_and_restored_if_blank(accounts):
+    from one_dragon_qt.view.setting.setting_instance_interface import (
+        InstanceSettingCard,
+    )
+
+    _, config, _, _, widget = accounts
+    card = InstanceSettingCard(config.current_active_instance)
+    widget.ctx.current_instance_idx = 1
+    save = Mock(wraps=widget._on_instance_changed)
+    card.changed.connect(save)
+    assert not card.delete_btn.isEnabled()
+    assert not card.instance_name_input.text()
+    for value in ['测', '测试', ' 测试账号 ']:
+        card.instance_name_input.setText(value)
+    save.assert_not_called()
+    card.instance_name_input.editingFinished.emit()
+    card.instance_name_input.editingFinished.emit()
+    card.instance_name_input.setText('    ')
+    card.instance_name_input.editingFinished.emit()
+    assert card.instance_name_input.text() == '测试账号'
+    assert OneDragonConfig().current_active_instance.name == '测试账号'
+    save.assert_called_once()
+    card.close()

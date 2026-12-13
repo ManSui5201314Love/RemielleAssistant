@@ -251,13 +251,20 @@ def main() -> None:
                         raise OSError(f'页面截图失败：{name}')
                     sizes[name] = [target.width(), target.height()]
 
+                settings = window.findChild(QWidget, 'app_setting_interface')
+                if settings is None:
+                    raise RuntimeError('找不到设置入口')
+                extra_pages = (
+                    ('accounts', window.accounts_interface), ('tools', window.tools_interface),
+                    ('run', window.run_interface), ('settings', settings),
+                )
                 for theme in (Theme.LIGHT, Theme.DARK):
                     window.resize(1440, 960)
                     setTheme(theme)
                     suffix = theme.value.lower()
                     for name, page in (
                         ('overview', window.overview_interface), ('tasks', window.tasks_interface),
-                        ('schedule', window.schedule_interface),
+                        ('schedule', window.schedule_interface), *extra_pages,
                     ):
                         window.switchTo(page)
                         if name == 'tasks':
@@ -266,6 +273,13 @@ def main() -> None:
                             tasks.category.setCurrentIndex(tasks.category.findText('已启用'))
                         elif name == 'schedule':
                             window.schedule_interface.by_time.setChecked(True)
+                        elif name == 'settings':
+                            settings.search.setText('分辨率')
+                            settings.search.returnPressed.emit()
+                            app.processEvents()
+                            target = settings._located
+                            if target is None or target.titleLabel.text() != '窗口尺寸' or not target.isVisible():
+                                errors.append(f'搜索未定位到可编辑的窗口尺寸控件 {suffix}')
                         capture(f'readme-{name}-{suffix}')
                     window.switchTo(window.chat_interface)
                     pet.show()
@@ -281,7 +295,7 @@ def main() -> None:
                     if options.check_layouts:
                         window.resize(1130, 768)
                         for name, page in (('overview', window.overview_interface), ('tasks', window.tasks_interface),
-                                           ('schedule', window.schedule_interface)):
+                                           ('schedule', window.schedule_interface), *extra_pages):
                             window.switchTo(page)
                             capture(f'small-{name}-{suffix}')
                 if options.check_layouts:
