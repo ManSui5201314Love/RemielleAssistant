@@ -162,3 +162,21 @@ def test_rows_clear_previous_paint_and_keep_separate_geometry_after_filtering(na
     assert all(not row.testAttribute(Qt.WidgetAttribute.WA_NoSystemBackground) for row in rows)
     for previous, current in zip(rows, rows[1:], strict=False):
         assert previous.geometry().bottom() < current.geometry().top()
+
+
+def test_bottom_setting_alias_and_hidden_page_search(nav):
+    visit, open_query = Mock(), Mock()
+    nav.addItem('settings', FluentIcon.SETTING, '设置', visit, position=NavigationItemPosition.BOTTOM)
+    nav.register_search('settings', lambda text: text == '分辨率', open_query)
+    nav.addItem('hidden', FluentIcon.CODE, '隐藏工具')
+    nav.widget('hidden').hide()
+    nav.register_search('hidden', lambda text: True, Mock())
+    nav.header.search.setText('设置')
+    assert nav.header.empty_label.isHidden()
+    QTest.keyClick(nav.header.search, Qt.Key.Key_Return)
+    visit.assert_called_once()
+    open_query.assert_not_called()
+    nav.header.search.setText('分辨率')
+    QTest.keyClick(nav.header.search, Qt.Key.Key_Return)
+    open_query.assert_called_once_with('分辨率')
+    assert not nav.header.search.text() and nav.widget('hidden').isHidden()

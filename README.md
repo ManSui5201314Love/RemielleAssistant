@@ -109,6 +109,18 @@ S 级优先展示大图、名称、类型、日期，以及两次 S 级之间的
 
 主窗口最小化后收进整个助手的托盘图标，对话、桌宠与定时任务继续运行。关闭对话小窗只收起视图；退出程序请使用主窗口关闭按钮或托盘退出。
 
+## 找设置、换账号、看进度
+
+| 设置 | 账号与米游社 |
+| :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-settings-dark.png"><img src=".github/image/readme-settings-light.png" alt="搜分辨率后自动展开启动参数，并标出窗口尺寸"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-accounts-dark.png"><img src=".github/image/readme-accounts-light.png" alt="本地账号、游戏路径和区服设置"></picture> |
+| 按 **Ctrl + F** 搜「分辨率」，回车直接定位到「窗口尺寸」 | 用备注区分本地账号，绑定米游社后显示游戏昵称 |
+
+| 工具箱 | 运行 |
+| :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-tools-dark.png"><img src=".github/image/readme-tools-light.png" alt="按用途排列的工具、桌宠和画中画开关"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-run-dark.png"><img src=".github/image/readme-run-light.png" alt="当前账号的任务顺序、日志搜索和报告入口"></picture> |
+| 搜「配队」找预设编队，搜「刷本」找体力计划，也能把蕾米埃尔拖到桌面 | 开始前看启用顺序，运行后看逐项结果。日志可按关键词或警告、错误筛选 |
+
 ## 结果说清楚，缺项有地方处理
 
 开始前列出具体缺项。可以选中一项前往配置，也能跳过未配置任务继续其余流程。配置问题与真正执行失败分别记录；报告按任务显示原因，避免把“已跳过”写成“已完成”。
@@ -119,7 +131,7 @@ S 级优先展示大图、名称、类型、日期，以及两次 S 级之间的
 
 缺项和报告使用独立窗口，关闭后保留原任务位置。跨页配置可以返回原处；重试前重新核验账号、配置、完成记录与运行状态，只处理明确选中的任务。
 
-**版本说明：** 新的报告操作、页面位置保留、每日账号摘要、查询和识别性能改进也在开发版中。体验这些功能请使用本仓库的源码。
+**版本说明**　上面的四页新版界面、报告操作、页面位置保留、每日账号摘要和识别性能改进已进入主分支。体验这些功能请运行源码，当前正式安装包仍为 0.33.0。
 
 ## 下载后，三步开始
 

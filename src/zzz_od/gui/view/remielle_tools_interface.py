@@ -243,6 +243,21 @@ class RemielleToolsInterface(BaseInterface):
         else:
             self.show_info_bar('桌宠尚未准备好', '请等待主窗口初始化后重试。')
 
+    def _allowed(self, route: str) -> bool:
+        return route != 'app_devtools_interface' or self.ctx.env_config.developer_mode
+
+    def matches_query(self, query: str) -> bool:
+        words = query.strip().casefold().split()
+        return (any(self._allowed(route) and all(word in text for word in words)
+                    for route, text in self._keywords.items())
+                or any(all(word in text for word in words)
+                       for text in (*self._actions.values(), '画中画 后台 小窗 pip')))
+
+    def open_query(self, query: str) -> None:
+        self.search.setText(query)
+        self.search.setFocus()
+        self._open_match()
+
     def _filter(self) -> None:
         words = self.search.text().strip().casefold().split()
         columns = self._columns or 2
@@ -252,8 +267,7 @@ class RemielleToolsInterface(BaseInterface):
             for route in routes:
                 button = self.buttons[route]
                 grid.removeWidget(button)
-                allowed = route != 'app_devtools_interface' or self.ctx.env_config.developer_mode
-                visible = allowed and all(word in self._keywords[route] for word in words)
+                visible = self._allowed(route) and all(word in self._keywords[route] for word in words)
                 button.setVisible(visible)
                 if visible:
                     grid.addWidget(button, count // columns, count % columns)

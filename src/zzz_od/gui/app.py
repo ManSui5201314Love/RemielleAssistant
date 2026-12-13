@@ -288,10 +288,12 @@ try:
             from zzz_od.gui.view.setting.app_setting_interface import (
                 AppSettingInterface,
             )
-            self.add_sub_interface(
-                AppSettingInterface(self.ctx, parent=self),
-                position=NavigationItemPosition.BOTTOM,
-            )
+            settings = AppSettingInterface(self.ctx, parent=self)
+            self.add_sub_interface(settings, position=NavigationItemPosition.BOTTOM)
+            for source in (settings, self.tools_interface):
+                self.navigationInterface.register_search(
+                    source.objectName(), source.matches_query, source.open_query
+                )
 
             # 连接导航变化信号
             self.stackedWidget.currentChanged.connect(self._on_navigation_changed)

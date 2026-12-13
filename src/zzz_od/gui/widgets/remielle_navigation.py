@@ -143,6 +143,8 @@ class RemielleNavigationInterface(NavigationInterface):
         self._positions: dict[str, NavigationItemPosition] = {}
         self._search_visibility: dict[str, bool] = {}
         self._query: str = ''
+        self._matches: list[str] = []
+        self._sources: dict[str, tuple[Callable[[str], bool], Callable[[str], None]]] = {}
         self.menu_button: TransparentToolButton | None = None
         self._navigation_menu: RoundMenu | None = None
         self._shortcuts: list[QShortcut] = []
@@ -159,6 +161,8 @@ class RemielleNavigationInterface(NavigationInterface):
         self.header: RemielleNavigationHeader = RemielleNavigationHeader(self)
         super().insertWidget(0, 'remielle_header', self.header, position=NavigationItemPosition.TOP)
         self.header.search.textChanged.connect(self._filter_items)
+        self.header.search.returnPressed.connect(self._activate_match)
+        self.header.search.searchButton.clicked.connect(self._activate_match)
         self.header.account_button.clicked.connect(self._open_accounts)
         self.refresh_account()
 
@@ -324,6 +328,7 @@ class RemielleNavigationInterface(NavigationInterface):
         item.setTextColor(LIGHT_PALETTE.text, DARK_PALETTE.text)
         item.setIndicatorColor(*tone_colors())
         self._style_item(item)
+        item.clicked.connect(lambda _user: self._after_click(routeKey))
         self._labels[routeKey] = text
         self._positions[routeKey] = mapped
         if self._query:
@@ -334,6 +339,7 @@ class RemielleNavigationInterface(NavigationInterface):
     def removeWidget(self, routeKey: str) -> None:
         super().removeWidget(routeKey)
         self._labels.pop(routeKey, None)
+        self._sources.pop(routeKey, None)
         self._positions.pop(routeKey, None)
         self._search_visibility.pop(routeKey, None)
         if self._query:
@@ -354,23 +360,52 @@ class RemielleNavigationInterface(NavigationInterface):
             widget = RemielleNavigationAction(widget, self)
         super().insertWidget(index, routeKey, widget, onClick, mapped, tooltip, parentRouteKey)
 
+    def register_search(self, key: str, matches: Callable[[str], bool], open_query: Callable[[str], None]) -> None:
+        self._sources[key] = matches, open_query
+
+    def _activate_match(self) -> None:
+        if not self._query:
+            return
+        self._filter_items(self.header.search.text())
+        if len(self._matches) == 1:
+            self.widget(self._matches[0]).click()
+
+    def _after_click(self, key: str) -> None:
+        if not self._query:
+            return
+        query = self._query
+        self.header.search.clear()
+        source = self._sources.get(key)
+        if source and query not in self._labels[key].casefold() and source[0](query):
+            source[1](query)
+
     def _filter_items(self, query: str) -> None:
         normalized = query.strip().casefold()
         if normalized and not self._query:
             self._search_visibility = {key: not self.widget(key).isHidden() for key in self._labels}
         self._query = normalized
-        matches = 0
+        direct: list[str] = []
+        nested: list[str] = []
         for key, text in self._labels.items():
             item = self.widget(key)
             if item is None:
                 continue
-            if self._positions[key] == NavigationItemPosition.BOTTOM:
-                continue
             was_visible = self._search_visibility.get(key, not item.isHidden())
-            visible = was_visible and (not normalized or normalized in text.casefold())
-            item.setVisible(visible)
-            matches += int(visible)
-        self.header.empty_label.setVisible(bool(normalized) and matches == 0)
+            if normalized and was_visible:
+                if normalized in text.casefold():
+                    direct.append(key)
+                elif key in self._sources and self._sources[key][0](normalized):
+                    nested.append(key)
+            if self._positions[key] != NavigationItemPosition.BOTTOM:
+                item.setVisible(was_visible and (not normalized or key in direct or key in nested))
+        self._matches = direct or nested
+        hint = ''
+        if normalized and not self._matches:
+            hint = '没有匹配的入口'
+        elif not direct and len(nested) == 1:
+            hint = f'回车在「{self._labels[nested[0]]}」中打开'
+        self.header.empty_label.setText(hint)
+        self.header.empty_label.setVisible(bool(hint))
         self.header.setCompacted(False)
         if not normalized:
             self._search_visibility.clear()

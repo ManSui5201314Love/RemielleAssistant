@@ -153,6 +153,20 @@ class AppSettingInterface(PivotNavigatorInterface):
             style_rows(page)
             page.setProperty('rowsStyled', True)
 
+    def _index(self) -> list[SettingMatch]:
+        return [entry for i in range(self.stacked_widget.count())
+                for entry in settings_in(self.stacked_widget.widget(i), i)]
+
+    def matches_query(self, query: str) -> bool:
+        return bool(search_settings(query, self._index(), self.CATEGORIES))
+
+    def open_query(self, query: str) -> None:
+        self.search.setText(query)
+        if len(self._matches) == 1:
+            self._activate_result()
+        else:
+            self._focus_search()
+
     def _filter_settings(self, text: str) -> None:
         query = text.strip()
         self.results_view.setVisible(bool(query))
@@ -164,8 +178,7 @@ class AppSettingInterface(PivotNavigatorInterface):
             self._entries = None
             return
         if self._entries is None:
-            self._entries = [entry for i in range(self.stacked_widget.count())
-                             for entry in settings_in(self.stacked_widget.widget(i), i)]
+            self._entries = self._index()
         self._matches = search_settings(query, self._entries, self.CATEGORIES)
         self.empty_label.setVisible(not self._matches)
         self.result_count.setVisible(bool(self._matches))
