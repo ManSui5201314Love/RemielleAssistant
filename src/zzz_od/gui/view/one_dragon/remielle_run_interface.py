@@ -43,11 +43,15 @@ from zzz_od.gui.services.preparation_navigation import (
 from zzz_od.gui.view.setting.settings_rows import style_rows
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
-from zzz_od.gui.widgets.remielle_theme import apply_control_skin
+from zzz_od.gui.widgets.remielle_theme import RemielleIconBadge, apply_control_skin
 from zzz_od.gui.widgets.run_log_view import RunLogView
 from zzz_od.gui.widgets.run_task_view import RunTaskView
 
 if TYPE_CHECKING:
+    from one_dragon.base.operation.application.application_run_state import (
+        ApplicationRunResult,
+        TaskOutcome,
+    )
     from zzz_od.context.zzz_context import ZContext
 
 
@@ -74,9 +78,12 @@ class RemielleRunInterface(OneDragonRunInterface):
         self.options_button.clicked.connect(self._toggle_options)
         heading.add_action(self.options_button)
         root.addWidget(heading)
-        card = RemielleCard(self)
+        card = RemielleCard(self, hero=True)
         row = QHBoxLayout(card)
         row.setContentsMargins(20, 18, 20, 18)
+        row.setSpacing(12)
+        self.status_icon = RemielleIconBadge(FluentIcon.PLAY, card)
+        row.addWidget(self.status_icon)
         text = QVBoxLayout()
         self.state_text: SubtitleLabel = SubtitleLabel('准备就绪', card)
         self.run_detail: BodyLabel = BodyLabel('', card)
@@ -87,6 +94,7 @@ class RemielleRunInterface(OneDragonRunInterface):
         row.addLayout(text, 1)
         self.start_btn: PrimaryPushButton = PrimaryPushButton('开始', card, FluentIcon.PLAY)
         self._display_account = self.ctx.current_instance_idx
+        self._log_run_id: str | None = None
         self.stop_btn: PushButton = PushButton('停止', card, FluentIcon.CLOSE)
         self.start_btn.clicked.connect(self._on_start_clicked)
         self.stop_btn.clicked.connect(self._on_stop_clicked)
@@ -100,6 +108,7 @@ class RemielleRunInterface(OneDragonRunInterface):
         body = QHBoxLayout()
         body.setSpacing(20)
         self.tasks = RunTaskView(self.ctx, self)
+        self.tasks.report_requested.connect(self._show_report)
         body.addWidget(self.tasks, 2)
         logs = QVBoxLayout()
         logs.setSpacing(10)
@@ -139,14 +148,19 @@ class RemielleRunInterface(OneDragonRunInterface):
     def _filter_log(self) -> None:
         self.log_card.set_filter(self.log_search.text(), self.warnings.isChecked())
 
-    def _show_report(self) -> None:
+    def _show_report(self, report_id: str = '', task: TaskOutcome | None = None) -> None:
         from zzz_od.gui.dialog.execution_report_dialog import ExecutionReportDialog
 
         dialog = ExecutionReportDialog(self.ctx.execution_history, self.window(), ctx=self.ctx)
-        dialog.configure_requested.connect(self._open_preparation_issue)
-        dialog.exec()
-        dialog.deleteLater()
-        self._refresh_visible_state()
+        try:
+            if task is not None and not dialog.select_task(report_id, task):
+                self.show_info_bar('没有找到这项记录', '请打开运行报告，检查该轮次是否已保存或已过期。')
+                return
+            dialog.configure_requested.connect(self._open_preparation_issue)
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+            self._refresh_visible_state()
 
     def on_interface_hidden(self) -> None:
         super().on_interface_hidden()
@@ -235,56 +249,86 @@ class RemielleRunInterface(OneDragonRunInterface):
         if not self._init or not self._run_page_active:
             return
         run = self.ctx.run_context
-        snapshot = getattr(run, 'monitor_tasks', None)
-        live = snapshot() if snapshot is not None else ()
-        if live is None:
-            return
         if self._display_account != self.ctx.current_instance_idx:
             self._display_account = self.ctx.current_instance_idx
             self._clear_log()
             self.log_search.clear()
             self.warnings.setChecked(False)
-        super().on_context_state_changed()
-        self.tasks.refresh(live)
+            self._log_run_id = None
+            self.tasks.reset_account()
+            self.run_detail.clear()
+            self.state_text.setText('正在读取任务…')
+            self.start_btn.setEnabled(False)
+        frame = run.monitor_frame()
+        if frame is None:
+            return
+        run_id = frame.run_id or getattr(frame.last_run_result, 'run_id', None)
+        if run_id and run_id != self._log_run_id:
+            self._clear_log()
+            self._log_mode = None
+            self._log_run_id = run_id
+        elif run_id and frame.is_busy and self._log_mode is None:
+            # 同一次运行切回页面，按暂停后恢复处理，保留已显示的日志。
+            self.log_card.pause()
+        self._sync_run_controls(frame, show_status=frame.is_busy)
+        self.tasks.refresh(frame)
         if not self.ctx.ready_for_application:
             self.state_text.setText('正在初始化')
             self.start_btn.setEnabled(False)
             self.run_detail.hide()
             return
         self.run_detail.show()
-        name = ''
-        if run.current_app_id:
-            name = (run.get_application_name(run.current_app_id)
-                    if run.is_app_registered(run.current_app_id)
-                    else getattr(run.current_application, 'op_name', '') or run.current_app_id)
-        if run.is_busy:
+        if frame.is_busy:
+            self.status_icon.set_icon(FluentIcon.PAUSE if frame.is_context_pause else FluentIcon.PLAY)
+            current_id = next((item.app_id for item in frame.tasks if item.instance_idx == self.ctx.current_instance_idx
+                               and item.state == 'running'), frame.current_app_id)
+            name = ''
+            if current_id:
+                name = (run.get_application_name(current_id) if run.is_app_registered(current_id)
+                        else getattr(run.current_application, 'op_name', '') or current_id)
             self.run_detail.setText(name or '正在准备或结束当前任务，请稍候。')
         else:
-            result = run.last_run_result
-            if result and getattr(result, 'instance_idx', None) not in (self.ctx.current_instance_idx, None):
-                if not any(item.instance_idx == self.ctx.current_instance_idx for item in result.task_results):
-                    result = None
-            outcome = {
-                RunFinishReason.COMPLETED: '上次运行已完成', RunFinishReason.FAILED: '上次运行失败，请查看日志',
-                RunFinishReason.STOPPED: '上次运行已停止', RunFinishReason.NOT_STARTED: '上次任务未能启动',
-            }
-            detail = outcome.get(result.finish_reason, '') if result else self.tasks.plan_summary
-            application_result = getattr(result, 'operation_result', None) or getattr(run, 'last_application_result', None)
-            has_skips = (application_result is not None and isinstance(application_result.data, dict)
-                         and bool(application_result.data.get('skipped_instances') or application_result.data.get('skipped_apps')))
-            if (result and (result.finish_reason == RunFinishReason.FAILED
-                            or (result.finish_reason == RunFinishReason.COMPLETED and has_skips))
-                    and application_result is not None and application_result.status):
-                detail = str(application_result.status)
-            if result and result.finish_reason == RunFinishReason.COMPLETED:
-                display = {'failed': '未取得成功结果，请查看运行报告', 'skipped': '上次运行没有执行任务',
-                           'partial': '上次运行部分完成'}
-                state = getattr(result, 'outcome', None)
-                if state in display:
-                    detail = display[state]
-                    if has_skips and state != 'failed' and application_result.status:
-                        detail += f' · {application_result.status}'
-            self.run_detail.setText(detail)
+            self._show_last_result(frame.last_run_result)
+
+    def _show_last_result(self, result: ApplicationRunResult | None) -> None:
+        account = self.ctx.current_instance_idx
+        records = getattr(result, 'task_results', ())
+        local = [task for task in records if task.instance_idx == account and task.state != 'disabled']
+        if result is None or (getattr(result, 'instance_idx', None) not in (account, None) and not local):
+            self.status_icon.set_icon(FluentIcon.PLAY)
+            self.state_text.setText('准备就绪')
+            self.run_detail.setText(self.tasks.plan_summary)
+            return
+
+        state = getattr(result, 'outcome', None) or result.finish_reason.value.lower()
+        issues = self.tasks.issue_count
+        titles = {'failed': '上次运行失败', 'stopped': '上次运行已停止', 'not_started': '上次任务未能启动'}
+        self.status_icon.set_icon(FluentIcon.INFO if issues or state in titles else FluentIcon.ACCEPT)
+        self.state_text.setText(f'有 {issues} 项待处理' if issues else titles.get(state, '准备就绪'))
+        if any(item.instance_idx != account for item in records):
+            # 总状态来自整轮，逐项原因只向当前账号展示。
+            overall = {'completed': '已完成', 'partial': '部分完成', 'skipped': '未执行',
+                       'failed': '有任务失败', 'stopped': '已停止', 'not_started': '未启动'}
+            count = sum(item.state == 'succeeded' for item in local)
+            self.run_detail.setText(f'本账号完成 {count} 项 · 整轮{overall.get(state, "结果待核对")}')
+            return
+
+        detail = {
+            'completed': '上次运行已完成', 'failed': '上次运行失败，请查看日志',
+            'stopped': '上次运行已停止', 'not_started': '上次任务未能启动',
+            'skipped': '上次运行没有执行任务', 'partial': '上次运行部分完成',
+        }.get(state, '请查看运行报告')
+        # 兼容早期没有 operation_result 字段的运行器。新结果明确为空时不能借用上一轮。
+        operation = getattr(result, 'operation_result', getattr(self.ctx.run_context, 'last_application_result', None))
+        data = operation.data if operation and isinstance(operation.data, dict) else {}
+        if result.finish_reason == RunFinishReason.COMPLETED and state == 'failed':
+            detail = '未取得成功结果，请查看运行报告'
+        elif result.finish_reason == RunFinishReason.FAILED and operation and operation.status:
+            detail = str(operation.status)
+        elif result.finish_reason == RunFinishReason.COMPLETED and (data.get('skipped_instances') or data.get('skipped_apps')):
+            if operation.status:
+                detail = f'{detail} · {operation.status}' if state in ('partial', 'skipped') else str(operation.status)
+        self.run_detail.setText(detail)
 
     def _on_stop_clicked(self) -> None:
         controller = getattr(self.window(), 'schedule_controller', None)

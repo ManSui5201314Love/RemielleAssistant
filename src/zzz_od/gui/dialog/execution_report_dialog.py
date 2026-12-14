@@ -28,6 +28,7 @@ from zzz_od.gui.services.execution_report_presenter import build_report_view
 from zzz_od.gui.widgets.remielle_theme import apply_control_skin
 
 if TYPE_CHECKING:
+    from one_dragon.base.operation.application.application_run_state import TaskOutcome
     from zzz_od.context.zzz_context import ZContext
 
 
@@ -79,6 +80,7 @@ class ExecutionReportDialog(MessageBoxBase):
         for widget in (self.task_selector, self.configure_button, self.retry_button, self.action_status):
             widget.setVisible(ctx is not None)
         self.selector.currentIndexChanged.connect(self._show_report)
+        self.task_selector.currentIndexChanged.connect(self._highlight_task)
         self.task_selector.currentIndexChanged.connect(self._update_actions)
         self.retry_button.clicked.connect(self._retry_selected)
         self.configure_button.clicked.connect(self._configure_selected)
@@ -170,6 +172,35 @@ class ExecutionReportDialog(MessageBoxBase):
         self.task_selector.setCurrentIndex(row if self._tasks else -1)
         self.task_selector.blockSignals(blocked)
         self._update_actions()
+
+    def select_task(self, report_id: str, target: TaskOutcome) -> bool:
+        """仅在轮次和任务均匹配时定位，不回退到最近一次或同名项目。"""
+        key = report_id, target.instance_idx, target.app_id, target.group_id
+        for index, report in enumerate(self.reports):
+            if report['id'] != report_id:
+                continue
+            self.selector.setCurrentIndex(index)
+            for row, task in enumerate(self._tasks):
+                if self._task_key(task) == key:
+                    if self.task_selector.currentIndex() == row:
+                        self._highlight_task(row)
+                    else:
+                        self.task_selector.setCurrentIndex(row)
+                    return self._task_key(self._selected_task()) == key
+            break
+        return False
+
+    def _highlight_task(self, row: int) -> None:
+        """手选和运行页定位共用同一选区，刷新列表时保持用户的阅读位置。"""
+        if not 0 <= row < len(self._tasks):
+            return
+        block = self.content.document().findBlockByNumber(self._tasks[row]['title_block'])
+        if not block.isValid():
+            return
+        cursor = QTextCursor(block)
+        cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+        self.content.setTextCursor(cursor)
+        self.content.ensureCursorVisible()
 
     def _selected_task(self) -> dict[str, Any] | None:
         index = self.task_selector.currentIndex()

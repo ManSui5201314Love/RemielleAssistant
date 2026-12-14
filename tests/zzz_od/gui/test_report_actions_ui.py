@@ -129,3 +129,36 @@ def test_cancel_configure_updates_account_state(report_ui):
     )):
         dialog._configure_selected()
     assert '账号已切换' in dialog.action_status.text()
+
+
+def test_select_task_locates_exact_report_account_and_group_without_retry(report_ui):
+    from one_dragon.base.operation.application.application_run_state import TaskOutcome
+    _, dialog, history, _ = report_ui
+    report = history.begin('one_dragon', 1, 'one_dragon')
+    for idx, group in ((1, 'daily'), (2, 'weekly'), (1, 'weekly')):
+        history.task(report, 'daily', idx, group, 'failed', '无法读取任务画面')
+    history.finish(report, 'failed', '存在失败')
+    history.begin('daily', 1, 'weekly')
+    dialog.refresh_button.click()
+    row = TaskOutcome('daily', 1, 'weekly', 'failed', '无法读取任务画面')
+    with patch('zzz_od.gui.dialog.execution_report_dialog.retry_report_task') as retry:
+        assert dialog.select_task(report, row)
+        assert dialog._task_key(dialog._selected_task()) == (report, 1, 'daily', 'weekly')
+        cursor = dialog.content.textCursor()
+        assert '每日任务' in cursor.selectedText()
+        assert cursor.blockNumber() == dialog.content.document().blockCount() - 3
+        assert not dialog.select_task('expired', row)
+        assert not dialog.select_task(report, TaskOutcome('daily', 3, 'weekly', 'failed', ''))
+        retry.assert_not_called()
+
+
+def test_changing_report_task_keeps_highlight_and_action_target_together(report_ui):
+    _, dialog, _, _ = report_ui
+    with patch('zzz_od.gui.dialog.execution_report_dialog.retry_report_task') as retry:
+        dialog.task_selector.setCurrentIndex(1)
+        assert dialog._selected_task()['app_id'] == 'weekly'
+        assert '每周任务' in dialog.content.textCursor().selectedText()
+        dialog.task_selector.setCurrentIndex(0)
+        assert dialog._selected_task()['app_id'] == 'daily'
+        assert '每日任务' in dialog.content.textCursor().selectedText()
+        retry.assert_not_called()

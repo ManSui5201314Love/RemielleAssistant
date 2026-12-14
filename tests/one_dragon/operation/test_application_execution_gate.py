@@ -96,7 +96,12 @@ def test_progress_is_bound_to_submission_and_detached(execution) -> None:
     future = rc.submit_application('daily', 1, 'one_dragon')
     try:
         assert entered.wait(3)
+        frame = rc.monitor_frame()
+        assert frame.is_busy and frame.is_context_running
+        assert frame.run_id == rc.execution_snapshot()['run_id']
+        assert frame.last_run_result is None
         snapshot = rc.monitor_tasks()
+        assert frame.tasks == snapshot
         assert len(snapshot) == 1 and snapshot[0].state == 'running'
         assert rc.submission_progress(None) is None
         progress = rc.submission_progress(future)
@@ -111,6 +116,10 @@ def test_progress_is_bound_to_submission_and_detached(execution) -> None:
         future.result(timeout=3)
     assert rc.submission_progress(future) is None
     assert rc.monitor_tasks() == () and snapshot[0].state == 'running'
+    idle = rc.monitor_frame()
+    assert not idle.is_busy and idle.run_id is None
+    assert idle.last_run_result.run_id == frame.run_id
+    assert frame.tasks[0].state == 'running'
 
 
 def test_async_submission_reserves_before_worker_starts(execution) -> None:
@@ -467,4 +476,5 @@ def test_monitor_skips_a_frame_when_another_thread_holds_state(execution) -> Non
     rc, _, _ = execution
     with ThreadPoolExecutor(max_workers=1) as worker, rc._state_lock:
         assert worker.submit(rc.monitor_tasks).result(timeout=2) is None
+        assert worker.submit(rc.monitor_frame).result(timeout=2) is None
     assert rc.monitor_tasks() == ()

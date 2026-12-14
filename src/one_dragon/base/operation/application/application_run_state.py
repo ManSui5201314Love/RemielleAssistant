@@ -85,6 +85,21 @@ class ApplicationRunResult:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class RunMonitorFrame:
+    """运行页一次读取的轮次、控制状态、子任务与最终结果。"""
+
+    run_id: str | None
+    current_app_id: str | None
+    run_status_text: str
+    is_busy: bool
+    is_context_running: bool
+    is_context_pause: bool
+    is_context_stop: bool
+    tasks: tuple[TaskOutcome, ...]
+    last_run_result: ApplicationRunResult | None
+
+
 @dataclass(slots=True)
 class ExecutionSession:
     """一次已取得运行权的根请求，组内子任务不能改变其身份。"""

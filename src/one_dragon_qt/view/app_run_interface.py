@@ -13,9 +13,11 @@ from qfluentwidgets import (
 
 from one_dragon.base.operation.application import application_const
 from one_dragon.base.operation.application.application_run_context import (
+    ApplicationRunContext,
     ApplicationRunContextStateEventEnum,
     ApplicationRunResult,
 )
+from one_dragon.base.operation.application.application_run_state import RunMonitorFrame
 from one_dragon.base.operation.context_event_bus import ContextEventItem
 from one_dragon.base.operation.one_dragon_context import (
     ContextKeyboardEventEnum,
@@ -237,7 +239,10 @@ class AppRunInterface(VerticalScrollInterface):
         """
         if not self._run_page_active:
             return
-        run = self.ctx.run_context
+        self._sync_run_controls(self.ctx.run_context)
+
+    def _sync_run_controls(self, run: ApplicationRunContext | RunMonitorFrame, *, show_status: bool = True) -> None:
+        """运行页可传入同一帧，其他工具保留原有上下文刷新方式。"""
         if run.is_context_running:
             text = gt('暂停')
             icon = FluentIcon.PAUSE
@@ -260,10 +265,14 @@ class AppRunInterface(VerticalScrollInterface):
                 self.log_card.stop()
             self._log_mode = mode
 
-        self.start_btn.setText(f'{text} {self.ctx.key_start_running.upper()}')
-        self.start_btn.setIcon(icon)
+        label = f'{text} {self.ctx.key_start_running.upper()}'
+        if self.start_btn.text() != label:
+            self.start_btn.setText(label)
+            self.start_btn.setIcon(icon)
         self.start_btn.setEnabled(not run.is_context_stop or not run.is_busy)
         self.stop_btn.setEnabled(run.is_busy)
+        if not show_status:
+            return
         status = (
             gt('正在初始化或结束，请稍候')
             if run.is_context_stop and run.is_busy

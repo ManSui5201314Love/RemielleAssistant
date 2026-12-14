@@ -15,6 +15,11 @@ STATE_LABELS: dict[str, str] = {
 RETRY_STATES: frozenset[str] = frozenset({'failed', 'blocked', 'skipped', 'stopped', 'interrupted'})
 
 
+def task_needs_attention(state: str, status: str) -> bool:
+    """本周期已完成属于正常跳过，保留记录但不提示处理。"""
+    return state in RETRY_STATES and not (state == 'skipped' and status == '本周期已完成')
+
+
 def _name(names: Mapping[Any, str] | None, identity: Any, fallback: str) -> str:
     """名称只来自调用方提供的映射，不把技术编号作为名称。"""
     if names is None or not isinstance(identity, str | int):
@@ -104,9 +109,14 @@ def build_report_view(report: dict[str, Any], task_names: Mapping[str, str] | No
              f'开始：{start.isoformat(sep=" ", timespec="seconds") if start else "未知"}',
              f'结束：{finish_text}', f'耗时：{duration}',
              f'结果说明：{status if isinstance(status, str) and status else "未提供汇总说明"}', '']
+    # 信息可能跨行。保存标题所在的文本块，避免同名任务定位到第一条。
+    block = sum(1 + line.count('\n') for line in lines)
     for task in tasks:
+        task['title_block'] = block
         status = task.get('status')
-        lines.extend([f'{task["name"]} · {task["account_name"]} · {task["state_label"]}',
-                      status if isinstance(status, str) and status else '未提供原因', ''])
+        section = [f'{task["name"]} · {task["account_name"]} · {task["state_label"]}',
+                   status if isinstance(status, str) and status else '未提供原因', '']
+        lines.extend(section)
+        block += sum(1 + line.count('\n') for line in section)
     return {'title': title, 'summary': summary, 'duration': duration,
             'lines': '\n'.join(lines), 'tasks': tasks, 'counts': dict(counts)}

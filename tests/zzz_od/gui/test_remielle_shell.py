@@ -18,6 +18,7 @@ from one_dragon.base.operation.application.application_run_context import (
 )
 from one_dragon.base.operation.application.application_run_state import (
     ApplicationRunResult,
+    RunMonitorFrame,
     TaskOutcome,
 )
 from one_dragon.base.operation.context_event_bus import ContextEventBus
@@ -47,6 +48,17 @@ def run_page(app, monkeypatch):
         is_app_registered=Mock(return_value=True),
         stop_generation=0, monitor_tasks=Mock(return_value=()),
     )
+    def monitor_frame():
+        tasks = run.monitor_tasks()
+        if tasks is None:
+            return None
+        return RunMonitorFrame(
+            getattr(run, 'run_id', None), run.current_app_id, run.run_status_text, run.is_busy,
+            run.is_context_running, run.is_context_pause, run.is_context_stop, tasks,
+            None if run.is_busy else run.last_run_result,
+        )
+
+    run.monitor_frame = monitor_frame
     ctx = SimpleNamespace(
         ready_for_application=True, run_context=run, current_instance_idx=1,
         key_start_running='f9', key_stop_running='f10',
@@ -376,3 +388,201 @@ def test_log_burst_is_bounded_and_expired_matches_disappear(run_page):
     run_page.warnings.setChecked(False)
     assert 'line-1999' in log.toPlainText() and 'line-1500' not in log.toPlainText()
     assert len(log.toPlainText().splitlines()) == log.maximumBlockCount()
+
+
+def test_monitor_drops_private_state_before_waiting_for_next_account(run_page):
+    run = run_page.ctx.run_context
+    run.last_run_result = ApplicationRunResult(
+        RunFinishReason.FAILED, 'daily', 1, 'daily', report_id='old',
+        task_results=(TaskOutcome('coffee', 1, 'daily', 'failed', '账号一的错误'),),
+    )
+    run_page.on_context_state_changed()
+    run_page.log_card.receiver.new_logs.append('[WARNING] 账号一的日志')
+    run_page.log_card.update_logs()
+    run_page.log_search.setText('账号一')
+    run_page.warnings.setChecked(True)
+    run_page.ctx.current_instance_idx = 2
+    run.monitor_tasks.return_value = None
+    run_page.on_context_state_changed()
+    assert not run_page.log_card.toPlainText() and not run_page.log_search.text()
+    assert not run_page.warnings.isChecked()
+    assert run_page.tasks.items.count() == 0 and not run_page.tasks.detail.text()
+    assert not run_page.run_detail.text() and not run_page.start_btn.isEnabled()
+    run.monitor_tasks.return_value = ()
+    run_page.on_context_state_changed()
+    assert run_page.start_btn.isEnabled()
+    assert '咖啡店' in run_page.tasks.items.item(0).text()
+
+
+def test_monitor_counts_local_records_and_keeps_normal_skips_out_of_issues(run_page):
+    run = run_page.ctx.run_context
+    run.last_run_result = ApplicationRunResult(
+        RunFinishReason.COMPLETED, 'daily', 1, 'daily', report_id='r1', task_results=(
+            TaskOutcome('coffee', 1, 'daily', 'succeeded', '已喝咖啡'),
+            TaskOutcome('weekly', 1, 'daily', 'skipped', '本周期已完成'),
+            TaskOutcome('charge', 1, 'daily', 'skipped', '尚未选择副本'),
+            TaskOutcome('other', 2, 'daily', 'failed', '另一账号'),
+            TaskOutcome('off', 1, 'daily', 'disabled', ''),
+        ),
+    )
+    run_page.on_context_state_changed()
+    view = run_page.tasks
+    assert view.items.count() == 3
+    assert view.detail.text() == '尚未选择副本'
+    assert [button.text() for button in view.filters] == ['全部 3', '已完成 1', '待处理 1']
+    view.filters[2].click()
+    assert view.items.count() == 1 and view.detail.text() == '尚未选择副本'
+    view.filters[1].click()
+    assert view.items.count() == 1 and view.detail.text() == '已喝咖啡'
+    view.filters[0].click()
+    assert view.items.count() == 3
+    run_page.app_runner.start.assert_not_called()
+
+
+def test_monitor_uses_stable_identity_and_follows_until_user_selects(run_page):
+    run = run_page.ctx.run_context
+    run.is_busy = True
+    run.current_app_id = 'one_dragon'
+    run.get_application_name.side_effect = lambda key: {'one_dragon': '日常流程', 'charge': '体力计划'}[key]
+    earlier = TaskOutcome('charge', 1, 'daily', 'succeeded', '日常完成')
+    current = TaskOutcome('charge', 1, 'weekly', 'running', '每周计划')
+    run.monitor_tasks.return_value = (earlier, current)
+    run_page.on_context_state_changed()
+    view = run_page.tasks
+    first = view.items.item(0)
+    assert view.detail.text() == '每周计划'
+    assert '体力计划' in run_page.run_detail.text()
+    view.items.setCurrentRow(0)
+    run_page.log_search.setFocus()
+    run.monitor_tasks.return_value = (earlier, TaskOutcome('charge', 1, 'weekly', 'failed', '每周失败'))
+    run_page.on_context_state_changed()
+    assert view.items.item(0) is first and view.items.currentRow() == 0
+    assert view.detail.text() == '日常完成'
+    assert '失败' in view.items.item(1).text()
+    assert view.open_task.isHidden()
+    run_page.app_runner.start.assert_not_called()
+
+
+def test_monitor_opens_only_the_requested_report_and_rejects_expired_record(run_page, monkeypatch):
+    from zzz_od.gui.dialog.execution_report_dialog import ExecutionReportDialog
+    run = run_page.ctx.run_context
+    run_page.ctx.execution_history = Mock()
+    row = TaskOutcome('daily', 1, 'weekly', 'failed', '每周失败')
+    result = ApplicationRunResult(RunFinishReason.FAILED, 'daily', 1, 'daily', report_id='r1', task_results=(row,))
+    run.last_run_result = result
+    run_page.on_context_state_changed()
+    dialog = Mock()
+    monkeypatch.setattr('zzz_od.gui.dialog.execution_report_dialog.ExecutionReportDialog', Mock(spec=ExecutionReportDialog, return_value=dialog))
+    dialog.select_task.return_value = True
+    run_page.tasks.open_task.click()
+    dialog.select_task.assert_called_once_with('r1', row)
+    dialog.exec.assert_called_once()
+    dialog.reset_mock()
+    result.report_id = 'r2'
+    run_page.on_context_state_changed()
+    dialog.select_task.return_value = False
+    run_page.tasks.open_task.click()
+    dialog.select_task.assert_called_once_with('r2', row)
+    dialog.exec.assert_not_called()
+    run_page.show_info_bar.assert_called_once()
+    run_page.app_runner.start.assert_not_called()
+
+
+def test_filtered_overflow_preserves_selected_survivor_without_reformatting_history(run_page, monkeypatch):
+    log = run_page.log_card
+    run_page.warnings.setChecked(True)
+    limit = log.maximumBlockCount()
+    log.receiver.new_logs.extend(f'[WARNING] sample-{i:03}' for i in range(limit))
+    log.update_logs()
+    log.setTextCursor(log.document().find('sample-050'))
+    assert log.textCursor().selectedText() == 'sample-050'
+    formatter = Mock(wraps=log._format_logs)
+    monkeypatch.setattr(log, '_format_logs', formatter)
+    log.receiver.new_logs.extend(['[INFO] filtered', '[WARNING] newest'])
+    log.update_logs()
+    assert 'sample-001' not in log.toPlainText() and 'sample-002' in log.toPlainText()
+    assert log.textCursor().selectedText() == 'sample-050'
+    assert log.toPlainText().endswith('newest')
+    assert formatter.call_count == 1
+
+
+def test_reenter_same_run_retains_log_but_next_run_resets_filter_and_selection(run_page):
+    page = run_page
+    run = page.ctx.run_context
+    run.is_busy = True
+    run.is_context_running = True
+    run.is_context_stop = False
+    run.run_id = 'first'
+    run.monitor_tasks.return_value = (TaskOutcome('daily', 1, 'daily', 'running', ''),)
+    page.on_context_state_changed()
+    page.log_card.receiver.new_logs.append('[INFO] 已找到游戏窗口')
+    page.log_card.update_logs()
+    page.tasks.filters[2].click()
+    assert page.tasks.items.count() == 0 and '没有待处理' in page.tasks.detail.text()
+    page.on_interface_hidden()
+    page.on_interface_shown()
+    assert '已找到游戏窗口' in page.log_card.toPlainText()
+    assert page.tasks.filters[2].isChecked()
+    run.run_id = 'second'
+    page.on_context_state_changed()
+    assert not page.log_card.toPlainText()
+    assert page.tasks.filters[0].isChecked() and page.tasks.items.count() == 1
+
+
+def test_monitor_summary_distinguishes_issue_from_idle_and_other_account(run_page):
+    run = run_page.ctx.run_context
+    run.last_run_result = ApplicationRunResult(
+        RunFinishReason.COMPLETED, 'daily', 1, 'daily', operation_result=OperationResult(True),
+        task_results=(TaskOutcome('charge', 1, 'daily', 'blocked', '未设置体力计划'),
+                      TaskOutcome('charge', 2, 'daily', 'failed', '其他错误')),
+    )
+    run_page.on_context_state_changed()
+    assert '1 项待处理' in run_page.state_text.text()
+    assert '其他错误' not in run_page.run_detail.text()
+    assert '其他错误' not in run_page.tasks.detail.text()
+
+
+def test_failed_without_task_details_does_not_show_ready_or_another_run_status(run_page):
+    run = run_page.ctx.run_context
+    run.last_run_result = ApplicationRunResult(RunFinishReason.FAILED, 'daily', 1, 'daily')
+    run.last_application_result = OperationResult(False, '另一轮的错误')
+    run_page.on_context_state_changed()
+    assert '失败' in run_page.state_text.text()
+    assert '另一轮' not in run_page.run_detail.text()
+    assert run_page.tasks.filter_row.isHidden() and run_page.tasks.open_task.isHidden()
+
+
+def test_monitor_hides_filtered_items_and_resets_summary_on_new_account(run_page):
+    run = run_page.ctx.run_context
+    run.last_run_result = ApplicationRunResult(
+        RunFinishReason.COMPLETED, 'daily', 1, 'daily', operation_result=OperationResult(True),
+        task_results=(TaskOutcome('charge', 1, 'daily', 'succeeded', '已完成'),
+                      TaskOutcome('coffee', 2, 'daily', 'failed', '其他账号失败')),
+    )
+    run_page.on_context_state_changed()
+    assert '本账号' in run_page.run_detail.text()
+    assert '整轮' in run_page.run_detail.text()
+    assert '待处理' not in run_page.state_text.text()
+    run_page.tasks.filters[2].click()
+    assert run_page.tasks.items.count() == 0
+    run_page.ctx.current_instance_idx = 2
+    run_page.on_context_state_changed()
+    assert '1 项待处理' in run_page.state_text.text()
+    assert run_page.tasks.detail.text() == '其他账号失败'
+    assert run_page.tasks.filters[0].isChecked()
+
+
+def test_log_level_colors_update_without_losing_messages_or_selection(run_page, monkeypatch):
+    import zzz_od.gui.widgets.run_log_view as view
+    log = run_page.log_card
+    log.receiver.new_logs.append('[WARNING] 需要检查的任务')
+    log.update_logs()
+    log.setTextCursor(log.document().find('需要检查'))
+    monkeypatch.setattr(view, 'skin_palette', lambda: view.DARK_PALETTE)
+    log.refresh_colors()
+    assert log.textCursor().selectedText() == '需要检查'
+    assert log.document().find('WARNING').charFormat().foreground().color().name() == view.DARK_PALETTE.error
+    monkeypatch.setattr(view, 'skin_palette', lambda: view.LIGHT_PALETTE)
+    log.refresh_colors()
+    assert log.document().find('WARNING').charFormat().foreground().color().name() == view.LIGHT_PALETTE.error
+    assert log.toPlainText() == '[WARNING] 需要检查的任务'

@@ -6,14 +6,14 @@ from collections import deque
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QPixmap, QTextCursor
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
-from qfluentwidgets import CaptionLabel
+from qfluentwidgets import CaptionLabel, qconfig
 
 from one_dragon.utils.os_utils import get_work_dir
 from one_dragon_qt.widgets.log_display_card import LogDisplayCard
 from zzz_od.gui.widgets.remielle_mascot import DEFAULT_ASSET_DIR
-from zzz_od.gui.widgets.remielle_theme import DARK_PALETTE, LIGHT_PALETTE
+from zzz_od.gui.widgets.remielle_theme import DARK_PALETTE, LIGHT_PALETTE, skin_palette
 
 
 class RunLogView(LogDisplayCard):
@@ -42,7 +42,29 @@ class RunLogView(LogDisplayCard):
         column.addWidget(self.message, 0, Qt.AlignmentFlag.AlignHCenter)
         self.setPlaceholderText('')
         self.textChanged.connect(self._sync_empty)
+        qconfig.themeChangedFinished.connect(self.refresh_colors)
         self._sync_empty()
+
+    def init_color(self) -> None:
+        palette = skin_palette()
+        self._color = palette.success
+        self._error_color = palette.error
+
+    def refresh_colors(self) -> None:
+        """已插入的富文本需要重新着色，换肤不丢失阅读位置与选区。"""
+        self.init_color()
+        if self.document().isEmpty():
+            return
+        cursor = self.textCursor()
+        position, anchor = cursor.position(), cursor.anchor()
+        offset = self.verticalScrollBar().value()
+        self._render(list(self._recent), replace=True)
+        end = self.document().characterCount() - 1
+        cursor = self.textCursor()
+        cursor.setPosition(min(anchor, end))
+        cursor.setPosition(min(position, end), QTextCursor.MoveMode.KeepAnchor)
+        self.setTextCursor(cursor)
+        self.verticalScrollBar().setValue(offset)
 
     def _sync_empty(self) -> None:
         empty = self.document().isEmpty()
@@ -56,7 +78,10 @@ class RunLogView(LogDisplayCard):
         super().clear()
 
     def set_filter(self, text: str, warnings_only: bool) -> None:
-        self._query = text.strip().casefold()
+        query = text.strip().casefold()
+        if (query, warnings_only) == (self._query, self._warnings_only):
+            return
+        self._query = query
         self._warnings_only = warnings_only
         self._render(list(self._recent), replace=True)
         self._sync_empty()
@@ -71,12 +96,18 @@ class RunLogView(LogDisplayCard):
         if not pending:
             return
         pending = pending[-self.maximumBlockCount():]
-        # 滑出窗口的命中项也要从筛选结果中移除。
+        # 未筛选时让 Qt 自动限制文本块。筛选后只移除过期命中项，保留其余选区。
         overflow = max(0, len(self._recent) + len(pending) - self.maximumBlockCount())
-        replace = bool(overflow and (self._query or self._warnings_only)
-                       and any(self._matches(self._recent[i]) for i in range(overflow)))
+        if overflow and (self._query or self._warnings_only):
+            expired = sum(self._matches(self._recent[i]) for i in range(overflow))
+            if expired >= self.blockCount():
+                super().clear()
+            elif expired:
+                cursor = QTextCursor(self.document())
+                cursor.setPosition(self.document().findBlockByNumber(expired).position(), QTextCursor.MoveMode.KeepAnchor)
+                cursor.removeSelectedText()
         self._recent.extend(pending)
-        self._render(list(self._recent) if replace else pending, replace)
+        self._render(pending, replace=False)
 
     def _render(self, lines: list[str], replace: bool) -> None:
         matches = [line for line in lines if self._matches(line)]
@@ -89,6 +120,6 @@ class RunLogView(LogDisplayCard):
             super().clear()
         if matches:
             # 每条消息单独占一个文本块，Qt 的最大块数才与记录数一致。
-            blocks = ''.join(f'<p style="margin:0">{self._format_logs([line])}</p>' for line in matches)
+            blocks = ''.join(f'<p style="margin:0; font-size:11pt">{self._format_logs([line])}</p>' for line in matches)
             self.appendHtml(blocks)
         bar.setValue(bar.maximum() if follow else min(before, bar.maximum()))

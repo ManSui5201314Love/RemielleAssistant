@@ -33,6 +33,7 @@ from one_dragon.utils import os_utils
 
 if TYPE_CHECKING:
     from zzz_od.gui.services.chat_controller import ChatController
+    from zzz_od.gui.view.one_dragon.remielle_run_interface import RemielleRunInterface
 
 
 @contextmanager
@@ -75,6 +76,49 @@ def seed_receipt(chat: ChatController, runtime: Path) -> None:
     chat.store.append(account, identity, 'assistant', '共犯小姐，体力计划还空着呢。你想先刷哪种材料？')
     chat.current_conversation_id = identity
     chat.reload()
+
+
+@contextmanager
+def demo_run(page: RemielleRunInterface, runtime: Path) -> Iterator[None]:
+    """只在隔离的运行页演示一轮真实格式的记录，退出时还原其他页面的状态。"""
+    from one_dragon.base.operation.application.application_run_state import (
+        ApplicationRunResult,
+        RunFinishReason,
+        TaskOutcome,
+    )
+    from one_dragon.base.operation.operation_base import OperationResult
+
+    ctx = page.ctx
+    history = ctx.execution_history
+    if not history.path.resolve().is_relative_to(runtime.resolve()):
+        raise RuntimeError('拒绝向非临时目录写入演示记录')
+    account = ctx.current_instance_idx
+    group = 'one_dragon'
+    tasks = (
+        TaskOutcome('coffee', account, group, 'succeeded', '已购买咖啡'),
+        TaskOutcome('random_play', account, group, 'succeeded', '已开始营业'),
+        TaskOutcome('charge_plan', account, group, 'skipped', '请先选择副本和挑战次数'),
+        TaskOutcome('engagement_reward', account, group, 'succeeded', '已领取奖励'),
+    )
+    report_id = history.begin(group, account, group)
+    messages = ['[INFO] 离线演示 · 每日任务']
+    for task in tasks:
+        history.task(report_id, task.app_id, account, group, task.state, task.status)
+        level = 'INFO' if task.state == 'succeeded' else 'WARNING'
+        messages.append(f'[{level}] {ctx.run_context.get_application_name(task.app_id)} · {task.status}')
+    history.finish(report_id, 'completed', '部分任务已跳过')
+    result = ApplicationRunResult(RunFinishReason.COMPLETED, group, account, group, report_id=report_id,
+                                  operation_result=OperationResult(True), task_results=tasks)
+    with patch.object(ctx.run_context, 'last_run_result', result):
+        page.on_context_state_changed()
+        page._clear_log()
+        page.log_card.receiver.new_logs.extend(messages)
+        page.log_card.update_logs()
+        try:
+            yield
+        finally:
+            page._clear_log()
+    page.on_context_state_changed()
 
 
 def main() -> None:
@@ -280,7 +324,11 @@ def main() -> None:
                             target = settings._located
                             if target is None or target.titleLabel.text() != '窗口尺寸' or not target.isVisible():
                                 errors.append(f'搜索未定位到可编辑的窗口尺寸控件 {suffix}')
-                        capture(f'readme-{name}-{suffix}')
+                        if name == 'run':
+                            with demo_run(window.run_interface.run_page, runtime):
+                                capture(f'readme-{name}-{suffix}')
+                        else:
+                            capture(f'readme-{name}-{suffix}')
                     window.switchTo(window.chat_interface)
                     pet.show()
                     app.processEvents()
@@ -297,7 +345,11 @@ def main() -> None:
                         for name, page in (('overview', window.overview_interface), ('tasks', window.tasks_interface),
                                            ('schedule', window.schedule_interface), *extra_pages):
                             window.switchTo(page)
-                            capture(f'small-{name}-{suffix}')
+                            if name == 'run':
+                                with demo_run(window.run_interface.run_page, runtime):
+                                    capture(f'small-{name}-{suffix}')
+                            else:
+                                capture(f'small-{name}-{suffix}')
                 if options.check_layouts:
                     demo.snapshot = {'state': 'not_logged_in'}
                     demo.status_text, demo.state = '未登录米游社', 'not_logged_in'

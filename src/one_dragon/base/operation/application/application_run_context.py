@@ -16,6 +16,7 @@ from one_dragon.base.operation.application.application_run_state import (
 )
 from one_dragon.base.operation.application.application_run_state import (
     ExecutionSession,
+    RunMonitorFrame,
     RunPhase,
     TaskOutcome,
 )
@@ -558,16 +559,27 @@ class ApplicationRunContext:
                     and self._execution.future is future)
 
     def monitor_tasks(self) -> tuple[TaskOutcome, ...] | None:
-        """运行页只读取正在执行的快照。收尾占用锁时保留上一帧。"""
+        """兼容只读取正在执行的任务列表的调用方。"""
+        frame = self.monitor_frame()
+        return None if frame is None else frame.tasks
+
+    def monitor_frame(self) -> RunMonitorFrame | None:
+        """一次非阻塞读取，避免界面刚读完任务又遇到收尾写盘，或混用两轮结果。"""
         if not self._state_lock.acquire(blocking=False):
             return None
         try:
-            if self._execution is None:
-                return ()
-            return tuple(TaskOutcome(
+            execution = self._execution
+            busy = self.is_busy
+            tasks = tuple(TaskOutcome(
                 str(item['app_id']), int(item['instance_idx']), str(item['group_id']),
                 str(item['state']), str(item['status']),
-            ) for item in self.task_results)
+            ) for item in self.task_results) if execution else ()
+            return RunMonitorFrame(
+                run_id=execution.run_id if execution else None, current_app_id=self.current_app_id,
+                run_status_text=self.run_status_text, is_busy=busy, is_context_running=self.is_context_running,
+                is_context_pause=self.is_context_pause, is_context_stop=self.is_context_stop,
+                tasks=tasks, last_run_result=None if busy else self.last_run_result,
+            )
         finally:
             self._state_lock.release()
 

@@ -34,3 +34,18 @@
 相关回归：`tests/test_execution_report_dialog.py`、`tests/zzz_od/gui/test_report_actions_ui.py`、`test_preflight_selection.py`、`test_preparation_navigation.py`、`test_remielle_tasks.py`、`test_remielle_shell.py`、`test_remielle_home.py`，以及 `services/test_execution_report_*.py`、核心执行历史测试。
 
 本机完整离线回归为 **1118 passed、1 skipped、8 subtests passed**；随后补充“所有任务混合为跳过／未启用／未执行”的三个汇总边界，相关回归共 **171 passed**。仅保留原目录选择器的 `locale.getdefaultlocale` 弃用提示。修改文件 Ruff、测试与脚本 Ruff、源码编译及差异检查通过。原生深浅色缺项与报告四张截图、当前版本总览／任务／计划六张截图均已检查；后者可通过 `scripts/capture_readme_ui.py` 在隔离环境复现，不访问模型或游戏。
+
+## PC 运行页与报告联动
+
+运行页左侧只统计当前账号实际记录的任务，右侧保留日志。空闲且没有记录时读取启用顺序，运行中跟随当前任务，手动选中后保留阅读位置。完成数只计执行成功。失败、中断、配置缺失等列入「待处理」，本周期已完成的正常跳过仍可在「全部」查看。未启用项不占数，不用任务总数推算百分比。
+
+账号切换先清理旧日志、选项与任务详情，再尝试非阻塞读取快照。相同账号短暂读不到快照时保持上一帧。任务按账号、分组和应用标识区分，状态改变只更新对应行。切换筛选和查看原因只使用内存快照。
+
+结束后可从选中任务打开独立报告窗口。用报告 ID 和任务的三项标识共同定位，过期或缺失时提示用户。查看不执行配置或重试。完整的跨账号历史保留在「运行报告」中。
+
+### 刷新与筛选
+
+- `monitor_frame()` 在一次非阻塞读取中返回运行编号、控制状态、实时任务和结束结果。`monitor_tasks()` 仍返回任务元组，锁忙时返回 `None`。后台写报告期间，界面不重新申请运行状态锁。
+- 切回同一轮会保留已显示的日志，隐藏期间不持续订阅。切换账号或开始新一轮时清除不属于该轮次的内容。筛选窗口溢出时只删除已经过期的记录，避免重新排版所有匹配项。
+- 运行页和对话回执共用待处理条件与任务状态条。多账号结果会把当前账号的完成数与整轮状态分开。报告正文、操作选择器通过同一个任务键定位。
+- `scripts/capture_readme_ui.py --check-layouts --output work/run-preview` 在隔离目录生成浅色与深色的真实窗口截图。演示资料不会写进常用账号。

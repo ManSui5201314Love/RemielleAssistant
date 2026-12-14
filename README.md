@@ -122,8 +122,8 @@ S 级优先展示大图、名称、类型、日期，以及两次 S 级之间的
 
 | 工具箱 | 运行 |
 | :---: | :---: |
-| <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-tools-dark.png"><img src=".github/image/readme-tools-light.png" alt="按用途排列的工具、桌宠和画中画开关"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-run-dark.png"><img src=".github/image/readme-run-light.png" alt="当前账号的任务顺序、日志搜索和报告入口"></picture> |
-| 搜「配队」找预设编队，搜「刷本」找体力计划，也能把蕾米埃尔拖到桌面 | 开始前看启用顺序，运行后看逐项结果。日志可按关键词或警告、错误筛选 |
+| <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-tools-dark.png"><img src=".github/image/readme-tools-light.png" alt="按用途排列的工具、桌宠和画中画开关"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-run-dark.png"><img src=".github/image/readme-run-light.png" alt="运行页按当前账号列出已完成与待处理任务，选中体力副本后展示原因和对应报告"></picture> |
+| 搜「配队」找预设编队，搜「刷本」找体力计划，也能把蕾米埃尔拖到桌面 | 运行时跟随当前任务。结束后点 **待处理**，选中任务看原因，点 **查看本项报告** 直接定位到当次记录 |
 
 ## 结果说清楚，缺项有地方处理
 

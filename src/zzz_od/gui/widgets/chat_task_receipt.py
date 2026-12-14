@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QSize, Qt, Signal
 from PySide6.QtGui import QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -17,52 +17,23 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import FluentIcon, TransparentToolButton
 
 from zzz_od.ai.task_receipt import (
-    ATTENTION,
     PHASES,
     STATES,
     TASK_STATES,
     receipt_text,
 )
 from zzz_od.gui.generative_ui.theme import SemanticButton, plain_label, semantic_color
+from zzz_od.gui.services.execution_report_presenter import task_needs_attention
 from zzz_od.gui.widgets.remielle_theme import skin_palette
-
-_TONES = {
-    'completed': 'success', 'succeeded': 'success', 'running': 'anomaly', 'accepted': 'anomaly',
-    'partial': 'warning', 'blocked': 'warning', 'skipped': 'warning',
-    'failed': 'danger', 'interrupted': 'danger', 'stopped': 'time', 'not_started': 'danger',
-}
+from zzz_od.gui.widgets.task_result_strip import TASK_TONES, TaskResultStrip
 
 
 def _color(state: str) -> str:
-    return semantic_color(_TONES.get(state, 'neutral')).name()
+    return semantic_color(TASK_TONES.get(state, 'neutral')).name()
 
 
 def _needs_attention(row: dict[str, str]) -> bool:
-    return row['state'] in ATTENTION and not (row['state'] == 'skipped' and row['status'] == '本周期已完成')
-
-
-class _ResultStrip(QWidget):
-    """每段代表一项已记录的任务，未启用项不占进度，不猜测未运行的总数。"""
-
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
-        self.states: list[str] = []
-        self.setFixedHeight(6)
-        self.setAccessibleName('已记录任务的状态分布')
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        if not self.states:
-            return
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        unit = self.width() / len(self.states)
-        gap = min(4.0, unit / 4) if len(self.states) > 1 else 0.0
-        for index, state in enumerate(self.states):
-            color = semantic_color(_TONES.get(state, 'neutral'))
-            color.setAlpha(200)
-            painter.setBrush(color)
-            painter.drawRoundedRect(QRectF(index * unit, 0, unit - gap, self.height()), 3, 3)
+    return task_needs_attention(row['state'], row['status'])
 
 
 class _TaskLine(QWidget):
@@ -105,7 +76,7 @@ class _TaskLine(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.translate(10, 4 + self.title.fontMetrics().height() / 2)
-        color = semantic_color(_TONES.get(self.state, 'neutral'))
+        color = semantic_color(TASK_TONES.get(self.state, 'neutral'))
         tint = color.lighter(100)
         tint.setAlpha(36)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -153,7 +124,7 @@ class ChatTaskReceipt(QWidget):
         heading.addWidget(self.status)
         heading.addWidget(self.copy_button)
         column.addLayout(heading)
-        self.strip: _ResultStrip = _ResultStrip(self)
+        self.strip: TaskResultStrip = TaskResultStrip(self)
         column.addWidget(self.strip)
         self.summary: QLabel = plain_label('', self, secondary=True)
         column.addWidget(self.summary)
