@@ -28,6 +28,7 @@ from zzz_od.auto_battle.auto_battle_state_record_service import (
     AutoBattleStateRecordService,
 )
 from zzz_od.auto_battle.auto_battle_target_context import AutoBattleTargetContext
+from zzz_od.auto_battle.battle_check_session import BattleCheckSession
 from zzz_od.game_data.agent import Agent, AgentEnum
 
 if TYPE_CHECKING:
@@ -64,7 +65,8 @@ class AutoBattleContext:
         self._check_end_lock = threading.Lock()
         self._check_distance_lock = threading.Lock()
         # 提交前去重，避免慢识别/GPU 忙碌时将每一帧都堆入无界线程队列。
-        self._state_check_submit_lock = threading.Lock()
+        self._state_check_submit_lock = threading.RLock()
+        self._check_session = BattleCheckSession()
         self._state_check_futures: dict[str, list[Future]] = {}
 
         # 识别间隔
@@ -161,8 +163,7 @@ class AutoBattleContext:
         恢复自动战斗
         """
         if self.auto_op is not None:
-            # 清空之前检测到的状态
-
+            self._renew_check_session()
             self.auto_op.start_running_async()
             self.start_context_async()
             self.clear_all_states()
@@ -193,35 +194,41 @@ class AutoBattleContext:
         Returns:
             None
         """
+        self._check_session.close()
         if self.auto_op is not None:
             self.auto_op.stop_running()
         self.stop_context()
 
-    def init_battle_context(
-            self,
-    ) -> None:
-        """
-        初始化自动战斗上下文 在进入一个新的战斗时调用
-        """
-        self.agent_context.init_battle_agent_context()
-        self.dodge_context.init_battle_dodge_context()
+    def _renew_check_session(self, *, new_battle: bool = False) -> None:
+        """暂停和换场都需要立即检查首帧，换场另行重置队伍与跑图累计结果。"""
+        self._check_session.close()
+        if new_battle:
+            self.agent_context.init_battle_agent_context()
+            self.dodge_context.init_battle_dodge_context()
+            self.last_check_end_result = None
+            self.without_distance_times = 0
+            self.with_distance_times = 0
+            self.last_check_distance = -1
+            self._btn_ban_first_time = {}
+        else:
+            self.agent_context.reset_check_time()
+            self.dodge_context.reset_check_times()
+        self.target_context.reset_check_times()
+        self._last_btn_ban_time = 0
+        self._last_btn_ban_result = {}
+        self._last_check_chain_time = 0
+        self._last_check_quick_time = 0
+        self._last_check_switch_backup_time = 0
+        self._last_check_end_time = 0
+        self._last_check_distance_time = 0
+        self._last_chain_front_correction_time = 0
+        self.last_check_in_battle = False
+        # 初始化完成前只暴露已关闭的会话。
+        self._check_session = BattleCheckSession()
 
-        # 上一次识别的时间
-        self._last_check_chain_time: float = 0
-        self._last_check_quick_time: float = 0
-        self._last_check_switch_backup_time: float = 0
-        self._last_check_end_time: float = 0
-        self._last_check_distance_time: float = 0
-        self._last_chain_front_correction_time: float = 0  # 上一次连携前台角色修正的时间
-
-        # 识别结果
-        self.last_check_end_result: str | None = None  # 识别战斗结束的结果
-        self.without_distance_times: int = 0  # 没有显示距离的次数
-        self.with_distance_times: int = 0  # 有显示距离的次数
-        self.last_check_distance = -1
-
-        # 新一场战斗 禁用状态重新计时
-        self._btn_ban_first_time = {}
+    def init_battle_context(self) -> None:
+        """进入新战斗。"""
+        self._renew_check_session(new_battle=True)
 
     def init_screen_area(self) -> None:
         """
@@ -589,6 +596,9 @@ class AutoBattleContext:
         识别战斗状态的总入口
         :return: 当前是否在战斗画面
         """
+        session = self._check_session
+        if not session.active:
+            return False
         normal_attack_available: bool = self.is_normal_attack_btn_available(screen)
 
         # 普通攻击和终结技各自判断 按钮禁用时中心显示灰白 X 只看圆心区域 外圈进度环不参与
@@ -600,22 +610,25 @@ class AutoBattleContext:
             (BattleStateEnum.STATUS_ULTIMATE_BAN.value, self.area_btn_ultimate, 'btn_ban_ultimate'),
         ]
 
-        ban_result: dict[str, bool] = self.check_btn_ban(screen, ban_check_list)
+        ban_result = self.check_btn_ban(screen, ban_check_list, session=session)
         in_battle: bool = normal_attack_available or ban_result.get(BattleStateEnum.STATUS_NORMAL_ATTACK_BAN.value, False)
 
-        self.last_check_in_battle = in_battle
-        if normal_attack_available:
-            self.state_record_service.update_state(
-                StateRecord(BattleStateEnum.STATUS_NORMAL_ATTACK_READY.value, screenshot_time))
-        else:
-            # 离开战斗(普攻按钮消失):立即清状态,不依赖默认时间窗口在战后自然失效,
-            # 避免战后残留的"按键可用"让 速切模板-通用 兜底继续发普攻(#2157)
-            self.state_record_service.update_state(
-                StateRecord(BattleStateEnum.STATUS_NORMAL_ATTACK_READY.value, is_clear=True))
+        with session.lock:
+            if not session.active:
+                return False
+            self.last_check_in_battle = in_battle
+            if normal_attack_available:
+                self.state_record_service.update_state(
+                    StateRecord(BattleStateEnum.STATUS_NORMAL_ATTACK_READY.value, screenshot_time))
+            else:
+                # 离开战斗(普攻按钮消失):立即清状态,不依赖默认时间窗口在战后自然失效,
+                # 避免战后残留的"按键可用"让 速切模板-通用 兜底继续发普攻(#2157)
+                self.state_record_service.update_state(
+                    StateRecord(BattleStateEnum.STATUS_NORMAL_ATTACK_READY.value, is_clear=True))
 
-        ban_state_records = self._update_btn_ban_states(ban_result, screenshot_time)
-        if len(ban_state_records) > 0:
-            self.state_record_service.batch_update_states(ban_state_records)
+            ban_state_records = self._update_btn_ban_states(ban_result, screenshot_time)
+            if len(ban_state_records) > 0:
+                self.state_record_service.batch_update_states(ban_state_records)
 
         future_list: list[Future] = []
 
@@ -629,41 +642,41 @@ class AutoBattleContext:
         if in_battle:
             # 声音和闪光作为同一帧的一组提交，避免快慢不一时混用两帧结果。
             def submit_dodge_checks() -> list[Future]:
-                audio_future = _battle_state_check_executor.submit(self.dodge_context.check_dodge_audio, screenshot_time)
+                audio_future = _battle_state_check_executor.submit(self.dodge_context.check_dodge_audio, screenshot_time, session=session)
                 flash_executor = gpu_executor if self.ctx.model_config.flash_classifier_gpu else _battle_state_check_executor
-                flash_future = flash_executor.submit(self.dodge_context.check_dodge_flash, screen, screenshot_time, audio_future)
+                flash_future = flash_executor.submit(self.dodge_context.check_dodge_flash, screen, screenshot_time, audio_future, session=session)
                 return [audio_future, flash_future]
 
             future_list.extend(self._schedule_state_checks('dodge', submit_dodge_checks, sync))
 
             # 角色状态
             future_list.extend(self._schedule_state_checks('agent', lambda: [
-                _battle_state_check_executor.submit(self.agent_context.check_agent_related, screen, screenshot_time),
+                _battle_state_check_executor.submit(self.agent_context.check_agent_related, screen, screenshot_time, session=session),
             ], sync))
 
             # 目标状态
             future_list.extend(self._schedule_state_checks('target', lambda: [
-                _battle_state_check_executor.submit(self.target_context.run_all_checks, screen, screenshot_time),
+                _battle_state_check_executor.submit(self.target_context.run_all_checks, screen, screenshot_time, session=session),
             ], sync))
 
             # 快速支援
             future_list.extend(self._schedule_state_checks('quick_assist', lambda: [
-                _battle_state_check_executor.submit(self.check_quick_assist, screen, screenshot_time),
+                _battle_state_check_executor.submit(self.check_quick_assist, screen, screenshot_time, session=session),
             ], sync))
             future_list.extend(self._schedule_state_checks('switch_backup', lambda: [
-                _battle_state_check_executor.submit(self.check_switch_backup, screen, screenshot_time),
+                _battle_state_check_executor.submit(self.check_switch_backup, screen, screenshot_time, session=session),
             ], sync))
 
             # 距离
             if check_distance:
                 executor = gpu_executor if self.ctx.model_config.ocr_use_gpu else _battle_state_check_executor
                 future_list.extend(self._schedule_state_checks('distance', lambda: [
-                    executor.submit(self._check_distance_with_lock, screen, screenshot_time),
+                    executor.submit(self._check_distance_with_lock, screen, screenshot_time, session=session),
                 ], sync))
         else:
             # 连携
             future_list.extend(self._schedule_state_checks('chain', lambda: [
-                _battle_state_check_executor.submit(self.check_chain_attack, screen, screenshot_time),
+                _battle_state_check_executor.submit(self.check_chain_attack, screen, screenshot_time, session=session),
             ], sync))
 
             # 战斗结束
@@ -676,7 +689,8 @@ class AutoBattleContext:
                 future_list.extend(self._schedule_state_checks('battle_end', lambda: [executor.submit(
                     self._check_battle_end,
                     screen, screenshot_time,
-                    check_battle_end_normal_result, check_battle_end_hollow_result, check_battle_end_defense_result
+                    check_battle_end_normal_result, check_battle_end_hollow_result, check_battle_end_defense_result,
+                    session=session,
                 )], sync))
 
         if sync:
@@ -685,26 +699,34 @@ class AutoBattleContext:
 
         return in_battle
 
-    def check_chain_attack(self, screen: MatLike, screenshot_time: float) -> None:
+    def check_chain_attack(
+        self, screen: MatLike, screenshot_time: float, *, session: BattleCheckSession | None = None,
+    ) -> None:
         """
         识别连携技
         """
         if not self._check_chain_lock.acquire(blocking=False):
             return
 
+        session = session or BattleCheckSession()
         try:
-            if screenshot_time - self._last_check_chain_time < cal_utils.random_in_range(self._check_chain_interval):
-                # 还没有达到识别间隔
-                return
-            self._last_check_chain_time = screenshot_time
+            with session.lock:
+                if not session.active:
+                    return
+                if screenshot_time - self._last_check_chain_time < cal_utils.random_in_range(self._check_chain_interval):
+                    # 还没有达到识别间隔
+                    return
+                self._last_check_chain_time = screenshot_time
 
-            self._check_chain_attack_in_parallel(screen, screenshot_time)
+            self._check_chain_attack_in_parallel(screen, screenshot_time, session)
         except Exception:
             log.error('识别连携技出错', exc_info=True)
         finally:
             self._check_chain_lock.release()
 
-    def _check_chain_attack_in_parallel(self, screen: MatLike, screenshot_time: float):
+    def _check_chain_attack_in_parallel(
+        self, screen: MatLike, screenshot_time: float, session: BattleCheckSession,
+    ) -> None:
         """
         并行识别连携技角色
         """
@@ -720,7 +742,9 @@ class AutoBattleContext:
         future_list.append(_battle_state_check_executor.submit(self._match_chain_agent_in, c2, possible_agents, self.area_chain_2.rect))
 
         # 连携条检测（独立运行，结果在方法内部处理）
-        _battle_state_check_executor.submit(self._check_chain_bar, screen, screenshot_time)
+        self._schedule_state_checks('chain_bar', lambda: [
+            _battle_state_check_executor.submit(self._check_chain_bar, screen, screenshot_time, session=session),
+        ], sync=False)
 
         for future in future_list:
             try:
@@ -740,7 +764,12 @@ class AutoBattleContext:
             state_records.append(StateRecord(f'连携技-{i + 1}-{result_agent_list[i].agent_type.value}', screenshot_time))
             chain_agent_names.add(result_agent_list[i].agent_name)
 
-        if len(state_records) > 0:
+        if not state_records:
+            return
+
+        with session.lock:
+            if not session.active:
+                return
             # 有其中一个能识别时 另一个不能识别的就是邦布
             for i in range(len(result_agent_list)):
                 if result_agent_list[i] is not None:
@@ -807,11 +836,16 @@ class AutoBattleContext:
 
         return None
 
-    def _check_chain_bar(self, screen: MatLike, screenshot_time: float) -> bool:
+    def _check_chain_bar(
+        self, screen: MatLike, screenshot_time: float, *, session: BattleCheckSession | None = None,
+    ) -> bool:
         """
         检测连携条的轮廓
         :return: 是否检测到轮廓
         """
+        session = session or BattleCheckSession()
+        if not session.active:
+            return False
         try:
             # 运行连携条的CV流水线
             cv_result = self.ctx.cv_service.run_pipeline(
@@ -824,11 +858,14 @@ class AutoBattleContext:
 
             # 检查是否有轮廓
             if cv_result is not None and cv_result.is_success and len(cv_result.contours) > 0:
-                # 更新状态"连携技-准备"
-                self.state_record_service.update_state(
-                    StateRecord('连携技-准备', screenshot_time)
-                )
-                return True
+                with session.lock:
+                    if not session.active:
+                        return False
+                    # 更新状态"连携技-准备"
+                    self.state_record_service.update_state(
+                        StateRecord('连携技-准备', screenshot_time)
+                    )
+                    return True
             else:
                 # 没有检测到轮廓，不更新状态
                 return False
@@ -836,18 +873,24 @@ class AutoBattleContext:
             log.error('检测连携条轮廓失败', exc_info=True)
             return False
 
-    def check_quick_assist(self, screen: MatLike, screenshot_time: float) -> None:
+    def check_quick_assist(
+        self, screen: MatLike, screenshot_time: float, *, session: BattleCheckSession | None = None,
+    ) -> None:
         """
         识别快速支援
         """
         if not self._check_quick_lock.acquire(blocking=False):
             return
 
+        session = session or BattleCheckSession()
         try:
-            if screenshot_time - self._last_check_quick_time < cal_utils.random_in_range(self._check_quick_interval):
-                # 还没有达到识别间隔
-                return
-            self._last_check_quick_time = screenshot_time
+            with session.lock:
+                if not session.active:
+                    return
+                if screenshot_time - self._last_check_quick_time < cal_utils.random_in_range(self._check_quick_interval):
+                    # 还没有达到识别间隔
+                    return
+                self._last_check_quick_time = screenshot_time
 
             part = cv2_utils.crop_image_only(screen, self.area_btn_switch.rect)
 
@@ -861,29 +904,40 @@ class AutoBattleContext:
                     StateRecord(f'快速支援-{agent.agent_type.value}', screenshot_time),
                     StateRecord(BattleStateEnum.STATUS_QUICK_ASSIST_READY.value, screenshot_time),
                 ]
-                self.state_record_service.batch_update_states(state_records)
+                with session.lock:
+                    if session.active:
+                        self.state_record_service.batch_update_states(state_records)
         except Exception:
             log.error('识别快速支援失败', exc_info=True)
         finally:
             self._check_quick_lock.release()
 
-    def check_switch_backup(self, screen: MatLike, screenshot_time: float) -> None:
+    def check_switch_backup(
+        self, screen: MatLike, screenshot_time: float, *, session: BattleCheckSession | None = None,
+    ) -> None:
         """
         识别切换后援按键是否可用
         """
         if not self._check_switch_backup_lock.acquire(blocking=False):
             return
 
+        session = session or BattleCheckSession()
         try:
-            if screenshot_time - self._last_check_switch_backup_time < cal_utils.random_in_range(self._check_switch_backup_interval):
-                # 还没有达到识别间隔
-                return
-            self._last_check_switch_backup_time = screenshot_time
+            with session.lock:
+                if not session.active:
+                    return
+                if screenshot_time - self._last_check_switch_backup_time < cal_utils.random_in_range(self._check_switch_backup_interval):
+                    # 还没有达到识别间隔
+                    return
+                self._last_check_switch_backup_time = screenshot_time
 
             if self._is_switch_backup_ready(screen):
-                self.state_record_service.update_state(
-                    StateRecord(BattleStateEnum.STATUS_SWITCH_BACKUP_READY.value, screenshot_time)
-                )
+                with session.lock:
+                    if not session.active:
+                        return
+                    self.state_record_service.update_state(
+                        StateRecord(BattleStateEnum.STATUS_SWITCH_BACKUP_READY.value, screenshot_time)
+                    )
         except Exception:
             log.error('识别切换后援失败', exc_info=True)
         finally:
@@ -964,93 +1018,81 @@ class AutoBattleContext:
 
         return None
 
-    def _check_battle_end(self, screen: MatLike, screenshot_time: float,
-                          check_battle_end_normal_result: bool,
-                          check_battle_end_hollow_result: bool,
-                          check_battle_end_defense_result: bool = False,) -> None:
+    def _check_battle_end(
+        self, screen: MatLike, screenshot_time: float,
+        check_battle_end_normal_result: bool,
+        check_battle_end_hollow_result: bool,
+        check_battle_end_defense_result: bool = False,
+        *, session: BattleCheckSession | None = None,
+    ) -> None:
         if not self._check_end_lock.acquire(blocking=False):
             return
 
+        session = session or BattleCheckSession()
         try:
-            if screenshot_time - self._last_check_end_time < cal_utils.random_in_range(self._check_end_interval):
-                # 还没有达到识别间隔
-                return
-            self._last_check_end_time = screenshot_time
+            with session.lock:
+                if not session.active or screenshot_time - self._last_check_end_time < cal_utils.random_in_range(self._check_end_interval):
+                    return
+                self._last_check_end_time = screenshot_time
 
+            # 先按原来的优先级查找，最后只提交一次。换场后不再继续扫描其他结算按钮。
+            candidates: list[tuple[str, str, str]] = []
             if check_battle_end_hollow_result:
-                result = screen_utils.find_area(ctx=self.ctx, screen=screen,
-                                                screen_name='零号空洞-战斗', area_name='挑战结果')
-                if result == FindAreaResultEnum.TRUE:
-                    self.last_check_end_result = '零号空洞-挑战结果'
-                    return
-
-                result = screen_utils.find_area(ctx=self.ctx, screen=screen,
-                                                screen_name='零号空洞-事件', area_name='背包')
-                if result == FindAreaResultEnum.TRUE:
-                    self.last_check_end_result = '零号空洞-背包'
-                    return
-
-                result = screen_utils.find_area(ctx=self.ctx, screen=screen,
-                                                screen_name='零号空洞-战斗', area_name='鸣徽-确定')
-                if result == FindAreaResultEnum.TRUE:
-                    self.last_check_end_result = '鸣徽-确定'
-                    return
-
-                result = screen_utils.find_area(ctx=self.ctx, screen=screen,
-                                                screen_name='零号空洞-战斗', area_name='结算周期上限-确认')
-                if result == FindAreaResultEnum.TRUE:
-                    self.last_check_end_result = '零号空洞-结算周期上限'
-                    return
-
+                candidates.extend((
+                    ('零号空洞-战斗', '挑战结果', '零号空洞-挑战结果'),
+                    ('零号空洞-事件', '背包', '零号空洞-背包'),
+                    ('零号空洞-战斗', '鸣徽-确定', '鸣徽-确定'),
+                    ('零号空洞-战斗', '结算周期上限-确认', '零号空洞-结算周期上限'),
+                ))
             if check_battle_end_defense_result:
-                result = screen_utils.find_area(ctx=self.ctx, screen=screen,
-                                                screen_name='式舆防卫战', area_name='战斗结束-退出')
-                if result == FindAreaResultEnum.TRUE:
-                    self.last_check_end_result = '战斗结束-退出'
-                    return
-
-                result = screen_utils.find_area(ctx=self.ctx, screen=screen,
-                                                screen_name='式舆防卫战', area_name='战斗结束-撤退')
-                if result == FindAreaResultEnum.TRUE:
-                    self.last_check_end_result = '战斗结束-撤退'
-                    return
-
+                candidates.extend((
+                    ('式舆防卫战', '战斗结束-退出', '战斗结束-退出'),
+                    ('式舆防卫战', '战斗结束-撤退', '战斗结束-撤退'),
+                ))
             if check_battle_end_normal_result:
-                result = screen_utils.find_area(ctx=self.ctx, screen=screen,
-                                                screen_name='战斗画面', area_name='战斗结果-完成')
-                if result == FindAreaResultEnum.TRUE:
-                    self.last_check_end_result = '普通战斗-完成'
+                candidates.extend((
+                    ('战斗画面', '战斗结果-完成', '普通战斗-完成'),
+                    ('战斗画面', '战斗结果-撤退', '普通战斗-撤退'),
+                ))
+            detected = None
+            for screen_name, area_name, status in candidates:
+                if not session.active:
                     return
-                result = screen_utils.find_area(ctx=self.ctx, screen=screen,
-                                                screen_name='战斗画面', area_name='战斗结果-撤退')
+                result = screen_utils.find_area(
+                    ctx=self.ctx, screen=screen, screen_name=screen_name, area_name=area_name,
+                )
                 if result == FindAreaResultEnum.TRUE:
-                    self.last_check_end_result = '普通战斗-撤退'
-                    return
-
-            self.last_check_end_result = None
+                    detected = status
+                    break
+            with session.lock:
+                if session.active:
+                    self.last_check_end_result = detected
         except Exception:
             log.error('识别战斗结束失败', exc_info=True)
         finally:
             self._check_end_lock.release()
 
-    def _check_distance_with_lock(self, screen: MatLike, screenshot_time: float) -> None:
+    def _check_distance_with_lock(
+        self, screen: MatLike, screenshot_time: float, *, session: BattleCheckSession | None = None,
+    ) -> None:
         if not self._check_distance_lock.acquire(blocking=False):
             return
 
+        session = session or BattleCheckSession()
         try:
-            if screenshot_time - self._last_check_distance_time < cal_utils.random_in_range(self._check_distance_interval):
-                # 还没有达到识别间隔
-                return
-
-            self._last_check_distance_time = screenshot_time
-
-            self.check_battle_distance(screen)
+            with session.lock:
+                if not session.active or screenshot_time - self._last_check_distance_time < cal_utils.random_in_range(self._check_distance_interval):
+                    return
+                self._last_check_distance_time = screenshot_time
+            self.check_battle_distance(screen, session=session)
         except Exception:
             log.error('识别距离失败', exc_info=True)
         finally:
             self._check_distance_lock.release()
 
-    def check_battle_distance(self, screen: MatLike, last_distance: float | None = None) -> MatchResult:
+    def check_battle_distance(
+        self, screen: MatLike, last_distance: float | None = None, *, session: BattleCheckSession | None = None,
+    ) -> MatchResult | None:
         """
         识别画面上显示的距离
         :param screen:
@@ -1096,16 +1138,20 @@ class AutoBattleContext:
                 # 选离中间最近的
                 mr = tmp_mr
 
-        if mr is not None:
-            self.without_distance_times = 0
-            self.with_distance_times += 1
-            self.last_check_distance = distance
-            self._check_distance_interval = 1  # 识别到距离的话 减少识别间隔
-        else:
-            self.without_distance_times += 1
-            self.with_distance_times = 0
-            self.last_check_distance = -1
-            self._check_distance_interval = 5
+        session = session or BattleCheckSession()
+        with session.lock:
+            if not session.active:
+                return None
+            if mr is not None:
+                self.without_distance_times = 0
+                self.with_distance_times += 1
+                self.last_check_distance = mr.data
+                self._check_distance_interval = 1  # 识别到距离的话 减少识别间隔
+            else:
+                self.without_distance_times += 1
+                self.with_distance_times = 0
+                self.last_check_distance = -1
+                self._check_distance_interval = 5
 
         return mr
 
@@ -1122,17 +1168,22 @@ class AutoBattleContext:
         return mrl.max is not None
 
     def check_btn_ban(self, screen: MatLike,
-                      ban_check_list: list[tuple[str, ScreenArea, str]]) -> dict[str, bool]:
+                      ban_check_list: list[tuple[str, ScreenArea, str]],
+                      *, session: BattleCheckSession | None = None) -> dict[str, bool]:
         """
         识别按键是否处于禁用态 禁用时按钮中心显示灰白 X
         :param screen: 游戏画面
         :param ban_check_list: 需要识别的 (状态名, 按钮区域, 模板ID) 列表
         :return: 状态名 -> 是否禁用
         """
-        now = time.time()
-        if now - self._last_btn_ban_time < BTN_BAN_CHECK_INTERVAL:
-            return self._last_btn_ban_result
-        self._last_btn_ban_time = now
+        session = session or BattleCheckSession()
+        with session.lock:
+            if not session.active:
+                return {}
+            now = time.monotonic()
+            if now - self._last_btn_ban_time < BTN_BAN_CHECK_INTERVAL:
+                return self._last_btn_ban_result
+            self._last_btn_ban_time = now
 
         future_list: list[Future] = []
         for _, area, template_id in ban_check_list:
@@ -1147,7 +1198,9 @@ class AutoBattleContext:
             except Exception:
                 log.error('识别按键禁用状态失败 %s', state_name, exc_info=True)
 
-        self._last_btn_ban_result = result
+        with session.lock:
+            if session.active:
+                self._last_btn_ban_result = result
         return result
 
     def _match_btn_ban_gray(self, screen: MatLike, area: ScreenArea, template_id: str) -> bool:
@@ -1212,6 +1265,7 @@ class AutoBattleContext:
         暂停上下文
         :return:
         """
+        self._check_session.close()
         self.dodge_context.stop_context()
 
         # 初始化尚未完成或失败时没有控制器，也没有需要释放的按键。

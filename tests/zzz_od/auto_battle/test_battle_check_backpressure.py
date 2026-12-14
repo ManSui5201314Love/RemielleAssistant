@@ -14,7 +14,7 @@ class PendingExecutor:
     def __init__(self):
         self.calls = []
 
-    def submit(self, function, *args):
+    def submit(self, function, *args, session=None):
         future = Future()
         self.calls.append((function, args, future))
         return future

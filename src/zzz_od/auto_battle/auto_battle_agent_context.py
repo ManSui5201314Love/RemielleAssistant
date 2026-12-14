@@ -16,6 +16,7 @@ from one_dragon.utils import cal_utils, cv2_utils
 from one_dragon.utils.log_utils import log
 from zzz_od.auto_battle.agent_state import agent_state_checker
 from zzz_od.auto_battle.auto_battle_state import BattleStateEnum
+from zzz_od.auto_battle.battle_check_session import BattleCheckSession
 from zzz_od.game_data.agent import (
     Agent,
     AgentEnum,
@@ -347,9 +348,12 @@ class AutoBattleAgentContext:
         自动战斗前的初始化
         """
         self.team_info: TeamInfo = TeamInfo()
-        # 上一次识别的时间
-        self._last_check_agent_time: float = 0
-        self._last_switch_agent_time: float = 0
+        self.reset_check_time()
+        self._last_switch_agent_time = 0
+
+    def reset_check_time(self) -> None:
+        """立刻检查恢复后的队伍，保留切人时间和已识别的代理人。"""
+        self._last_check_agent_time = 0
 
     def get_possible_agent_list(self) -> list[tuple[Agent, str | None]] | None:
         """
@@ -368,7 +372,9 @@ class AutoBattleAgentContext:
         else:
             return [(i.agent, i.matched_template_id) for i in self.team_info.agent_list if i.agent is not None]
 
-    def check_agent_related(self, screen: MatLike, screenshot_time: float) -> None:
+    def check_agent_related(
+        self, screen: MatLike, screenshot_time: float, *, session: BattleCheckSession | None = None,
+    ) -> None:
         """
         判断角色相关内容 并发送事件
         :return:
@@ -376,36 +382,46 @@ class AutoBattleAgentContext:
         if not self._check_agent_lock.acquire(blocking=False):
             return
 
+        session = session or BattleCheckSession()
         try:
-            if screenshot_time - self._last_check_agent_time < cal_utils.random_in_range(self._check_agent_interval):
-                # 还没有达到识别间隔
-                return
-            self._last_check_agent_time = screenshot_time
+            with session.lock:
+                if not session.active:
+                    return
+                if screenshot_time - self._last_check_agent_time < cal_utils.random_in_range(self._check_agent_interval):
+                    # 还没有达到识别间隔
+                    return
+                self._last_check_agent_time = screenshot_time
 
             screen_agent_list = self._check_agent_in_parallel(screen)
-            if self._should_force_check_all_agents(screen_agent_list):
-                self.team_info.request_check_all_agents()
-                self._last_check_agent_time = 0
+            with session.lock:
+                if not session.active:
+                    return
+                if self._should_force_check_all_agents(screen_agent_list):
+                    self.team_info.request_check_all_agents()
+                    self._last_check_agent_time = 0
 
             energy_state_list, special_state_list, ultimate_state_list, other_state_list = self._check_all_agent_state(screen, screenshot_time, screen_agent_list)
 
-            update_state_record_list = []
-            # 尝试更新代理人列表 成功的话 更新状态记录
-            if self.team_info.update_agent_list(
-                    screen_agent_list,
-                    [(i.value if i is not None else 0) for i in energy_state_list],
-                    [(i.value if i is not None else 0) for i in special_state_list],
-                    [(i.value if i is not None else 0) for i in ultimate_state_list],
-                    screenshot_time):
+            with session.lock:
+                if not session.active:
+                    return
+                update_state_record_list = []
+                # 尝试更新代理人列表 成功的话 更新状态记录
+                if self.team_info.update_agent_list(
+                        screen_agent_list,
+                        [(i.value if i is not None else 0) for i in energy_state_list],
+                        [(i.value if i is not None else 0) for i in special_state_list],
+                        [(i.value if i is not None else 0) for i in ultimate_state_list],
+                        screenshot_time):
 
-                for i in self._get_agent_state_records(screenshot_time):
-                    update_state_record_list.append(i)
+                    for i in self._get_agent_state_records(screenshot_time):
+                        update_state_record_list.append(i)
 
-                # 只有代理人列表更新成功 本次识别的状态才可用
-                for i in other_state_list:
-                    update_state_record_list.append(i)
+                    # 只有代理人列表更新成功 本次识别的状态才可用
+                    for i in other_state_list:
+                        update_state_record_list.append(i)
 
-            self.ctx.auto_battle_context.state_record_service.batch_update_states(update_state_record_list)
+                self.ctx.auto_battle_context.state_record_service.batch_update_states(update_state_record_list)
         except Exception:
             log.error('识别画面角色失败', exc_info=True)
         finally:

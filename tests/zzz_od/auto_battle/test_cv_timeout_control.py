@@ -2,7 +2,6 @@
 CV流水线超时控制功能专项测试
 """
 
-import os
 import time
 import unittest
 from unittest.mock import MagicMock, patch
@@ -294,49 +293,58 @@ class TestCvTimeoutControl(unittest.TestCase):
         self.assertTrue(context.success)
         self.assertIsNone(context.error_str)
 
-    @unittest.skipUnless(os.getenv("RUN_INTEGRATION_TESTS") == "1", "跳过集成测试：设置 RUN_INTEGRATION_TESTS=1 以启用")
     def test_async_task_timeout_control(self):
-        """测试异步任务的超时控制"""
-        # 创建模拟的自动战斗目标上下文
-        try:
-            from zzz_od.auto_battle.auto_battle_target_context import (
-                AutoBattleTargetContext,
-            )
-            from zzz_od.context.zzz_context import ZContext
+        """真实异步处理链遇到超时时保留原状态，新帧成功后再更新。"""
+        import zzz_od.auto_battle.auto_battle_target_context as targets
 
-            # 创建真实上下文
-            ctx = ZContext()
-            # 尝试不同的初始化方法
-            initialize = getattr(ctx, 'init_by_config', None)
-            if initialize is not None:
-                initialize()
+        task = DetectionTask(
+            'test', 'pipeline',
+            [TargetStateDef('目标', TargetCheckWay.CONTOUR_COUNT_IN_RANGE, {'min_count': 1}, clear_on_miss=True)],
+            is_async=True, interval=0.1,
+        )
+        with patch.object(targets, 'DETECTION_TASKS', [task]):
+            target = targets.AutoBattleTargetContext(self.mock_context)
+        expired = CvPipelineContext(self.test_image, start_time=time.time() - 2, timeout=1.0)
+        detected = CvPipelineContext(self.test_image)
+        detected.contours.append(np.zeros((3, 1, 2), dtype=np.int32))
+        missed = CvPipelineContext(self.test_image)
+        self.mock_context.cv_service.run_pipeline.side_effect = [expired, detected, missed]
+        update = self.mock_context.auto_battle_context.state_record_service.batch_update_states
+        target.run_all_checks(self.test_image, 10.0)
+        update.assert_not_called()
+        target.run_all_checks(self.test_image, 11.0)
+        self.assertEqual(update.call_count, 1)
+        record = update.call_args.args[0][0]
+        self.assertEqual((record.state_name, record.trigger_time, record.is_clear), ('目标', 11.0, False))
+        target.run_all_checks(self.test_image, 12.0)
+        self.assertEqual(update.call_count, 2)
+        self.assertTrue(update.call_args.args[0][0].is_clear)
 
-            target_context = AutoBattleTargetContext(ctx)
+    def test_timeout_does_not_queue_the_same_target_or_apply_late_output(self):
+        """受控 Future 立即报告超时，不在测试中等待秒级任务。"""
+        from concurrent.futures import Future
 
-            # 创建一个模拟的自动操作
-            auto_op = MagicMock()
-            auto_op.is_running = True
-            auto_op.batch_update_states = MagicMock()
+        import zzz_od.auto_battle.auto_battle_target_context as targets
 
-            target_context.init_battle_target_context(auto_op, 0, 0)
-
-            # 修改异步任务的超时时间，用于测试
-            for task in target_context.tasks:
-                if task.task_id == "boss_stun_by_length":
-                    task.interval = 0.1  # 设置较短的间隔
-
-            # 运行一次检测
-            target_context.run_all_checks(self.test_image, time.time())
-
-            # 验证batch_update_states被调用
-            self.assertTrue(auto_op.batch_update_states.called)
-
-        except ImportError:
-            # 如果无法导入真实类，跳过这个测试
-            self.skipTest("无法导入必要的类，跳过异步任务超时测试")
-        except Exception as e:
-            # 如果初始化失败，跳过这个测试
-            self.skipTest(f"初始化失败: {e}，跳过异步任务超时测试")
+        task = DetectionTask('slow', None, [], is_async=True, interval=0.1)
+        with patch.object(targets, 'DETECTION_TASKS', [task]):
+            target = targets.AutoBattleTargetContext(self.mock_context)
+        slow = Future()
+        slow.set_running_or_notify_cancel()
+        latest = Future()
+        latest.set_result((None, [('新目标', True)]))
+        update = self.mock_context.auto_battle_context.state_record_service.batch_update_states
+        with patch.object(targets._target_context_executor, 'submit', side_effect=[slow, latest]) as submit:
+            with patch.object(slow, 'result', side_effect=TimeoutError):
+                target.run_all_checks(self.test_image, 10.0)
+                target.run_all_checks(self.test_image, 11.0)
+            self.assertEqual(submit.call_count, 1)
+            slow.set_result((None, [('旧目标', True)]))
+            update.assert_not_called()
+            target.run_all_checks(self.test_image, 12.0)
+            self.assertEqual(submit.call_count, 2)
+        update.assert_called_once()
+        self.assertEqual(update.call_args.args[0][0].state_name, '新目标')
 
 
 if __name__ == '__main__':

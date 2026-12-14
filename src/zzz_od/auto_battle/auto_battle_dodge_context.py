@@ -20,6 +20,7 @@ from one_dragon.base.conditional_operation.state_recorder import StateRecord
 from one_dragon.base.operation.context_notify_event import ContextNotifyEvent
 from one_dragon.utils import cal_utils, os_utils, thread_utils, yolo_config_utils
 from one_dragon.utils.log_utils import log
+from zzz_od.auto_battle.battle_check_session import BattleCheckSession
 from zzz_od.context.zzz_context import ZContext
 from zzz_od.yolo.flash_classifier import FlashClassifier
 
@@ -40,8 +41,9 @@ class AudioRecorder:
             error_callback: Callable[[RuntimeError], None] | None = None,
             hwnd_getter: Callable[[], int | None] | None = None,
     ) -> None:
-        self.running: bool = False  # 标记录制是否正在运行
-        self._run_lock = threading.Lock()  # 用于线程安全的锁
+        self._run_lock = threading.RLock()
+        self._session: object | None = None
+        self._worker: Future[None] | None = None
         self._error_callback: Callable[[RuntimeError], None] | None = error_callback
         self._hwnd_getter: Callable[[], int | None] | None = hwnd_getter  # 获取游戏窗口句柄，用于按进程录制
 
@@ -67,38 +69,60 @@ class AudioRecorder:
         self.filter_a: np.ndarray = filter_a
 
         self.latest_audio: np.ndarray = np.empty(shape=(0,), dtype=np.float64)  # 存储最新的音频数据
-        self._update_audio_lock = threading.Lock()
+        self._sample_count: int = 0
+        self._checked_until: int = 0
+
+    @property
+    def running(self) -> bool:
+        return self._session is not None
 
     def start_running_async(self) -> None:
-        """
-        异步启动音频录制。
-        """
+        """停止后若旧设备还未释放，只保留最后一次启动请求。"""
         with self._run_lock:
             if self.running:
                 return
+            self._session = object()
+            self.clear_audio()
+            if self._worker is None:
+                self._submit_recording(self._session)
 
-            self.running = True
-
-        self.latest_audio = np.zeros(self._sample_rate // 2)  # 初始化音频数据缓冲区，长度为0.5秒
-        future = _dodge_check_executor.submit(self._record_loop)
-        future.add_done_callback(thread_utils.handle_future_result)
-
-    def _record_loop(self) -> None:
-        """
-        音频录制循环，持续录制音频数据。
-        优先只录制游戏进程的声音，不可用时回退到录制默认输出设备。
-        """
+    def _submit_recording(self, session: object) -> None:
+        # 调用者持有 _run_lock。已完成的 Future 可能在添加回调时同步触发。
         try:
-            if not self._record_process_loop():
-                self._record_device_loop()
-        except RuntimeError as e:
-            log.warning('音频录制异常，已停止声音闪避识别', exc_info=True)
-            if self._error_callback is not None:
-                self._error_callback(e)
-        finally:
-            self.running = False
+            worker = _dodge_check_executor.submit(self._record_loop, session)
+        except RuntimeError:
+            self._session = None
+            raise
+        self._worker = worker
+        worker.add_done_callback(lambda future: self._record_finished(session, future))
 
-    def _record_process_loop(self) -> bool:
+    def _record_finished(self, session: object, worker: Future[None]) -> None:
+        with self._run_lock:
+            self._worker = None
+            if self._session is session or worker.cancelled():
+                self._session = None
+                self.clear_audio()
+            elif self._session is not None:
+                self._submit_recording(self._session)
+        if not worker.cancelled():
+            thread_utils.handle_future_result(worker)
+
+    def _record_loop(self, session: object) -> None:
+        """设备读写在锁外完成，过期会话不再回退到系统音频或发送错误提示。"""
+        if self._session is not session:
+            return
+        try:
+            if not self._record_process_loop(session) and self._session is session:
+                self._record_device_loop(session)
+        except (RuntimeError, OSError) as error:
+            with self._run_lock:
+                if self._session is not session:
+                    return
+                log.warning('音频录制异常，已停止声音闪避识别', exc_info=True)
+                if self._error_callback is not None:
+                    self._error_callback(error if isinstance(error, RuntimeError) else RuntimeError(str(error)))
+
+    def _record_process_loop(self, session: object) -> bool:
         """
         通过游戏窗口句柄找到游戏进程，只录制该进程（含子进程）的声音。
         :return: 是否按进程录制到了停止。返回 False 时（不可用或读取失败）应回退到录制输出设备
@@ -124,10 +148,10 @@ class AudioRecorder:
         try:
             with capture:  # 只在这里打开一次，退出时释放进程录音资源，再回退
                 log.info(f'开始录制游戏进程音频 pid={pid}')
-                while self.running:
+                while self._session is session:
                     stream_data = capture.read(timeout_ms=100)
                     if stream_data.shape[0] > 0:
-                        self._push_audio(stream_data.mean(axis=1))
+                        self._push_audio(stream_data.mean(axis=1), session)
         except ProcessAudioCaptureError as e:
             # 不打印堆栈，避免吓到用户；详细原因仅在 debug 日志里
             log.info('当前系统可能不支持按进程录制音频，改为录制默认输出设备')
@@ -135,7 +159,7 @@ class AudioRecorder:
             return False
         return True
 
-    def _record_device_loop(self) -> None:
+    def _record_device_loop(self, session: object) -> None:
         """
         录制默认输出设备的声音（会混入其他程序的声音）。
         """
@@ -157,41 +181,58 @@ class AudioRecorder:
             raise RuntimeError(f'未找到默认扬声器 [{default_speaker.name}] 的 loopback 设备')
         _recorder = _mic.recorder(samplerate=self._sample_rate, channels=self._used_channel)
         with _recorder as audio_recorder:
-            while self.running:
+            while self._session is session:
                 stream_data = audio_recorder.record(numframes=self._chunk_size)
                 # 双声道逐帧取平均值，得到与模板一致的单声道波形。
-                self._push_audio(np.mean(stream_data, axis=1))
+                self._push_audio(np.mean(stream_data, axis=1), session)
 
-    def _push_audio(self, stream_data: np.ndarray) -> None:
-        """
-        把新录到的单声道数据追加到 latest_audio 末尾，丢弃最旧的部分。
-        :param stream_data: 单声道音频数据
-        """
-        with self._update_audio_lock:
-            buffer_len = len(self.latest_audio)
-            data_len = min(len(stream_data), buffer_len)
-            if data_len == 0:
+    def _push_audio(self, stream_data: np.ndarray, session: object | None = None) -> None:
+        """设备读取完成时再核对一次，避免已停止的录音写入下一场。"""
+        with self._run_lock:
+            if self._session is None or (session is not None and self._session is not session):
+                return
+            data_len = min(len(stream_data), len(self.latest_audio))
+            if not data_len:
                 return
             self.latest_audio[:-data_len] = self.latest_audio[data_len:]
             self.latest_audio[-data_len:] = stream_data[-data_len:]
+            self._sample_count += data_len
 
     def stop_running(self) -> None:
-        """
-        停止音频录制。
-        """
-        self.running = False
+        with self._run_lock:
+            self._session = None
+            self.clear_audio()
 
     def clear_audio(self) -> None:
-        """
-        清空当前录音。
-        """
-        with self._update_audio_lock:
-            self.latest_audio = np.zeros(self._sample_rate // 2)
+        with self._run_lock:
+            if self.latest_audio.size == 0:
+                self.latest_audio = np.zeros(self._sample_rate // 2)
+            else:
+                self.latest_audio.fill(0)
+            self._checked_until = self._sample_count
 
     def get_latest_audio(self) -> np.ndarray:
         """获取不会被录音线程同时修改的音频副本。"""
-        with self._update_audio_lock:
+        with self._run_lock:
             return self.latest_audio.copy()
+
+    def unchecked_audio(self) -> tuple[int, np.ndarray] | None:
+        """只有采集到了新样本才复制半秒窗口。"""
+        with self._run_lock:
+            if not self.running or self._sample_count == self._checked_until:
+                return None
+            return self._sample_count, self.latest_audio.copy()
+
+    def finish_check(self, end: int, matched: bool) -> bool:
+        """拒绝已清空的旧样本。命中只消耗本次识别覆盖的部分，保留计算期间的新声音。"""
+        with self._run_lock:
+            if not self.running or not self._checked_until < end <= self._sample_count:
+                return False
+            self._checked_until = end
+            if matched:
+                keep = self._sample_count - end
+                self.latest_audio[:max(0, self.latest_audio.size - keep)] = 0
+            return True
 
 
 class AudioTemplateEnum(IntEnum):
@@ -225,6 +266,8 @@ class AutoBattleDodgeContext:
         self._audio_corr_mask: np.ndarray | None = None  # 各模板相关结果的有效区间
         self._audio_corr_denominator: np.ndarray | None = None  # 各模板相关系数分母
         self._audio_fft_size: int = 0
+        self._template_load: Future[None] | None = None
+        self._template_lock = threading.Lock()
 
         # 识别锁，保证每种类型只有一个实例在进行识别
         self._check_dodge_flash_lock = threading.Lock()
@@ -289,12 +332,32 @@ class AutoBattleDodgeContext:
         """
         初始化上下文，在运行前调用。
         """
-        # 上一次识别的时间
+        self.reset_check_times()
+        with self._template_lock:
+            if self._audio_template_fft is not None or (self._template_load and not self._template_load.done()):
+                return
+            self._template_load = _dodge_check_executor.submit(self.init_audio_template)
+            worker = self._template_load
+        worker.add_done_callback(self._template_finished)
+
+    def reset_check_times(self) -> None:
+        """恢复后允许首帧检测，不等待之前的闪光和声音冷却。"""
         self._last_check_dodge_time = 0
         self._last_check_audio_time = 0
+        self._last_audio_event_time = 0
 
-        # 异步加载音频模板
-        _dodge_check_executor.submit(self.init_audio_template)
+    def _template_finished(self, worker: Future[None]) -> None:
+        if worker.cancelled() or worker.exception() is None:
+            return
+        thread_utils.handle_future_result(worker)
+        if worker is self._template_load and self._audio_template_fft is None:
+            self.ctx.dispatch_event(
+                ContextNotifyEvent.EVENT_ID,
+                ContextNotifyEvent.warning(
+                    title='声音闪避暂不可用',
+                    content='未能加载声音模板，闪光识别仍可使用。请检查资源文件，下次战斗会重新加载。',
+                ),
+            )
 
     def init_audio_template(self) -> None:
         """
@@ -391,6 +454,7 @@ class AutoBattleDodgeContext:
         screen: MatLike,
         screenshot_time: float,
         audio_future: Future[AudioTemplateEnum | Literal[False]] | None = None,
+        *, session: BattleCheckSession | None = None,
     ) -> bool:
         """
         识别画面是否有闪光。
@@ -402,12 +466,16 @@ class AutoBattleDodgeContext:
         if not self._check_dodge_flash_lock.acquire(blocking=False):
             return False
 
+        session = session or BattleCheckSession()
         try:
-            if screenshot_time - self._last_check_dodge_time < cal_utils.random_in_range(self._check_dodge_interval):
-                # 还没有达到识别间隔
-                return False
+            with session.lock:
+                if not session.active:
+                    return False
+                if screenshot_time - self._last_check_dodge_time < cal_utils.random_in_range(self._check_dodge_interval):
+                    # 还没有达到识别间隔
+                    return False
 
-            self._last_check_dodge_time = screenshot_time
+                self._last_check_dodge_time = screenshot_time
 
             result = self._flash_model.run(screen)
             state_name: str | None = None
@@ -421,18 +489,23 @@ class AutoBattleDodgeContext:
                 if audio_result in (AudioTemplateEnum.NORMAL_DODGE, AudioTemplateEnum.X_DODGE):
                     state_name = YoloStateEventEnum.DODGE_AUDIO.value
 
-            should_dodge = state_name is not None
-            if should_dodge:
-                self.ctx.auto_battle_context.state_record_service.update_state(StateRecord(state_name, screenshot_time))
+            with session.lock:
+                if not session.active:
+                    return False
+                should_dodge = state_name is not None
+                if should_dodge:
+                    self.ctx.auto_battle_context.state_record_service.update_state(StateRecord(state_name, screenshot_time))
 
-            return should_dodge
+                return should_dodge
         except Exception:
             log.error('识别画面闪光失败', exc_info=True)
             return False
         finally:
             self._check_dodge_flash_lock.release()
 
-    def check_dodge_audio(self, screenshot_time: float) -> AudioTemplateEnum | Literal[False]:
+    def check_dodge_audio(
+        self, screenshot_time: float, *, session: BattleCheckSession | None = None,
+    ) -> AudioTemplateEnum | Literal[False]:
         """
         识别音频是否有闪避提示。
         :param screenshot_time: 截图时间
@@ -441,30 +514,35 @@ class AutoBattleDodgeContext:
         if not self._check_audio_lock.acquire(blocking=False):
             return False
 
+        session = session or BattleCheckSession()
         try:
-            if screenshot_time - self._last_check_audio_time < cal_utils.random_in_range(self._check_audio_interval):
-                # 还没有达到识别间隔
-                return False
-            if self._audio_template_fft is None:
-                return False
-            self._last_check_audio_time = screenshot_time
+            with session.lock:
+                if not session.active:
+                    return False
+                if screenshot_time - self._last_check_audio_time < cal_utils.random_in_range(self._check_audio_interval):
+                    # 还没有达到识别间隔
+                    return False
+                if self._audio_template_fft is None:
+                    return False
+                self._last_check_audio_time = screenshot_time
 
-            latest_audio = self._audio_recorder.get_latest_audio()
-            if latest_audio.size == 0:
+            pending = self._audio_recorder.unchecked_audio()
+            if pending is None:
                 return False
-
+            end, latest_audio = pending
             corr = self.get_max_corr(latest_audio)
             # 多个模板同时过阈值时，只采用相关系数最高的分类结果。
             matched_idx = int(np.argmax(corr))
             max_corr = float(corr[matched_idx])
 
-            # 记录命中时间并清空当前录音缓冲区
-            if max_corr > self._audio_recorder.trigger_threshold:
+            matched = max_corr > self._audio_recorder.trigger_threshold
+            with session.lock:
+                if not session.active or not self._audio_recorder.finish_check(end, matched):
+                    return False
+                if not matched:
+                    return False
                 self._last_audio_event_time = screenshot_time
-                self._audio_recorder.clear_audio()
                 return AudioTemplateEnum(matched_idx + 1)
-
-            return False
         except Exception:
             log.error('识别闪避声音失败', exc_info=True)
             return False
@@ -539,4 +617,5 @@ class AutoBattleDodgeContext:
         """
         App关闭后进行的操作 关闭一切可能资源操作
         """
+        self.stop_context()
         _dodge_check_executor.shutdown(wait=False, cancel_futures=True)
