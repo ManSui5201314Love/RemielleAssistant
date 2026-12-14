@@ -10,6 +10,9 @@ try:
         setTheme,
     )
 
+    from one_dragon.base.operation.application.application_preparation import (
+        ApplicationIssue,
+    )
     from one_dragon.base.operation.one_dragon_context import ContextInstanceEventEnum
     from one_dragon.utils import app_utils, os_utils
     from one_dragon.utils.i18_utils import gt
@@ -199,6 +202,7 @@ try:
             self.overview_interface.set_miyoushe_controller(self.chat_controller.miyoushe)
             self.navigationInterface.set_miyoushe_controller(self.chat_controller.miyoushe)
             self.chat_interface = RemielleChatInterface(self.chat_controller, self)
+            self.chat_controller.task_actions.open_settings = self._open_chat_task_settings
 
             from zzz_od.gui.view.tasks.remielle_tasks_navigator import (
                 RemielleTasksNavigator,
@@ -425,6 +429,21 @@ try:
             """桌宠与主窗口使用同一份对话和配置。"""
             self._show_assistant()
             self.switchTo(self.chat_interface)
+
+        def _open_chat_task_settings(self, issue: ApplicationIssue) -> bool:
+            """从桌宠或主窗口定位真实配置，并提供返回原对话的入口。"""
+            from zzz_od.gui.services.preparation_navigation import (
+                open_preparation_issue,
+            )
+
+            if issue.main_route == 'tasks_interface':
+                manager = self.app_setting_manager
+                if not manager.discovery_complete:
+                    raise ValueError('任务设置还在加载，请稍后再试')
+                if issue.app_id not in manager.settable_app_ids:
+                    raise ValueError('这项任务没有单独的设置，请核对运行报告里的原因')
+            self._open_chat()
+            return open_preparation_issue(self.chat_interface, self.ctx, issue)
 
         def _open_pet_chat(self) -> None:
             """主窗口可以留在托盘，小窗使用同一个对话控制器。"""

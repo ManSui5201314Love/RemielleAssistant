@@ -179,6 +179,8 @@ class RemielleChatInterface(BaseInterface):
         self.transcript: ChatTranscript = ChatTranscript(self)
         self.receipt_button.clicked.connect(self.transcript.reveal_receipt)
         self.transcript.open_requested.connect(self._open_source)
+        if hasattr(controller, 'request_task_action'):
+            self.transcript.task_action_requested.connect(controller.request_task_action)
         self.history_stack.addWidget(self.welcome)
         self.history_stack.addWidget(self.transcript)
         column_layout.addWidget(self.history_stack, 1)
@@ -507,6 +509,7 @@ class RemielleChatInterface(BaseInterface):
 
     def _busy(self, busy: bool) -> None:
         self.history_panel.set_busy(busy)
+        self.transcript.set_task_actions_enabled(not busy)
         for widget in (self.new_button, self.settings_panel, self.settings_button,
                        self.api_panel, self.api_button, self.model_combo, self.intensity_combo, self.web_search_switch):
             widget.setEnabled(not busy)

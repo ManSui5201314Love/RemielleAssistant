@@ -60,7 +60,7 @@ class Agent:
         registered = {item['function']['name'] for item in self.tools}
         once: dict[tuple[str, str], dict[str, Any]] = {}
         web_results: dict[tuple[str, str], dict[str, Any]] = {}
-        once_names = {'start_task', 'control_task', 'save_schedule', 'delete_schedule', 'ask_user_question', 'render_ui', 'remember_memory', 'forget_memory'}
+        once_names = {'start_task', 'retry_task_item', 'open_task_settings', 'control_task', 'save_schedule', 'delete_schedule', 'ask_user_question', 'render_ui', 'remember_memory', 'forget_memory'}
         calls = 0
         budget_exhausted = False
         for request_index in range(8):

@@ -43,7 +43,7 @@ class DummyController(QObject):
         self.diagrams = []
         self.account_id = 1
         for name in ('send', 'cancel', 'new_conversation', 'select_conversation',
-                     'delete_conversation', 'save_settings', 'save_key', 'delete_key', 'approve', 'reload', 'answer_question', 'skip_question'):
+                     'delete_conversation', 'request_task_action', 'save_settings', 'save_key', 'delete_key', 'approve', 'reload', 'answer_question', 'skip_question'):
             setattr(self, name, Mock(return_value=True))
         self.save_settings.side_effect = self._save_settings
 
@@ -748,3 +748,66 @@ def test_small_pet_question_does_not_overlap_with_chinese_font(page):
         app.setFont(original_font)
         setFontFamilies(original_families)
         QFontDatabase.removeApplicationFont(font_id)
+
+
+@pytest.mark.parametrize('theme', [Theme.LIGHT, Theme.DARK])
+def test_task_actions_preserve_original_indexes_in_both_windows(page, theme):
+    from zzz_od.gui.dialog.pet_chat_window import PetChatWindow
+
+    widget, controller, app = page
+    setTheme(theme)
+    message = task_message('running')
+    message['task_receipt']['report_id'] = 'report'
+    controller.messages = [message]
+    controller.changed.emit()
+    pet = PetChatWindow(controller)
+    pet.resize(520, 650)
+    pet.show()
+    app.processEvents()
+    try:
+        for view in (widget, pet.page):
+            receipt = view.transcript.items[0].receipt
+            receipt.toggle.click()
+            assert receipt.rows[1].retry_button is None
+        updated = task_message()
+        updated['task_receipt']['report_id'] = 'report'
+        controller.messages[0] = updated
+        controller.receipt_changed.emit(updated)
+        app.processEvents()
+        for view in (widget, pet.page):
+            receipt = view.transcript.items[0].receipt
+            receipt.attention.click()
+            app.processEvents()
+            assert receipt.rows[0].isHidden()
+            row = receipt.rows[1]
+            assert row.retry_button.isVisible() and row.settings_button.isVisible()
+            assert row.retry_button.geometry().right() < row.width()
+            row.settings_button.click()
+            controller.request_task_action.assert_called_with('1:one', 'a' * 32, 1, 'open_task_settings')
+            row.retry_button.click()
+            controller.request_task_action.assert_called_with('1:one', 'a' * 32, 1, 'retry_task_item')
+            controller.busy_changed.emit(True)
+            assert not row.retry_button.isEnabled()
+            controller.busy_changed.emit(False)
+            assert row.retry_button.isEnabled()
+        assert controller.request_task_action.call_count == 4
+        controller.send.assert_not_called()
+    finally:
+        pet.close()
+        pet.deleteLater()
+        setTheme(Theme.LIGHT)
+        app.processEvents()
+
+
+def test_task_actions_hide_for_legacy_receipts_and_normal_skips(page):
+    widget, controller, app = page
+    legacy, normal = task_message(), task_message(request_id='b' * 32)
+    normal['task_receipt']['report_id'] = 'r'
+    normal['task_receipt']['tasks'][1]['status'] = '本周期已完成'
+    controller.messages = [legacy, normal]
+    controller.changed.emit()
+    for item in widget.transcript.items:
+        item.receipt.toggle.click()
+        app.processEvents()
+        assert all(row.retry_button is None and row.settings_button is None
+                   for row in item.receipt.rows)

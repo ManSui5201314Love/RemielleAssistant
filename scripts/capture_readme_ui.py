@@ -32,6 +32,10 @@ from qfluentwidgets import Theme, setFontFamilies, setTheme
 from one_dragon.utils import os_utils
 
 if TYPE_CHECKING:
+    from one_dragon.base.operation.application.application_run_state import (
+        ApplicationRunResult,
+    )
+    from zzz_od.context.zzz_context import ZContext
     from zzz_od.gui.services.chat_controller import ChatController
     from zzz_od.gui.view.one_dragon.remielle_run_interface import RemielleRunInterface
 
@@ -53,34 +57,8 @@ def isolated_runtime() -> Iterator[Path]:
             os_utils.set_work_dir(None)
 
 
-def seed_receipt(chat: ChatController, runtime: Path) -> None:
-    """用隔离会话演示一次部分完成；由实际的存储、回执校验和界面读取。"""
-    from zzz_od.ai.task_receipt import make_receipt, receipt_text
-
-    if not chat.root.resolve().is_relative_to(runtime.resolve()):
-        raise RuntimeError('拒绝把演示会话写入非临时配置')
-    account = chat.account_id
-    for title in ('下周的体力怎么分配？', '给安比配一支队伍', '蕾米埃尔，帮我跑一下日常。'):
-        identity = chat.store.create(account)['id']
-        chat.store.append(account, identity, 'user', title)
-    receipt = make_receipt('a' * 32, '每日任务', False, {
-        'state': 'partial',
-        'tasks': [
-            {'name': '刮刮卡', 'state': 'succeeded', 'status': '已领取奖励'},
-            {'name': '咖啡店', 'state': 'succeeded', 'status': '已购买咖啡'},
-            {'name': '体力计划', 'state': 'skipped', 'status': '还没有体力计划，请先选择副本和次数。'},
-            {'name': '录像店营业', 'state': 'succeeded', 'status': '已开始营业'},
-        ],
-    })
-    chat.store.append(account, identity, 'system', receipt_text(receipt), task_receipt=receipt)
-    chat.store.append(account, identity, 'assistant', '共犯小姐，体力计划还空着呢。你想先刷哪种材料？')
-    chat.current_conversation_id = identity
-    chat.reload()
-
-
-@contextmanager
-def demo_run(page: RemielleRunInterface, runtime: Path) -> Iterator[None]:
-    """只在隔离的运行页演示一轮真实格式的记录，退出时还原其他页面的状态。"""
+def seed_report(ctx: ZContext, runtime: Path) -> ApplicationRunResult:
+    """运行页和聊天引用同一份隔离报告，切换主题不重复生成新记录。"""
     from one_dragon.base.operation.application.application_run_state import (
         ApplicationRunResult,
         RunFinishReason,
@@ -88,7 +66,6 @@ def demo_run(page: RemielleRunInterface, runtime: Path) -> Iterator[None]:
     )
     from one_dragon.base.operation.operation_base import OperationResult
 
-    ctx = page.ctx
     history = ctx.execution_history
     if not history.path.resolve().is_relative_to(runtime.resolve()):
         raise RuntimeError('拒绝向非临时目录写入演示记录')
@@ -101,14 +78,42 @@ def demo_run(page: RemielleRunInterface, runtime: Path) -> Iterator[None]:
         TaskOutcome('engagement_reward', account, group, 'succeeded', '已领取奖励'),
     )
     report_id = history.begin(group, account, group)
-    messages = ['[INFO] 离线演示 · 每日任务']
     for task in tasks:
         history.task(report_id, task.app_id, account, group, task.state, task.status)
+    history.finish(report_id, 'completed', '部分任务已跳过')
+    return ApplicationRunResult(RunFinishReason.COMPLETED, group, account, group, report_id=report_id,
+                                  operation_result=OperationResult(True), task_results=tasks)
+
+
+def seed_receipt(chat: ChatController, runtime: Path, result: ApplicationRunResult) -> None:
+    """会话使用真实任务名称、原始顺序和可校验的报告编号。"""
+    from zzz_od.ai.task_receipt import make_receipt, receipt_text
+
+    if not chat.root.resolve().is_relative_to(runtime.resolve()):
+        raise RuntimeError('拒绝把演示会话写入非临时配置')
+    account = chat.account_id
+    for title in ('下周的体力怎么分配？', '给安比配一支队伍', '蕾米埃尔，帮我跑一下日常。'):
+        identity = chat.store.create(account)['id']
+        chat.store.append(account, identity, 'user', title)
+    receipt = make_receipt('a' * 32, '每日任务', False, {
+        'state': result.outcome, 'report_id': result.report_id,
+        'tasks': [{'name': chat.ctx.run_context.get_application_name(task.app_id),
+                   'state': task.state, 'status': task.status} for task in result.task_results],
+    })
+    chat.store.append(account, identity, 'system', receipt_text(receipt), task_receipt=receipt)
+    chat.store.append(account, identity, 'assistant', '共犯小姐，体力还留着呢。选好副本和次数后，点「重试这一项」就行。')
+    chat.current_conversation_id = identity
+    chat.reload()
+
+
+@contextmanager
+def demo_run(page: RemielleRunInterface, result: ApplicationRunResult) -> Iterator[None]:
+    """只在隔离演示中临时展示运行日志。"""
+    ctx = page.ctx
+    messages = ['[INFO] 离线演示 · 每日任务']
+    for task in result.task_results:
         level = 'INFO' if task.state == 'succeeded' else 'WARNING'
         messages.append(f'[{level}] {ctx.run_context.get_application_name(task.app_id)} · {task.status}')
-    history.finish(report_id, 'completed', '部分任务已跳过')
-    result = ApplicationRunResult(RunFinishReason.COMPLETED, group, account, group, report_id=report_id,
-                                  operation_result=OperationResult(True), task_results=tasks)
     with patch.object(ctx.run_context, 'last_run_result', result):
         page.on_context_state_changed()
         page._clear_log()
@@ -268,7 +273,8 @@ def main() -> None:
                 # 只替换界面读到的连接标志，无需提供或写入密钥。
                 guards.enter_context(patch.object(type(chat), 'settings', new_callable=PropertyMock,
                                                    return_value={**chat.settings, 'has_key': True}))
-                seed_receipt(chat, runtime)
+                result = seed_report(ctx, runtime)
+                seed_receipt(chat, runtime, result)
                 pet = PetChatWindow(chat)
                 pet.resize(640, 795)
                 window.resize(1440, 960)
@@ -325,7 +331,7 @@ def main() -> None:
                             if target is None or target.titleLabel.text() != '窗口尺寸' or not target.isVisible():
                                 errors.append(f'搜索未定位到可编辑的窗口尺寸控件 {suffix}')
                         if name == 'run':
-                            with demo_run(window.run_interface.run_page, runtime):
+                            with demo_run(window.run_interface.run_page, result):
                                 capture(f'readme-{name}-{suffix}')
                         else:
                             capture(f'readme-{name}-{suffix}')
@@ -346,7 +352,7 @@ def main() -> None:
                                            ('schedule', window.schedule_interface), *extra_pages):
                             window.switchTo(page)
                             if name == 'run':
-                                with demo_run(window.run_interface.run_page, runtime):
+                                with demo_run(window.run_interface.run_page, result):
                                     capture(f'small-{name}-{suffix}')
                             else:
                                 capture(f'small-{name}-{suffix}')

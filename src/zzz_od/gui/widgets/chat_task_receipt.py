@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import FluentIcon, TransparentToolButton
 
 from zzz_od.ai.task_receipt import (
+    ACTIVE,
     PHASES,
     STATES,
     TASK_STATES,
@@ -55,6 +56,30 @@ class _TaskLine(QWidget):
         self.reason: QLabel = plain_label('', self, secondary=True)
         self.reason.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         column.addWidget(self.reason)
+        self.settings_button: QPushButton | None = None
+        self.retry_button: QPushButton | None = None
+
+    def set_actions(self, receipt: ChatTaskReceipt, index: int, visible: bool) -> None:
+        """仅为待处理行创建按钮，筛选隐藏行也保留原始序号。"""
+        if visible and self.settings_button is None:
+            request_id = receipt.data['request_id']
+            actions = QHBoxLayout()
+            actions.setSpacing(8)
+            self.settings_button = QPushButton('去配置', self)
+            self.retry_button = QPushButton('重试这一项', self)
+            for button, action in ((self.settings_button, 'open_task_settings'), (self.retry_button, 'retry_task_item')):
+                button.setMinimumHeight(31)
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                button.setAccessibleName(f'{self.title.text()} · {button.text()}')
+                button.clicked.connect(lambda checked=False, name=action: receipt.action_requested.emit(request_id, index, name))
+                actions.addWidget(button)
+            actions.addStretch()
+            self.layout().addLayout(actions)
+            self.apply_theme()
+        for button in (self.settings_button, self.retry_button):
+            if button is not None:
+                button.setVisible(visible)
+                button.setEnabled(receipt.actions_enabled)
 
     def assign(self, row: dict[str, str]) -> None:
         self.state = row['state']
@@ -69,6 +94,14 @@ class _TaskLine(QWidget):
         self.title.setStyleSheet(f'color: {palette.text}; background: transparent; font-size: 11.5pt;')
         self.reason.setStyleSheet(f'color: {palette.muted}; background: transparent;')
         self.status.setStyleSheet(f'color: {_color(self.state)}; background: transparent; font-size: 10.5pt;')
+        for button, bg, fg in ((self.settings_button, palette.hover, palette.text),
+                               (self.retry_button, palette.selected, palette.violet)):
+            if button is not None:
+                button.setStyleSheet(
+                    f'QPushButton {{ background: {bg}; color: {fg}; font-size: 10.5pt; padding: 3px 12px; '
+                    'border: 1px solid transparent; border-radius: 7px; }'
+                    f'QPushButton:hover, QPushButton:focus {{ border-color: {palette.violet}; }}'
+                    f'QPushButton:disabled {{ color: {palette.muted}; background: {palette.hover}; }}')
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -100,10 +133,12 @@ class ChatTaskReceipt(QWidget):
     """一条本机任务记录。只在展开时创建明细，状态变动保留展开与筛选选择。"""
 
     about_to_resize = Signal()
+    action_requested = Signal(str, int, str)
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.data: dict[str, Any] = {}
+        self.actions_enabled = True
         self.rows: list[_TaskLine] = []
         self._rendered: list[dict[str, str]] = []
         self.setMinimumWidth(0)
@@ -231,13 +266,23 @@ class ChatTaskReceipt(QWidget):
             row = _TaskLine(self.details)
             self.lines.addWidget(row)
             self.rows.append(row)
+        actionable = bool(self.data['report_id']) and self.data['state'] not in ACTIVE and self.data['state'] != 'unknown'
         for index, row in enumerate(self.rows):
             if index >= len(tasks):
                 row.hide()
-            elif index >= len(self._rendered) or self._rendered[index] != tasks[index]:
+                continue
+            if index >= len(self._rendered) or self._rendered[index] != tasks[index]:
                 row.assign(tasks[index])
+            row.set_actions(self, index, actionable and _needs_attention(tasks[index]))
         self._rendered = tasks
         self._show_matching()
+
+    def set_actions_enabled(self, enabled: bool) -> None:
+        self.actions_enabled = enabled
+        for row in self.rows:
+            for button in (row.settings_button, row.retry_button):
+                if button is not None:
+                    button.setEnabled(enabled)
 
     def _filter(self, selected: bool) -> None:
         self.about_to_resize.emit()

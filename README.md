@@ -61,11 +61,15 @@
 有些任务没配好，她会先列出来。确认跳过后，其他任务继续跑，进度和结果就在原消息里更新。比如下图，四项日常做完三项，体力计划缺了副本和次数，结果就是「部分完成」。
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-chat-receipt-dark.png"><img width="59%" src=".github/image/readme-chat-receipt-light.png" alt="主对话中展开每日任务，逐项查看完成状态和跳过原因"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-chat-receipt-dark.png"><img width="59%" src=".github/image/readme-chat-receipt-light.png" alt="在主对话展开每日任务，跳过的体力刷本可直接去配置或单项重试"></picture>
   <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-pet-receipt-dark.png"><img width="37%" src=".github/image/readme-pet-receipt-light.png" alt="桌宠小窗同步同一条任务的摘要，显示需要补充的配置"></picture>
 </p>
 
-在主窗口或桌宠里点「最近任务」，就能回到当前对话的上一次任务。展开明细、只看待处理项、复制结果都在本机完成，不消耗模型额度。停止生成只结束本轮回答；要停下已经提交的任务，请去「运行」页。
+在主窗口或桌宠里点 **最近任务 → 展开明细 → 只看待处理**。缺副本或次数时，点 **去配置**，补好后点 **返回原处**。再点 **重试这一项**，只补跑选中的任务。原记录保留，重试结果单独更新。点这些按钮不需要 API 密钥，也不消耗模型额度。
+
+也可以直接问她 **「刚才为什么没跑完？」**，再说 **「我配好了，只重试体力刷本。」** 她会重新检查当前配置，按你的授权设置执行。若想查聊天外启动的任务，可以问「本机上一次运行有哪些没做完？」
+
+停止生成只结束本轮回答。要停下已经提交的任务，请去「运行」页。
 
 ## 回答，可以直接动手试
 

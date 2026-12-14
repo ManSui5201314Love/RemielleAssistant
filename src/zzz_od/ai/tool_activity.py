@@ -6,6 +6,7 @@ from typing import Any
 TOOL_TITLES: dict[str, str] = {
     'get_account_state': '查看账号状态', 'get_run_result': '核对运行结果',
     'list_tasks': '查找可用任务', 'list_schedules': '查看定时计划',
+    'get_task_followup': '核对任务进度与原因', 'open_task_settings': '打开任务配置', 'retry_task_item': '重试单项任务',
     'get_execution_history': '查看执行记录', 'start_task': '启动任务',
     'control_task': '调整运行状态', 'save_schedule': '保存定时计划',
     'delete_schedule': '删除定时计划', 'ask_user_question': '向你提问',
@@ -28,6 +29,14 @@ def result_summary(result: dict[str, Any], name: str = '') -> tuple[str, str]:
 def _result_summary(result: dict[str, Any], name: str) -> tuple[str, str]:
     """受理与完成分开；拒绝、跳过和错误保留真实状态。"""
     state = result.get('state')
+    if name == 'get_task_followup' and result.get('ok'):
+        if state in {'running', 'accepted'}:
+            return 'complete', '已查到请求，仍在等待最终结果'
+        if result.get('warning'):
+            return 'complete', str(result['warning'])[:200]
+        return 'complete', f"已核对 {result['total']} 项，{result['attention_count']} 项待处理"
+    if name == 'open_task_settings' and result.get('ok'):
+        return 'complete', '已打开配置，没有修改设置'
     if state == 'accepted':
         return 'accepted', '提交时尚未完成，实际结果见对应任务记录'
     if name == 'get_run_result' and state in {'partial', 'skipped', 'not_started'}:

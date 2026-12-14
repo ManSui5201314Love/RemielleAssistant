@@ -44,6 +44,12 @@ from zzz_od.ai.web_tools import (
     WebTools,
     validate_sources,
 )
+from zzz_od.gui.services.chat_task_actions import (
+    TASK_ACTIONS,
+    ChatTaskActions,
+    TaskTargets,
+    conversation_receipt,
+)
 from zzz_od.gui.services.chat_task_tracker import ChatTaskTracker
 from zzz_od.gui.services.miyoushe_controller import MiyousheController
 from zzz_od.miyoushe.record_models import dashboard_for_model
@@ -81,6 +87,9 @@ class Turn:
     visible_size: int = 0
     limit_message: str = ''
     memory_tools: MemoryTools | None = None
+    task_targets: TaskTargets = field(default_factory=dict)
+    retry_requested: bool = False
+    local_action: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +155,7 @@ class ChatController(QObject):
         self.store: ConversationStore = ConversationStore(self.root / 'ai' / 'conversations')
         self.memory_store: MemoryStore = MemoryStore(self.root / 'ai' / 'memory')
         self.tools: GameTools = GameTools(ctx, schedules)
+        self.task_actions = ChatTaskActions(self.tools)
         self.task_tracker: ChatTaskTracker = ChatTaskTracker(self.tools, self.store, self)
         self.task_tracker.updated.connect(self._receipt_updated)
         self.task_tracker.save_failed.connect(self._receipt_save_failed)
@@ -474,6 +484,11 @@ class ChatController(QObject):
                                         f'工具授权：{"用户已开启自动同意，应用校验后执行；提问仍须用户回答" if self.config.auto_approve else "逐次确认，等待应用返回授权结果"}。')
             if not self.current_conversation_id:
                 self.current_conversation_id = self.store.create(self._account)['id']
+            self.task_tracker.poll()
+            receipt = conversation_receipt(self.messages)
+            if receipt:
+                prompt += (f"\n本会话最近一次任务的 request_id 为 {receipt['request_id']}，"
+                           f"回执状态为 {receipt['state']}。相关追问用 get_task_followup 核对，以最新工具结果为准。")
             user_index, history = self.store.begin(self._account, self.current_conversation_id, text.strip())
             try:
                 memories = self.memory_store.start_turn(self._account)
@@ -745,7 +760,14 @@ class ChatController(QObject):
             if invocation.name in READ_TOOL_NAMES:
                 self.status_text = '正在查看当前账号的本地记录…'
                 self.activity.emit(self.status_text)
-                result = self.tools.read(invocation.name, invocation.arguments, turn.account)
+                if invocation.name == 'get_task_followup':
+                    self.task_tracker.poll()
+                    result = self.task_actions.query(self.messages, turn.account, invocation.arguments, turn.task_targets)
+                else:
+                    result = self.tools.read(invocation.name, invocation.arguments, turn.account)
+                    if (invocation.name == 'get_run_result' and not result.get('ok') and
+                            self.tools.run_future(invocation.arguments['request_id'], turn.account) is None):
+                        result = self.task_actions.query(self.messages, turn.account, invocation.arguments, turn.task_targets)
                 invocation.result.set_result(self._with_ui_datasets(turn, invocation.name, result))
                 return
             if self._pending is not None:
@@ -757,19 +779,62 @@ class ChatController(QObject):
                 self.activity.emit(self.status_text)
                 self.question_requested.emit(self.pending_question)
                 return
-            request = self.tools.prepare(invocation.name, invocation.arguments, turn.account)
-            self._pending = (uuid4().hex, invocation, request, time.monotonic() + 300)
-            if turn.auto_approve:
-                self._resolve_approval(self._pending[0], True, automatic=True)
-                return
-            self.status_text = '操作已准备好，等你确认。'
-            self.activity.emit(self.status_text)
-            self.approval_requested.emit(self.pending_approval)
+            if turn.retry_requested and invocation.name in {'retry_task_item', 'start_task'}:
+                raise ValueError('本轮已处理单项重试，不能再提交任务。请告知用户上次操作的结果')
+            if invocation.name == 'retry_task_item':
+                turn.retry_requested = True
+            if invocation.name in TASK_ACTIONS:
+                request = self.task_actions.from_tool(turn.account, invocation.name, invocation.arguments, turn.task_targets)
+            else:
+                request = self.tools.prepare(invocation.name, invocation.arguments, turn.account)
+            self._request_approval(invocation, request)
         except ValueError as error:
             invocation.result.set_result({'ok': False, 'error': str(error)})
         except Exception as error:
             log.error('读取对话工具失败，类型：%s', type(error).__name__)
             invocation.result.set_result({'ok': False, 'error': '工具暂不可用，请在相应功能页检查配置与日志'})
+
+    def request_task_action(self, identity: str, request_id: str, index: int, action: str) -> bool:
+        """直接处理一条原回执，不向模型发送消息，也不需要 API 密钥。"""
+        if self._closed.is_set() or self.busy:
+            return False
+        if (self.ctx.current_instance_idx != self._account or not self.current_conversation_id or
+                identity != f'{self._account}:{self.current_conversation_id}'):
+            self._fail('当前账号或对话已切换，请重新选择任务')
+            return False
+        try:
+            request = self.task_actions.from_button(self.messages, self._account, request_id, index, action)
+            if action == 'open_task_settings':
+                result = self.task_actions.execute(request)
+                self.status_text, self.status_is_error = result['message'], False
+                self.activity.emit(self.status_text)
+                return True
+            if self.config.load_error:
+                raise ValueError(self.config.load_error)
+        except ValueError as error:
+            self._fail(str(error))
+            return False
+        except Exception as error:
+            log.error('检查回执操作失败，类型：%s', type(error).__name__)
+            self._fail('无法处理这条回执，请检查当前任务和运行报告')
+            return False
+        turn = Turn(uuid4().hex, self._account, self.current_conversation_id, -1,
+                    auto_approve=self.config.auto_approve, local_action=True)
+        self._turn = turn
+        self.status_is_error = False
+        self.busy_changed.emit(True)
+        invocation = Invocation(turn, action, {})
+        self._request_approval(invocation, request)
+        return not invocation.result.done() or bool(invocation.result.result().get('ok'))
+
+    def _request_approval(self, invocation: Invocation, request: ToolRequest) -> None:
+        self._pending = (uuid4().hex, invocation, request, time.monotonic() + 300)
+        if invocation.turn.auto_approve:
+            self._resolve_approval(self._pending[0], True, automatic=True)
+            return
+        self.status_text = '操作已准备好，等你确认。'
+        self.activity.emit(self.status_text)
+        self.approval_requested.emit(self.pending_approval)
 
     def approve(self, request_id: str, accepted: bool) -> None:
         """明确确认具体操作；旧卡、双击和取消后的确认均不产生副作用。"""
@@ -790,7 +855,8 @@ class ChatController(QObject):
             self.status_text = f'{"自动同意，正在" if automatic else "正在"}执行：{request.title}'
             self.activity.emit(self.status_text)
             try:
-                result = self.tools.execute(request)
+                result = (self.task_actions.execute(request) if request.name in TASK_ACTIONS
+                          else self.tools.execute(request))
             except ValueError as error:
                 result = {'ok': False, 'state': 'not_applied', 'error': str(error)}
             except Exception as error:
@@ -800,7 +866,7 @@ class ChatController(QObject):
                 result = {**result, 'approval': 'automatic'}
         try:
             account, conversation_id = invocation.turn.account, invocation.turn.conversation_id
-            if (request.name == 'start_task' and result.get('state') == 'accepted' and result.get('request_id')
+            if (request.name in {'start_task', 'retry_task_item'} and result.get('state') == 'accepted' and result.get('request_id')
                     and self.tools.run_future(result['request_id'], account) is not None):
                 receipt = make_receipt(result['request_id'], request.title.removeprefix('启动 '), automatic, result)
                 text = receipt_text(receipt)
@@ -811,7 +877,7 @@ class ChatController(QObject):
                     self.tool_steps_changed.emit()
                 elif self._active(invocation.turn):
                     self.reload()
-            else:
+            elif not invocation.turn.local_action:
                 self.store.append(account, conversation_id, 'system',
                                   f'{"自动同意 · " if automatic else ""}{request.title}\n{request.details}\n结果：{self.tools.describe_result(result)}')
         except (ValueError, OSError):
@@ -821,6 +887,18 @@ class ChatController(QObject):
         finally:
             if not invocation.result.done():
                 invocation.result.set_result(result)
+            if invocation.turn.local_action and self._turn is invocation.turn:
+                self._turn = None
+                self.busy_changed.emit(False)
+                if not invocation.turn.save_warning:
+                    if result.get('error'):
+                        self._fail(result['error'])
+                    else:
+                        self.status_text = ('已提交单项重试，结果会更新在新回执里。' if result.get('ok') else
+                                            '确认已超时，本次没有重试。' if time.monotonic() >= deadline else '已取消重试。')
+                        self.activity.emit(self.status_text)
+                if result.get('ok'):
+                    self.changed.emit()
 
     @Slot(int, str, object)
     def _receipt_updated(self, account: int, conversation_id: str, receipt: dict[str, Any]) -> None:
@@ -963,6 +1041,8 @@ class ChatController(QObject):
             return
         self._turn.cancel.set()
         self._dismiss_pending('cancelled')
+        if self._turn is None:
+            return
         self.status_text = '正在停止生成…已启动的游戏任务不会因此停止。'
         self.status_is_error = False
         self.activity.emit(self.status_text)

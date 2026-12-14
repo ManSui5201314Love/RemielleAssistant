@@ -224,6 +224,7 @@ class ChatMessage(QWidget):
     ui_state_changed = Signal(object, str, object)
     form_submitted = Signal(str, object, bool)
     receipt_resizing = Signal()
+    task_action_requested = Signal(str, int, str)
 
     def __init__(self, role: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -310,6 +311,7 @@ class ChatMessage(QWidget):
                 if self.receipt is None:
                     self.receipt = ChatTaskReceipt(self.bubble)
                     self.receipt.about_to_resize.connect(self.receipt_resizing.emit)
+                    self.receipt.action_requested.connect(self.task_action_requested.emit)
                     self.bubble.layout().addWidget(self.receipt)
                     self.apply_theme()
                 self.receipt.set_receipt(receipt)
@@ -429,6 +431,8 @@ class ChatMessage(QWidget):
 class ChatTranscript(QScrollArea):
     """只追加或更新受影响的消息，用户阅读旧消息时保持滚动位置。"""
 
+    task_action_requested = Signal(str, str, int, str)
+
     open_requested = Signal(str)
     ui_state_changed = Signal(object, str, object)
     form_submitted = Signal(str, object, bool)
@@ -484,6 +488,7 @@ class ChatTranscript(QScrollArea):
         self._stream: str = ''
         self._live: dict[str, Any] | None = None
         self._identity: str | None = None
+        self._task_actions_enabled = True
         self._start: int = 0
         self._end: int | None = None
         self.items: list[ChatMessage] = []
@@ -525,6 +530,7 @@ class ChatTranscript(QScrollArea):
                 item = ChatMessage(message.get('role', 'system'), self.content)
                 item.open_requested.connect(self.open_requested.emit)
                 item.receipt_resizing.connect(self._hold_position)
+                item.task_action_requested.connect(self._request_action)
                 item.ui_state_changed.connect(self._ui_state_changed)
                 item.form_submitted.connect(self.form_submitted.emit)
                 self.items.insert(index, item)
@@ -533,6 +539,7 @@ class ChatTranscript(QScrollArea):
                 item = ChatMessage(message.get('role', 'system'), self.content)
                 item.open_requested.connect(self.open_requested.emit)
                 item.receipt_resizing.connect(self._hold_position)
+                item.task_action_requested.connect(self._request_action)
                 item.ui_state_changed.connect(self._ui_state_changed)
                 item.form_submitted.connect(self.form_submitted.emit)
                 self.items.append(item)
@@ -543,6 +550,8 @@ class ChatTranscript(QScrollArea):
                        'conversation_id': conversation_id,
                        'response_id': ui.get('response_id') if isinstance(ui, dict) else None}
             self.items[index].set_message({**message, 'ui_identity': context})
+            if self.items[index].receipt is not None:
+                self.items[index].receipt.set_actions_enabled(self._task_actions_enabled)
         self.older_button.setVisible(self._start > 0)
         self.newer_button.setVisible(self._end is not None)
         self._updating = False
@@ -573,6 +582,16 @@ class ChatTranscript(QScrollArea):
         self._follow = False
         self._anchor = (index, 0)
         self._restore_timer.start(0)
+
+    def _request_action(self, request_id: str, index: int, action: str) -> None:
+        if self._identity and self._task_actions_enabled:
+            self.task_action_requested.emit(self._identity, request_id, index, action)
+
+    def set_task_actions_enabled(self, enabled: bool) -> None:
+        self._task_actions_enabled = enabled
+        for item in self.items:
+            if item.receipt is not None:
+                item.receipt.set_actions_enabled(enabled)
 
     def update_receipt(self, message: dict[str, Any]) -> None:
         """进度只更新对应消息，保留输入框、历史阅读位置及其他正文。"""

@@ -61,10 +61,12 @@ def inspect_report_task(ctx: Any, task: Any) -> ReportTaskAction:
         return ReportTaskAction(False, f'检查重试条件失败：{error}')
 
 
-def retry_report_task(ctx: Any, task: Any) -> ReportTaskAction:
+def retry_report_task(ctx: Any, task: Any, *, expected_stop_generation: int | None = None) -> ReportTaskAction:
     """再次检查并通过停止序号保护提交，绝不直接执行游戏逻辑。"""
     try:
         guard = ctx.run_context.stop_generation
+        if expected_stop_generation is not None and expected_stop_generation != guard:
+            return ReportTaskAction(False, '等待确认期间已经停止任务，请重新核对')
         result = _check(ctx, task)
         if not result.accepted:
             return result
