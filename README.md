@@ -14,7 +14,7 @@
 原生 Windows 助手，将日常自动化、米游社档案、AI 对话和桌宠放在一起。
 
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-7052A3)
-![开发源码 0.9.0](https://img.shields.io/badge/Remielle_Core-0.9.0-65589C)
+![开发源码 0.90.0](https://img.shields.io/badge/Remielle_Core-0.90.0-65589C)
 ![当前安装版 0.33.0](https://img.shields.io/badge/安装版-0.33.0-7052A3)
 [![离线回归](https://github.com/ManSui5201314Love/RemielleAssistant/actions/workflows/offline-tests.yml/badge.svg)](https://github.com/ManSui5201314Love/RemielleAssistant/actions/workflows/offline-tests.yml)
 [![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-626267)](LICENSE)
@@ -27,7 +27,7 @@
 
 先选「仅预览国服」检查手机兼容性，再试「进入街区」或「打开快捷手册」。手机实测待完成，暂未移植日常和战斗。[安装与构建说明](android/README.md)
 
-<sub>下图展示 0.9.0 开发源码。当前 0.33.0 公开安装包不含本轮新功能。</sub>
+<sub>下图展示 0.90.0 开发源码。当前 0.33.0 公开安装包不含本轮新功能。</sub>
 
 </div>
 
@@ -172,7 +172,7 @@ AI 对话需自行配置 DeepSeek 密钥，并按服务商规则计费。搜索�
 
 ## Remielle Core · 蕾米埃尔原生运行核心
 
-从 **0.9.0** 开始，战斗状态条和模型输入整理可以使用 C++20。安装器和便携包会带上运行环境，无需另外安装编译工具。旧版无法自动发现这次重编号，取得新安装器后请先关闭小助手，再选原目录升级。
+从 **0.90.0** 开始，战斗状态条和模型输入整理可以使用 C++20。安装器和便携包会带上运行环境，无需另外安装编译工具。升级时，请先退出小助手，再用新安装器选择原目录。
 
 在同一台电脑上，把基准进程限制到两个逻辑处理器，单张 1080p 图像整理成 640 × 640 模型输入的中位耗时从 **2.69 ms** 降至 **1.93 ms**。这只测了图像预处理。完整数据、复测方法和兼容路径见 [Remielle Core](docs/develop/zzz/remielle_core.md)。
 

@@ -145,10 +145,13 @@ def test_upgrade_command_requires_install_marker_and_revalidates_download(metada
         updates.installer_command(release, cached, target, 123)
 
 
-def test_remielle_core_version_epoch_never_offers_old_series_as_upgrade():
-    sequence = ['0.8.9', '0.25.0', '0.30.2', '0.32.0', '0.33.0', '0.9.0', '0.9.1', '0.10.0', '0.34.0', '1.0.0']
+def test_remielle_core_upgrade_order_from_published_versions():
+    sequence = ['0.8.9', '0.10.0', '0.25.0', '0.30.2', '0.32.0', '0.33.0', '0.34.0', '0.89.0', '0.90.0', '0.90.1', '0.91.0', '1.0.0']
     for i, current in enumerate(sequence):
         for j, remote in enumerate(sequence):
             assert updates.is_newer(remote, current) is (j > i)
     assert not updates.is_newer('0.33.0')
-    assert updates.version_tuple('0.9.0') == (0, 9, 0)
+    assert updates.is_newer('0.90.0', '0.33.0')
+    assert not updates.is_newer('0.90.0')
+    assert updates.is_newer('0.90.1')
+    assert updates.version_tuple('0.90.0') == (0, 90, 0)

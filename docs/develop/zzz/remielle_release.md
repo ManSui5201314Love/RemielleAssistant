@@ -1,4 +1,4 @@
-# 蕾米埃尔 0.9.0 发行与安装
+# 蕾米埃尔 0.90.0 发行与安装
 
 发行入口为 `zzz_od.win_exe.assistant`，沿用现有 GUI、任务与识别内核，打包自己的 Python 运行时和完整资源。源码入口与旧配置继续兼容。发行版通过本仓 Release 更新，启动时不隐式克隆或覆盖源码。
 
@@ -25,14 +25,14 @@ uv run --no-sync python deploy/build_release.py
 `RemielleAssistant-Installer.spec` 仅打包本项目的 Qt 安装向导与校验程序，不导入旧安装器。
 程序发现工厂时仍读取原目录，账号、任务和 YAML 格式保持不变。
 
-输出位于 `deploy/dist/`：`RemielleAssistant-0.9.0-Windows-x64.zip`、
-`RemielleAssistant-Setup-0.9.0.exe`、`SHA256SUMS.txt`。
+输出位于 `deploy/dist/`：`RemielleAssistant-0.90.0-Windows-x64.zip`、
+`RemielleAssistant-Setup-0.90.0.exe`、`SHA256SUMS.txt`。
 安装器内部每个文件也有 SHA-256 和大小清单。包清单验证失败不会切换安装目录。
 
 ## 隔离检查
 
 ```powershell
-& .\deploy\dist\RemielleAssistant-Setup-0.9.0.exe --install-to "$PWD\work\isolated-app" --report "$PWD\work\install-report.json"
+& .\deploy\dist\RemielleAssistant-Setup-0.90.0.exe --install-to "$PWD\work\isolated-app" --report "$PWD\work\install-report.json"
 $env:__COMPAT_LAYER = 'RunAsInvoker'
 & "$PWD\work\isolated-app\RemielleAssistant.exe" --ui-smoke "$PWD\work\ui-report.json"
 Remove-Item Env:\__COMPAT_LAYER
@@ -61,7 +61,7 @@ Remove-Item Env:\__COMPAT_LAYER
 
 另外修正艾莲七处状态写入参数：`state` 使用 `自定义-艾莲-快速蓄力`，仅 `states` 条件表达式使用方括号。离线回归加载全部内置战斗配置，校验状态名和新角色头像，不启动战斗或输入设备。
 
-本轮源码版本与目标发布标签分别使用 `0.9.0`、`v0.9.0`，安装包与便携包文件名统一使用 `0.9.0`。旧发行包保留，下载入口指向最新版本，便于区分和回退。安装目录与配置格式不变。
+本轮源码版本与目标发布标签分别使用 `0.90.0`、`v0.90.0`，安装包与便携包文件名统一使用 `0.90.0`。旧发行包保留，下载入口指向最新版本，便于区分和回退。安装目录与配置格式不变。
 
 ## 0.30.1 更新与桌宠
 
@@ -74,7 +74,7 @@ Remove-Item Env:\__COMPAT_LAYER
 下载本仓发行附件后，运行：
 
 ```powershell
-powershell -NoProfile -File .\deploy\verify_release.ps1 -File .\RemielleAssistant-Setup-0.9.0.exe -Tag v0.9.0
+powershell -NoProfile -File .\deploy\verify_release.ps1 -File .\RemielleAssistant-Setup-0.90.0.exe -Tag v0.90.0
 ```
 
 也支持便携 zip。工具从本仓 GitHub Release API 获取同名资产的 SHA256 digest 和大小，缺失或非法元数据会拒绝通过。exe 有签名时必须有效，未签名会明确警告；校验不会启动文件。此校验需要网络，API 无法访问时不能得出通过结论。

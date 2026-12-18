@@ -127,7 +127,7 @@ class UpdateController(QObject):
                 self._state(f'发现新版本 {release.version}')
                 self._show_dialog(release)
                 return
-            self._state(f'当前 {APP_VERSION} 已是最新正式版' if release.version == APP_VERSION else f'当前构建 {APP_VERSION}，无需安装旧版 {release.version}')
+            self._state(f'当前 {APP_VERSION} 已是最新正式版' if release.version == APP_VERSION else f'当前构建 {APP_VERSION} 高于正式版 {release.version}')
             if self._manual:
                 self.notice.emit('版本检查完成', self.status)
         if self._startup_notes:
