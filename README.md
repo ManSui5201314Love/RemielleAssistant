@@ -14,6 +14,7 @@
 原生 Windows 助手，将日常自动化、米游社档案、AI 对话和桌宠放在一起。
 
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-7052A3)
+![开发源码 0.9.0](https://img.shields.io/badge/Remielle_Core-0.9.0-65589C)
 ![当前安装版 0.33.0](https://img.shields.io/badge/安装版-0.33.0-7052A3)
 [![离线回归](https://github.com/ManSui5201314Love/RemielleAssistant/actions/workflows/offline-tests.yml/badge.svg)](https://github.com/ManSui5201314Love/RemielleAssistant/actions/workflows/offline-tests.yml)
 [![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-626267)](LICENSE)
@@ -26,7 +27,7 @@
 
 先选「仅预览国服」检查手机兼容性，再试「进入街区」或「打开快捷手册」。手机实测待完成，暂未移植日常和战斗。[安装与构建说明](android/README.md)
 
-<sub>下图展示开发版。新版总览、任务筛选和对话回执尚未包含在 0.33.0 安装包中。</sub>
+<sub>下图展示 0.9.0 开发源码。当前 0.33.0 公开安装包不含本轮新功能。</sub>
 
 </div>
 
@@ -57,6 +58,14 @@
 模型、结使化程度和联网开关就在输入框下方。自动同意放在「对话设置」，密钥放在「API 连接」。默认由你确认任务执行和计划变更。
 
 ### 「蕾米埃尔，帮我跑一下日常。」
+
+**你来定，什么算日常。** 说一句“以后我的日常就是开录像店、喝咖啡，再领活跃度奖励”。她会按当前账号的约定列清单。今天想多刷两次丁尼，或者不想喝咖啡，直接告诉她就行。
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset=".github/image/readme-task-plan-dark.png"><img width="880" src=".github/image/readme-task-plan-light.png" alt="在聊天里调整任务顺序、选择丁尼副本和次数，缺少识别模型时可以跳过该项"></picture>
+</p>
+
+主对话和桌宠同步显示同一份清单。你可以勾选、加任务、挪顺序、改副本和次数。编辑不消耗模型额度，只有点开始才交给调度器。就算打开自动同意，最后这一步也留给你。
 
 有些任务没配好，她会先列出来。确认跳过后，其他任务继续跑，进度和结果就在原消息里更新。比如下图，四项日常做完三项，体力计划缺了副本和次数，结果就是「部分完成」。
 
@@ -160,6 +169,12 @@ S 级优先展示大图、名称、类型、日期，以及两次 S 级之间的
 AI 对话需自行配置 DeepSeek 密钥，并按服务商规则计费。搜索和网页读取也会产生相应用量；只打开界面、浏览历史和点选已生成的本地组件不会调用模型。米游社扫码与游戏档案不需要模型密钥。
 
 每次启动异步检查本仓正式版本，更新说明可以在助手里阅读。安装版下载更新会校验大小与 SHA-256，等待当前任务及资源下载空闲后再交给独立安装器。
+
+## Remielle Core · 蕾米埃尔原生运行核心
+
+从 **0.9.0** 开始，战斗状态条和模型输入整理可以使用 C++20。安装器和便携包会带上运行环境，无需另外安装编译工具。旧版无法自动发现这次重编号，取得新安装器后请先关闭小助手，再选原目录升级。
+
+在同一台电脑上，把基准进程限制到两个逻辑处理器，单张 1080p 图像整理成 640 × 640 模型输入的中位耗时从 **2.69 ms** 降至 **1.93 ms**。这只测了图像预处理。完整数据、复测方法和兼容路径见 [Remielle Core](docs/develop/zzz/remielle_core.md)。
 
 ## 从源码运行
 

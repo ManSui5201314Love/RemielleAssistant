@@ -23,6 +23,9 @@ from one_dragon.base.operation.context_event_bus import ContextEventItem
 from one_dragon.utils.log_utils import log
 
 if TYPE_CHECKING:
+    from one_dragon.base.operation.application.application_selection import (
+        ApplicationSelection,
+    )
     from zzz_od.context.zzz_context import ZContext
 
 
@@ -158,6 +161,23 @@ class ScheduleController(QObject):
             self.service.set_enabled(task_id, enabled)
             return True
         return self._invoke('更新定时任务失败', update, False)
+
+    def submit_plan(self, selection: ApplicationSelection, generation: int) -> Future[ApplicationRunResult]:
+        """沿用定时任务的主线程、游戏路径检查与停止序号。"""
+        if self._closed or QThread.currentThread() != self.thread():
+            raise ValueError('调度器暂不可用，请在主窗口重试')
+        account = selection.account
+        if self.ctx.current_instance_idx != account or not any(
+                item.idx == account for item in self.ctx.one_dragon_config.instance_list):
+            raise ValueError('当前账号已改变，请重新安排')
+        if generation != self.ctx.run_context.stop_generation:
+            raise ValueError('确认期间已停止任务，请重新安排')
+        self._sync_stop_generation()
+        path = GameAccountConfig(account).game_path
+        if not path or not Path(path).is_file():
+            raise ValueError('请先在账号设置中选择有效的游戏路径')
+        return self.service.run_selection(
+            lambda: self.ctx.run_context.submit_selection(selection, expected_stop_generation=generation))
 
     def run_now(self, task_id: str) -> bool:
         """立即运行或按计划的忙碌策略排队、跳过。"""

@@ -5,6 +5,8 @@ import cv2
 import numpy as np
 from cv2.typing import MatLike
 
+from remielle_core.vision import pack_rgb
+
 
 class ImageFrame(Protocol):
     """两类模型结果共用的图像与时间信息。"""
@@ -59,8 +61,9 @@ def scale_input_image_u(image: MatLike, onnx_input_width: int, onnx_input_height
     """
     if not isinstance(image, np.ndarray) or image.ndim != 3 or image.shape[2] != 3 or min(image.shape[:2]) <= 0:
         raise ValueError('输入图片必须是非空 RGB 三通道数组')
-    if onnx_input_width <= 0 or onnx_input_height <= 0:
-        raise ValueError('模型输入尺寸必须为正数')
+    if (onnx_input_width <= 0 or onnx_input_height <= 0
+            or int(onnx_input_width) * int(onnx_input_height) > 4096 * 4096):
+        raise ValueError('模型输入尺寸必须为正数且不超过 16777216 像素')
     img_height, img_width = image.shape[:2]
 
     # 将图像缩放到模型的输入尺寸中较短的一边
@@ -70,17 +73,12 @@ def scale_input_image_u(image: MatLike, onnx_input_width: int, onnx_input_height
     scale_height = int(round(img_height * min_scale))
     scale_width = int(round(img_width * min_scale))
 
-    # 缩放到目标尺寸
-    if onnx_input_height != img_height or onnx_input_width != img_width:  # 需要缩放
-        input_img = np.full(shape=(onnx_input_height, onnx_input_width, 3),
-                            fill_value=114, dtype=np.uint8)
-        scale_img = cv2.resize(image, (scale_width, scale_height), interpolation=cv2.INTER_LINEAR)
-        input_img[0:scale_height, 0:scale_width, :] = scale_img
-    else:
-        input_img = image
-
-    # 直接写入连续 float32 输出，避免 float64 临时数组和后端再次复制。
-    input_tensor = np.empty((1, 3, onnx_input_height, onnx_input_width), dtype=np.float32)
-    np.divide(input_img.transpose(2, 0, 1), np.float32(255.0), out=input_tensor[0])
-
+    if not scale_height or not scale_width:
+        raise ValueError('缩放后图片尺寸不能为零')
+    if (img_height, img_width) != (onnx_input_height, onnx_input_width):
+        image = cv2.resize(image, (scale_width, scale_height), interpolation=cv2.INTER_LINEAR)
+        # 旧版先写入 uint8 补边图，保留浮点及高位深输入的转换语义。
+        if image.dtype != np.uint8:
+            image = image.astype(np.uint8)
+    input_tensor = pack_rgb(image, onnx_input_width, onnx_input_height)
     return input_tensor, scale_height, scale_width

@@ -59,9 +59,16 @@ def version_tuple(version: str) -> tuple[int, int, int]:
     return int(major), int(minor), int(patch)
 
 
+def _release_order(version: str) -> tuple[int, int, int, int]:
+    """0.9.0 引入原生核心。保留此前 0.25.x 到 0.33.x 的旧发行序列。"""
+    major, minor, patch = version_tuple(version)
+    previous = major == 0 and (minor < 9 or 25 <= minor <= 33)
+    return major, 0 if previous else 1, minor, patch
+
+
 def is_newer(remote: str, current: str = APP_VERSION) -> bool:
     """只提示更高的正式版，避免把测试构建降级。"""
-    return version_tuple(remote) > version_tuple(current)
+    return _release_order(remote) > _release_order(current)
 
 
 def parse_release(data: object) -> ReleaseInfo:

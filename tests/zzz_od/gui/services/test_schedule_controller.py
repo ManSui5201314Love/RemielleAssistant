@@ -356,3 +356,35 @@ def test_failed_stop_cancellation_is_retried_before_any_launch(host: Any, monkey
     host.controller._tick()
     assert not host.ctx.run_context.calls
     assert host.controller.service.pending_count == 0
+
+
+def test_chat_selection_respects_queue_and_never_creates_a_saved_schedule(host):
+    from unittest.mock import Mock
+
+    from one_dragon.base.operation.application.application_selection import (
+        ApplicationSelection,
+    )
+
+    ctx = host.ctx
+    ctx.current_instance_idx = 1
+    rc = ctx.run_context
+    rc.submit_selection = Mock(return_value=rc.future)
+    selection = ApplicationSelection(1, ('daily',))
+    ctx.current_instance_idx = 2
+    with pytest.raises(ValueError, match='账号'):
+        host.controller.submit_plan(selection, 0)
+    ctx.current_instance_idx = 1
+    rc.is_busy = True
+    with pytest.raises(ValueError, match='忙|运行'):
+        host.controller.submit_plan(selection, 0)
+    rc.is_busy = False
+    rc.submit_selection.assert_not_called()
+    assert host.controller.submit_plan(selection, 0) is rc.future
+    with pytest.raises(ValueError, match='忙|运行'):
+        host.controller.submit_plan(selection, 0)
+    rc.submit_selection.assert_called_once_with(selection, expected_stop_generation=0)
+    assert not host.controller.service.tasks and not host.controller.service.pending_count
+    rc.future.set_result(ApplicationRunResult(RunFinishReason.COMPLETED, 'one_dragon', 1, 'one_dragon'))
+    rc.stop_generation += 1
+    with pytest.raises(ValueError, match='停止'):
+        host.controller.submit_plan(selection, 0)

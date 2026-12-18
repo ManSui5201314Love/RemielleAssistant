@@ -143,3 +143,12 @@ def test_upgrade_command_requires_install_marker_and_revalidates_download(metada
     cached.write_bytes(b'tampered')
     with pytest.raises(updates.UpdateError, match='校验'):
         updates.installer_command(release, cached, target, 123)
+
+
+def test_remielle_core_version_epoch_never_offers_old_series_as_upgrade():
+    sequence = ['0.8.9', '0.25.0', '0.30.2', '0.32.0', '0.33.0', '0.9.0', '0.9.1', '0.10.0', '0.34.0', '1.0.0']
+    for i, current in enumerate(sequence):
+        for j, remote in enumerate(sequence):
+            assert updates.is_newer(remote, current) is (j > i)
+    assert not updates.is_newer('0.33.0')
+    assert updates.version_tuple('0.9.0') == (0, 9, 0)

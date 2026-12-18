@@ -29,6 +29,25 @@ def write_portable_marker(portable: Path, manifest: dict) -> None:
     (portable / '.remielle-install.json').write_text(json.dumps(marker, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
+def stage_core(portable: Path) -> None:
+    """编译到实际的外置源码目录，先做严格自检，再进入安装器和便携包共用的哈希清单。"""
+    target = portable / 'src' / 'remielle_core'
+    if not (target / 'vision.py').is_file():
+        raise FileNotFoundError('发行目录缺少 Remielle Core 适配层')
+    subprocess.run([sys.executable, str(ROOT / 'scripts/build_remielle_core.py'), '--output', str(target)],
+                   cwd=ROOT, check=True)
+    subprocess.run([sys.executable, '-I', '-c', """
+import os, sys
+from pathlib import Path
+os.environ['REMIELLE_CORE'] = 'native'
+sys.path.insert(0, sys.argv[1])
+from remielle_core import vision
+if Path(vision.native.__file__).resolve().parent != Path(sys.argv[1]).resolve() / 'remielle_core':
+    raise RuntimeError('wrong core location')
+print(vision.self_check())
+""", str(target.parent.resolve())], check=True)
+
+
 def main() -> None:
     run_spec('RemielleAssistant.spec')
     portable = DIST / 'RemielleAssistant'
@@ -43,6 +62,8 @@ def main() -> None:
                 target = portable / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
+    # 发行版必须从本次源码编译，不采集开发机里残留的 pyd。
+    stage_core(portable)
     files = {}
     with ZipFile(DIST / 'payload.zip', 'w', ZIP_DEFLATED, compresslevel=6) as archive:
         for path in sorted(portable.rglob('*')):

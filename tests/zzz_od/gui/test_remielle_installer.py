@@ -108,3 +108,13 @@ def test_directory_page_preserves_no_path_guard_and_progress(app):
     # 关闭测试窗口不结束共享 QApplication，也不进行文件搬运。
     window.selected_directory = 'offline-preview'
     window.close()
+
+
+@pytest.mark.parametrize(('locale_name', 'expected'), [('zh_CN', 'zh'), ('zh_TW', 'zh'), ('en_US', 'en')])
+def test_picker_language_follows_system_locale(monkeypatch, locale_name, expected):
+    from PySide6.QtCore import QLocale
+
+    from one_dragon_qt.app.directory_picker import DirectoryPickerTranslator
+
+    monkeypatch.setattr(QLocale, 'system', lambda: QLocale(locale_name))
+    assert DirectoryPickerTranslator.detect_language() == expected

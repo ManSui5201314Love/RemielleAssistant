@@ -31,6 +31,7 @@ from qfluentwidgets import (
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.ai.web_tools import public_url
 from zzz_od.gui.widgets.chat_combo_box import ChatComboBox
+from zzz_od.gui.widgets.chat_glass_bar import ChatGlassBar
 from zzz_od.gui.widgets.chat_history import ChatHistory
 from zzz_od.gui.widgets.chat_markdown import ChatMarkdown
 from zzz_od.gui.widgets.chat_memory_dialog import ChatMemoryDialog
@@ -46,6 +47,7 @@ from zzz_od.gui.widgets.chat_settings_dialog import (
     ChatApiConnectionDialog,
     ChatSettingsDialog,
 )
+from zzz_od.gui.widgets.chat_task_plan import ChatTaskPlan
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_theme import (
     RemielleIconBadge,
@@ -194,7 +196,7 @@ class RemielleChatInterface(BaseInterface):
         self.activity_label.setMaximumHeight(42)
         self.activity_label.setTextFormat(Qt.TextFormat.PlainText)
         column_layout.addWidget(self.activity_label)
-        self.composer: QFrame = QFrame(self)
+        self.composer = ChatGlassBar(self)
         self.composer.setObjectName('chatComposer')
         compose = QVBoxLayout(self.composer)
         compose.setContentsMargins(14, 8, 10, 10)
@@ -202,7 +204,7 @@ class RemielleChatInterface(BaseInterface):
         self.input: ChatComposer = ChatComposer(self.composer)
         self.input.setPlaceholderText('给蕾米埃尔发消息')
         compose.addWidget(self.input)
-        actions = QHBoxLayout()
+        actions = self.composer_actions = QHBoxLayout()
         self.input_hint: CaptionLabel = CaptionLabel('等待你的选择', self.composer)
         actions.addWidget(self.input_hint)
         self.model_combo: ChatComboBox = ChatComboBox(self.composer)
@@ -333,7 +335,8 @@ class RemielleChatInterface(BaseInterface):
         approval.setContentsMargins(16, 12, 16, 12)
         approval.setSpacing(8)
         heading = QHBoxLayout()
-        heading.addWidget(RemielleIconBadge(FluentIcon.INFO, self.approval_card, 'gold'))
+        self.approval_icon = RemielleIconBadge(FluentIcon.INFO, self.approval_card, 'gold')
+        heading.addWidget(self.approval_icon)
         self.approval_title: BodyLabel = BodyLabel(self.approval_card)
         self.approval_title.setTextFormat(Qt.TextFormat.PlainText)
         self.approval_title.setWordWrap(True)
@@ -348,7 +351,12 @@ class RemielleChatInterface(BaseInterface):
         font.setPointSizeF(11.5)
         self.approval_details.setFont(font)
         approval.addWidget(self.approval_details)
-        buttons = QHBoxLayout()
+        self.plan_editor = ChatTaskPlan(self.approval_card)
+        if hasattr(self.controller, 'edit_task_plan'):
+            self.plan_editor.edited.connect(self.controller.edit_task_plan)
+        self.plan_editor.hide()
+        approval.addWidget(self.plan_editor)
+        buttons = self.approval_actions = QHBoxLayout()
         self.approve_button: PrimaryPushButton = PrimaryPushButton('确认执行', self.approval_card)
         apply_primary_skin(self.approve_button)
         self.reject_button: PushButton = PushButton('这次不执行', self.approval_card)
@@ -363,9 +371,9 @@ class RemielleChatInterface(BaseInterface):
         palette = skin_palette()
         self.setStyleSheet('#chat_interface { background: transparent; }')
         self.main.setStyleSheet('QFrame#chatMain { background: transparent; border: none; }')
-        self.composer.setStyleSheet('QFrame#chatComposer { '
-                                   f'background: {palette.panel_top}; '
-                                   f'border: 1px solid {palette.edge}; border-radius: 20px; }}')
+        self.composer.refresh_material()
+        if self.controller.pending_approval:
+            self._approval()
         self.send_button.update()
         self.stop_button.update()
         self.history_panel.apply_theme()
@@ -387,7 +395,8 @@ class RemielleChatInterface(BaseInterface):
         self.activity_label.setText(text)
         self.activity_label.setToolTip(text)
         error = getattr(self.controller, 'status_is_error', False) if is_error is None else is_error
-        self.activity_label.setVisible(bool(text) and (self.controller.busy or error))
+        planning = bool((self.controller.pending_approval or {}).get('plan'))
+        self.activity_label.setVisible(bool(text) and ((self.controller.busy and not planning) or error))
 
     def _show_error(self, text: str) -> None:
         self._activity(text, is_error=True)
@@ -494,12 +503,29 @@ class RemielleChatInterface(BaseInterface):
         pending = self.controller.pending_approval
         changed = self.approval_card.isHidden() and bool(pending)
         self.approval_card.setVisible(bool(pending))
+        plan = pending.get('plan') if pending else None
+        self.plan_editor.setVisible(bool(plan))
+        if plan:
+            self.activity_label.hide()
+        self.approval_details.setVisible(not plan)
+        self.approval_icon.setVisible(not plan)
+        # 清单可能超过一屏，确认与取消始终留在底部操作栏。
+        if bool(plan) != (self.approve_button.parentWidget() is self.composer):
+            actions = self.composer_actions if plan else self.approval_actions
+            for button in (self.reject_button, self.approve_button):
+                actions.addWidget(button)
+                button.show()
         if pending:
-            self.approval_title.setText(pending['title'])
-            if self.approval_details.toPlainText() != pending['details']:
-                self.approval_details.setPlainText(pending['details'])
+            if plan:
+                self.approval_title.setText(f"本次任务  ·  {plan['account_name']}")
+                self.plan_editor.sync(pending['id'], plan, pending.get('warning', ''))
+            else:
+                self.approval_title.setText(pending['title'])
+                if self.approval_details.toPlainText() != pending['details']:
+                    self.approval_details.setPlainText(pending['details'])
+            self.reject_button.setText('取消' if plan else '这次不执行')
             self.approve_button.setText(pending.get('confirm_text', '确认执行'))
-            self.approve_button.setEnabled(True)
+            self.approve_button.setEnabled(not plan or plan['can_start'])
             self.reject_button.setEnabled(True)
         self._composer_visibility()
         if changed:
@@ -542,7 +568,10 @@ class RemielleChatInterface(BaseInterface):
         for control in (self.input, self.model_combo, self.intensity_combo, self.web_search_switch):
             control.setVisible(not pending)
         self.send_button.setVisible(not pending and not self.controller.busy)
-        self.composer.setVisible(not pending or self.controller.busy)
+        plan = (self.controller.pending_approval or {}).get('plan')
+        self.stop_button.setVisible(self.controller.busy and not plan)
+        self.composer.setVisible(not pending or self.controller.busy or bool(plan))
+        self.input_hint.setText(plan['source'] if plan else '等待你的选择')
         self.input_hint.setVisible(pending)
         self._sync_receipt_button()
         self._update_send()

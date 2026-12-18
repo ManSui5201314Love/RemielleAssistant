@@ -451,3 +451,66 @@ def test_window_loss_cannot_interrupt_remaining_tasks_or_failure_summary(executi
     assert failures['failed_apps'] == [
         {'app_id': 'child_0', 'app_name': '任务0', 'status': '子任务丢失游戏窗口'},
     ]
+
+
+def test_once_selection_uses_edited_order_and_isolates_account_and_config(execution):
+    from one_dragon.base.operation.application.application_selection import (
+        ApplicationSelection,
+    )
+
+    host = execution({1: [True, True, True], 2: [True, True, True]})
+    run_ctx = host.runtime
+    host.ctx.one_dragon_config.set_temp_instance_indices = MagicMock()
+    host.configs[1].app_list[2].enabled = False
+    custom = object()
+    ordinary = object()
+    run_ctx._application_factory_map['child_2'].get_config = lambda *_: ordinary
+    used = []
+    original = host.children[1, 2].execute.side_effect
+
+    def check_config():
+        used.append(run_ctx.get_config('child_2', 1, 'one_dragon'))
+        return original()
+
+    host.children[1, 2].execute.side_effect = check_config
+    selection = ApplicationSelection(1, ('child_2', 'child_0'), (('child_2', custom),))
+    future = run_ctx.submit_selection(selection, expected_stop_generation=run_ctx.stop_generation)
+    result = future.result(timeout=5)
+    assert result.outcome == 'completed'
+    assert [row.app_id for row in result.task_results] == ['child_2', 'child_0']
+    assert host.called == [(1, 2), (1, 0)] and used == [custom]
+    assert run_ctx.get_config('child_2', 1, 'one_dragon') is ordinary
+    assert [r.enabled for r in host.configs[1].app_list] == [True, True, False]
+    assert host.ctx.one_dragon_config.set_temp_instance_indices.call_args.args == (None,)
+    assert run(host) == RunFinishReason.COMPLETED
+    assert host.called[2:] == [(1, 0), (1, 1), (2, 0), (2, 1), (2, 2)]
+
+
+def test_once_selection_rejects_other_accounts_and_wrong_stop_generation(execution):
+    from one_dragon.base.operation.application.application_selection import (
+        ApplicationSelection,
+    )
+
+    host = execution({1: [True], 2: [True]})
+    rc = host.runtime
+    assert rc.submit_selection(ApplicationSelection(2, ('child_0',)), expected_stop_generation=rc.stop_generation) is None
+    assert rc.submit_selection(ApplicationSelection(1, ('child_0',)), expected_stop_generation=rc.stop_generation + 1) is None
+    for ids in [(), ('one_dragon',), ('child_0', 'child_0'), ('group_daily',)]:
+        with pytest.raises(ValueError):
+            ApplicationSelection(1, ids)
+    assert not host.called and not rc.is_busy
+
+
+def test_confirmed_skip_is_not_reactivated_if_settings_change_while_running(execution):
+    from one_dragon.base.operation.application.application_selection import (
+        ApplicationSelection,
+    )
+
+    host = execution({1: [True, True, True]})
+    host.ctx.one_dragon_config.set_temp_instance_indices = MagicMock()
+    selection = ApplicationSelection(1, ('child_2', 'child_0', 'child_1'),
+                                     skipped=(('child_0', '缺少计划'), ('child_1', '本周期已完成')))
+    result = host.runtime.submit_selection(selection, expected_stop_generation=host.runtime.stop_generation).result(timeout=5)
+    assert host.called == [(1, 2)]
+    assert [row.state for row in result.task_results] == ['succeeded', 'skipped', 'skipped']
+    assert result.outcome == 'partial'

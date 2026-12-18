@@ -42,7 +42,7 @@ class ChatSettingsDialog(QDialog):
         self.auto_approve_switch.setOffText('已关闭')
         row.addWidget(self.auto_approve_switch)
         layout.addLayout(row)
-        scope = CaptionLabel('开启后，蕾米埃尔可直接启动任务、暂停或停止运行、增删定时计划。向你提问时，仍需要你亲自回答。', self)
+        scope = CaptionLabel('开启后，可直接控制运行、重试单项或修改定时计划。任务清单仍由你点开始，提问仍需你回答。', self)
         scope.setWordWrap(True)
         layout.addWidget(scope)
         self.status: CaptionLabel = CaptionLabel(self)

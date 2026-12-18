@@ -3,6 +3,10 @@ from typing import ClassVar
 from one_dragon.base.operation.application.application_group_config import (
     ApplicationGroupConfig,
 )
+from one_dragon.base.operation.application.application_selection import (
+    active_selection,
+    group_for_run,
+)
 from one_dragon.base.operation.application_base import Application
 from one_dragon.base.operation.one_dragon_context import OneDragonContext
 from one_dragon.base.operation.operation import Operation
@@ -47,10 +51,7 @@ class GroupApplication(Application):
         """
         找出需要运行的app
         """
-        self._group_config = self.ctx.app_group_manager.get_group_config(
-            instance_idx=self.ctx.current_instance_idx,
-            group_id=self._group_id,
-        )
+        self._group_config = group_for_run(self.ctx, self.ctx.current_instance_idx, self._group_id)
         if self._group_config is None:
             return self.round_fail(status=f"未找到应用组 {self._group_id}")
 
@@ -85,6 +86,13 @@ class GroupApplication(Application):
         try:
             if self.ctx.run_context.is_app_registered(config_item.app_id):
                 app_name = self.ctx.run_context.get_application_name(config_item.app_id)
+            selection = active_selection(self.ctx)
+            if selection is not None and (reason := dict(selection.skipped).get(config_item.app_id)):
+                # 用户明确接受跳过的任务，运行期间即使补齐配置或跨过刷新点也不能自行启用。
+                if reason != '本周期已完成':
+                    self._skipped_apps.append({'app_id': config_item.app_id, 'app_name': app_name, 'status': reason})
+                self.ctx.run_context.record_task_result(config_item.app_id, 'skipped', reason, self._group_id)
+                return self.round_success(status=GroupApplication.STATUS_NEXT)
             run_record = self.ctx.run_context.get_run_record(config_item.app_id, self.ctx.current_instance_idx)
             if run_record is not None:
                 run_record.check_and_update_status()

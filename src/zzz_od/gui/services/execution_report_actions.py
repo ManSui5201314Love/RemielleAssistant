@@ -28,6 +28,8 @@ def _check(ctx: Any, task: Any) -> ReportTaskAction:
     app, idx, group = task.get('app_id'), task.get('instance_idx'), task.get('group_id')
     if not isinstance(app, str) or not app.strip() or type(idx) is not int or not isinstance(group, str) or not group.strip():
         return ReportTaskAction(False, '任务记录缺少有效的应用、账号或应用组')
+    if task.get('temporary_config'):
+        return ReportTaskAction(False, '这项使用了临时配置，请在聊天里重新安排，避免改用常用计划')
     if app == 'one_dragon':
         return ReportTaskAction(False, '请逐项重试，不能从报告重新运行整组任务')
     if not ctx.ready_for_application:

@@ -14,6 +14,7 @@ from zzz_od.application.charge_plan.charge_plan_config import (
     RestoreChargeEnum,
 )
 from zzz_od.application.charge_plan.charge_plan_run_record import ChargePlanRunRecord
+from zzz_od.application.charge_plan.one_time_charge import OneTimeCharge
 from zzz_od.application.zzz_application import ZApplication
 from zzz_od.context.zzz_context import ZContext
 from zzz_od.operation.back_to_normal_world import BackToNormalWorld
@@ -374,6 +375,10 @@ class ChargePlanApp(ZApplication):
     def back_to_world(self) -> OperationRoundResult:
         op = BackToNormalWorld(self.ctx)
         op_result = op.execute()
+        if isinstance(self.config, OneTimeCharge) and op_result.success:
+            completed, progress = self.config.progress()
+            status = f'{progress}，剩余电量 {self.battery_charge}'
+            return self.round_success(status) if completed else self.round_fail(status)
         return self.round_by_op_result(op_result, status=f'剩余电量 {self.battery_charge}')
 
 

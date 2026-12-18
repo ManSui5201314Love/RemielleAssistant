@@ -5,6 +5,7 @@ from typing import Any
 
 TOOL_TITLES: dict[str, str] = {
     'get_account_state': '查看账号状态', 'get_run_result': '核对运行结果',
+    'get_task_options': '核对日常与副本', 'draft_task_plan': '整理本次清单',
     'list_tasks': '查找可用任务', 'list_schedules': '查看定时计划',
     'get_task_followup': '核对任务进度与原因', 'open_task_settings': '打开任务配置', 'retry_task_item': '重试单项任务',
     'get_execution_history': '查看执行记录', 'start_task': '启动任务',
@@ -56,6 +57,8 @@ def _result_summary(result: dict[str, Any], name: str) -> tuple[str, str]:
         return 'complete', '图示已展示；点选只切换讲解，不执行任务'
     if name == 'render_ui':
         return 'complete', '交互内容已展示；本地切换与计算不会执行游戏操作'
+    if name == 'get_task_options' and result.get('ok'):
+        return 'complete', f"可选 {len(result['tasks'])} 项，匹配 {len(result['missions'])} 个副本"
     if name in {'list_tasks', 'list_schedules', 'get_execution_history'} and isinstance(result.get('items'), list):
         total = result.get('total', len(result['items']))
         return 'complete', f'已读取 {len(result["items"])} / {total} 条本地记录'[:500]

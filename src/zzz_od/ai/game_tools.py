@@ -26,6 +26,9 @@ from one_dragon.utils.log_utils import log
 from zzz_od.ai.task_receipt import MAX_ROWS, PHASES, TASK_STATES, safe_reason
 
 if TYPE_CHECKING:
+    from one_dragon.base.operation.application.application_selection import (
+        ApplicationSelection,
+    )
     from zzz_od.context.zzz_context import ZContext
 
 
@@ -34,6 +37,8 @@ class ScheduleHost(Protocol):
 
     service: Any
     error_message: str
+
+    def submit_plan(self, selection: ApplicationSelection, generation: int) -> Future[ApplicationRunResult]: ...
 
     def upsert(self, task: ScheduleTask) -> bool: ...
 
@@ -51,6 +56,13 @@ def _definition(name: str, description: str, properties: dict[str, Any],
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     _definition('get_account_state', '询问今天当前账号该做什么时优先选 daily，一次读取已启用日常的配置缺项、定时计划、最近执行记录与米游社便笺。运行概况选 summary/runtime，本地估算电量选 energy；不传 section 保留本地完整快照。详细查询使用分页工具。', {
         'section': {'type': 'string', 'enum': ['all', 'summary', 'runtime', 'energy', 'daily']}}, []),
+    _definition('get_task_options', '查询当前账号可加入清单的任务、日常偏好与副本。query 可用材料名如丁尼，返回真实 mission_id 所对应的 id。',
+                {'query': {'type': 'string'}}, []),
+    _definition('draft_task_plan', '生成可编辑的一次性清单，必须等用户按开始。日常默认不传参数，明确指定的任务按顺序传 app_ids。刷本须包含 charge_plan，使用查询得到的 mission_id，次数和用完电量二选一。', {
+        'app_ids': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 1, 'maxItems': 60, 'uniqueItems': True},
+        'mission_id': {'type': 'string'}, 'times': {'type': 'integer', 'minimum': 1, 'maximum': 99},
+        'until_empty': {'type': 'boolean'},
+    }, []),
     _definition('get_task_followup', '核对任务进度、未完成原因和当前处理办法。默认查本会话最近回执，可指定本会话 request_id。仅当用户明确问本机上次运行时用 latest_run。', {
         'request_id': {'type': 'string'}, 'source': {'type': 'string', 'enum': ['conversation', 'latest_run']}}, []),
     _definition('open_task_settings', '按用户要求打开某一项当前缺少的配置，不修改配置。只传本轮 get_task_followup 返回的 target_id。',
@@ -58,7 +70,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     _definition('retry_task_item', '用户明确要求补跑单项时使用。只传本轮 get_task_followup 返回的 target_id。按现有授权设置执行。',
                 {'target_id': {'type': 'string'}}, ['target_id']),
     _definition('get_run_result', '查询此前 start_task 返回的 request_id 的真实结果；accepted 不等于 completed。', {'request_id': {'type': 'string'}}, ['request_id']),
-    _definition('start_task', '为当前账号启动 app_id 对应的任务；one_dragon 表示整套每日流程。按用户的工具授权设置执行，程序互斥忙碌时不会插队。', {'app_id': {'type': 'string'}}, ['app_id']),
+    _definition('start_task', '启动单项任务。安排日常、刷本或多项任务请使用 draft_task_plan。', {'app_id': {'type': 'string'}}, ['app_id']),
     _definition('control_task', '暂停、继续或停止指定 run_id 的当前账号任务。先读取最新运行身份。按用户的工具授权设置执行，不能控制过期或其他账号的运行。', {
         'run_id': {'type': 'string'}, 'action': {'type': 'string', 'enum': ['pause', 'resume', 'stop']}}, ['run_id', 'action']),
     _definition('save_schedule', '创建或编辑当前账号的计划（编辑需带已有 id）。时间是电脑本地时间，应用需保持运行。按用户的工具授权设置执行。', {
@@ -85,7 +97,7 @@ TOOL_DEFINITIONS.extend([
         'state': {'type': 'string', 'enum': ['running', 'completed', 'failed', 'stopped', 'not_started', 'interrupted']},
         **_PAGING}, []),
 ])
-READ_TOOL_NAMES: frozenset[str] = frozenset({'get_account_state', 'get_task_followup', 'get_run_result', 'list_tasks', 'list_schedules', 'get_execution_history'})
+READ_TOOL_NAMES: frozenset[str] = frozenset({'get_account_state', 'get_task_options', 'get_task_followup', 'get_run_result', 'list_tasks', 'list_schedules', 'get_execution_history'})
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,7 +165,12 @@ class GameTools:
                 raise ValueError(f'{key} 必须是开关值')
             if kind == 'integer' and (type(value) is not int or not field['minimum'] <= value <= field['maximum']):
                 raise ValueError(f'{key} 必须是 {field["minimum"]} 至 {field["maximum"]} 的整数')
-            if kind == 'array' and (not isinstance(value, list) or len(value) > 7 or any(type(day) is not int or day < 1 or day > 7 for day in value)):
+            if kind == 'array' and key == 'app_ids':
+                if (not isinstance(value, list) or not field['minItems'] <= len(value) <= field['maxItems']
+                        or any(not isinstance(item, str) or not 1 <= len(item) <= 100 for item in value)
+                        or len(set(value)) != len(value)):
+                    raise ValueError('清单须包含 1 至 60 个不重复的任务编号')
+            elif kind == 'array' and (not isinstance(value, list) or len(value) > 7 or any(type(day) is not int or day < 1 or day > 7 for day in value)):
                 raise ValueError('星期必须是 1 到 7 的整数列表')
             if 'enum' in field and value not in field['enum']:
                 raise ValueError(f'{key} 不是允许的选项')

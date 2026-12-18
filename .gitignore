@@ -1,4 +1,6 @@
 # 开发过程产生的临时文件
+/src/remielle_core/*.pyd
+/src/remielle_core/*.so
 build/
 dist/
 zzz-od-test/

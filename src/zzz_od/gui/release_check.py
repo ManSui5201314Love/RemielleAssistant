@@ -20,6 +20,7 @@ def check_release_ui(output: Path) -> dict:
     from one_dragon.envs.update_service import UpdateService
     from one_dragon_qt.overlay.overlay_manager import OverlayManager
     from one_dragon_qt.widgets.install_card.code_install_card import CodeInstallCard
+    from remielle_core.vision import self_check
     from zzz_od.ai.provider import DeepSeekProvider
     from zzz_od.ai.storage import ConversationStore, SecretStore
     from zzz_od.branding import APP_VERSION
@@ -260,7 +261,7 @@ def check_release_ui(output: Path) -> dict:
             launcher_query.assert_not_called()
             product_query.assert_not_called()
             model_query.assert_not_called()
-            result = {'success': True, 'version': APP_VERSION,
+            result = {'success': True, 'version': APP_VERSION, 'remielle_core': self_check(),
                       'factory_count': len(ctx.factory_manager.plugin_infos),
                       'default_task_count': len(ctx.run_context.default_group_apps),
                       'factory_scan_failures': len(ctx.factory_manager.scan_failures),

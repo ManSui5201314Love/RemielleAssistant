@@ -3,6 +3,7 @@ from typing import ClassVar
 from one_dragon.base.config.one_dragon_config import InstanceRun, OneDragonInstance
 from one_dragon.base.controller.controller_base import ControllerBase
 from one_dragon.base.operation.application import application_const
+from one_dragon.base.operation.application.application_selection import active_selection
 from one_dragon.base.operation.application.group_application import GroupApplication
 from one_dragon.base.operation.application_base import Application
 from one_dragon.base.operation.one_dragon_context import OneDragonContext
@@ -51,7 +52,13 @@ class OneDragonApp(Application):
         self._failed_instance_results.clear()
         self._skipped_instance_results.clear()
         current_instance = self.ctx.one_dragon_config.current_active_instance
-        if self.ctx.one_dragon_config.instance_run == InstanceRun.ALL.value.value:
+        selection = active_selection(self.ctx)
+        if selection is not None:
+            if current_instance is None or current_instance.idx != selection.account:
+                raise ValueError('账号已经切换，停止本次清单')
+            self._instance_list = [current_instance]
+            self._instance_start_idx = 0
+        elif self.ctx.one_dragon_config.instance_run == InstanceRun.ALL.value.value:
             self._instance_list = self.ctx.one_dragon_config.instance_list_in_od
 
             if not self._instance_list:

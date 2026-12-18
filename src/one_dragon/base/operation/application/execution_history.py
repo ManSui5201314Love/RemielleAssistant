@@ -209,7 +209,8 @@ class ExecutionHistory:
             raise ValueError('不能修改其他写入者的执行报告')
         return copy.deepcopy(report)
 
-    def task(self, report_id: str, app_id: str, instance_idx: int, group_id: str, state: str, status: str) -> None:
+    def task(self, report_id: str, app_id: str, instance_idx: int, group_id: str, state: str, status: str,
+             temporary_config: bool = False) -> None:
         """更新本轮任务结果，暂时写入失败时保留待保存副本。"""
         with self._lock:
             report = self._owned_report(report_id)
@@ -218,6 +219,8 @@ class ExecutionHistory:
             if entry is None:
                 entry = {'app_id': app_id, 'instance_idx': instance_idx, 'group_id': group_id, 'started_at': _now()}
                 report['tasks'].append(entry)
+            if temporary_config:
+                entry['temporary_config'] = True
             entry.update(state=state, status=status, updated_at=_now())
             self._validate([report])
             self._remember(report)

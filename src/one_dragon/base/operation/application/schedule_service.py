@@ -37,6 +37,7 @@ class ScheduleService:
         self._pending: deque[_PendingTask] = deque()
         self._running: tuple[_PendingTask, Future[Any]] | None = None
         self._stopped: bool = False
+        self._one_time: Future[ApplicationRunResult] | None = None
         self._recovered: bool = False
 
     @staticmethod
@@ -171,7 +172,24 @@ class ScheduleService:
 
     def _busy(self) -> bool:
         """Future 与应用上下文均已空闲时才允许交出运行请求。"""
-        return self._running is not None or self._is_busy()
+        if self._one_time is not None and self._one_time.done():
+            self._one_time = None
+        return self._running is not None or self._one_time is not None or self._is_busy()
+
+    def run_selection(self, launch: Callable[[], Future[ApplicationRunResult] | None]) -> Future[ApplicationRunResult]:
+        """已确认清单只尝试一次，不插队、不持久化、不在稍后自动重放。"""
+        if self._stopped:
+            raise ValueError('调度器正在关闭，本次没有启动')
+        self._recover_previous_process()
+        self._collect_result()
+        self._reconcile_pending()
+        if self._pending or self._busy():
+            raise ValueError('已有任务在运行或排队，等它结束后再点开始')
+        future = launch()
+        if future is None:
+            raise ValueError('运行条件已改变，本次没有启动，请重新检查')
+        self._one_time = future
+        return future
 
     def _claim(self, task: ScheduleTask, at: datetime | None) -> bool:
         """先持久化触发记录，再加入等待队列，失败时不启动。"""

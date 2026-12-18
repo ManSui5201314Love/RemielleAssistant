@@ -28,3 +28,17 @@ def increase_contrast() -> bool:
     settings.size = ctypes.sizeof(settings)
     ok = ctypes.windll.user32.SystemParametersInfoW(0x0042, settings.size, ctypes.byref(settings), 0)
     return bool(ok) and bool(settings.flags & 1)
+
+
+def reduce_transparency() -> bool:
+    """遵循 Windows 个性化中的透明效果开关。"""
+    if sys.platform != 'win32':
+        return False
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize') as key:
+            return winreg.QueryValueEx(key, 'EnableTransparency')[0] == 0
+    except OSError:
+        return False

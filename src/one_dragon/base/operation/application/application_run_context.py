@@ -8,6 +8,10 @@ from enum import StrEnum
 from threading import Event, Lock, RLock, get_ident
 from typing import TYPE_CHECKING, TypeVar
 
+from one_dragon.base.operation.application.application_const import (
+    DEFAULT_GROUP_ID,
+    ONE_DRAGON_APP_ID,
+)
 from one_dragon.base.operation.application.application_preparation import (
     ApplicationIssue,
 )
@@ -22,6 +26,13 @@ from one_dragon.base.operation.application.application_run_state import (
 )
 from one_dragon.base.operation.application.application_run_state import (
     RunFinishReason as RunFinishReason,
+)
+from one_dragon.base.operation.application.application_selection import (
+    ApplicationSelection,
+    active_selection,
+    group_for_run,
+    selected_config,
+    selection_scope,
 )
 from one_dragon.base.operation.context_event_bus import ContextEventBus
 from one_dragon.base.operation.notify_pool import NotifyPool
@@ -134,7 +145,7 @@ class ApplicationRunContext:
 
     def get_group_issues(self, instance_idx: int, group_id: str) -> list[ApplicationIssue]:
         """只读检查所有启用任务，不用旧完成状态过滤，也不重置记录。"""
-        config = self.ctx.app_group_manager.get_group_config(instance_idx=instance_idx, group_id=group_id)
+        config = group_for_run(self.ctx, instance_idx, group_id)
         if config is None:
             raise ValueError(f'未找到应用组 {group_id}')
         issues: list[ApplicationIssue] = []
@@ -168,7 +179,10 @@ class ApplicationRunContext:
                 entry = {'app_id': app_id, 'instance_idx': idx, 'group_id': group}
                 self.task_results.append(entry)
             entry.update(state=state, status=status)
-        self._write_history('task', app_id, idx, group, state, status)
+        if selected_config(self.ctx, app_id, idx, group) is not None:
+            self._write_history('task', app_id, idx, group, state, status, True)
+        else:
+            self._write_history('task', app_id, idx, group, state, status)
 
     def _write_history(self, action: str, *args: object) -> None:
         """审计写入故障不覆盖业务结果；原文件保留并在日志和页面中提示。"""
@@ -352,6 +366,9 @@ class ApplicationRunContext:
         if app_id not in self._application_factory_map:
             raise Exception(f"应用未注册 {app_id}")
 
+        temporary = selected_config(self.ctx, app_id, instance_idx, group_id)
+        if temporary is not None:
+            return temporary
         factory = self._application_factory_map[app_id]
         return factory.get_config(instance_idx, group_id)
 
@@ -848,6 +865,9 @@ class ApplicationRunContext:
             self.last_application_result = OperationResult(False, f'应用未注册：{app_id}')
             return RunFinishReason.NOT_STARTED
         if self.ctx.current_instance_idx != instance_idx:
+            if active_selection(self.ctx) is not None:
+                self.last_application_result = OperationResult(False, '账号已经切换，本次清单未启动')
+                return RunFinishReason.NOT_STARTED
             self.ctx.switch_instance(instance_idx)
         if single_instance:
             self.ctx.one_dragon_config.set_temp_instance_indices([instance_idx])
@@ -933,6 +953,24 @@ class ApplicationRunContext:
                 app_id, instance_idx, group_id, init_timeout, single_instance, prepare
             ),
             expected_stop_generation,
+        )
+
+    def submit_selection(
+        self, selection: ApplicationSelection, *, expected_stop_generation: int,
+    ) -> Future[ApplicationRunResult] | None:
+        """同一次确认只占用一次运行权、一个账号和一份逐项报告。"""
+        if (selection.account != self.ctx.current_instance_idx or not self.ctx.ready_for_application
+                or not self.is_app_registered(ONE_DRAGON_APP_ID)
+                or not set(selection.app_ids).issubset(self.default_group_apps)):
+            return None
+
+        def execute(account: int) -> RunFinishReason:
+            with selection_scope(self.ctx, selection):
+                return self._execute_claimed_application(ONE_DRAGON_APP_ID, account, DEFAULT_GROUP_ID, 60, True)
+
+        return self._submit_execution(
+            ONE_DRAGON_APP_ID, selection.account, DEFAULT_GROUP_ID,
+            lambda: self._run_claimed_execution(execute, single_instance=True), expected_stop_generation,
         )
 
     def submit_operation(

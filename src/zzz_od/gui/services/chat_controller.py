@@ -36,6 +36,7 @@ from zzz_od.ai.memory_tools import (
 from zzz_od.ai.persona import system_prompt
 from zzz_od.ai.provider import Cancelled, DeepSeekProvider, ProviderError
 from zzz_od.ai.storage import ChatSettings, ConversationStore, SecretStore
+from zzz_od.ai.task_plan import remember_daily, simple_daily
 from zzz_od.ai.task_receipt import make_receipt, receipt_text, valid_receipt
 from zzz_od.ai.tool_activity import TOOL_TITLES, result_summary, validate_steps
 from zzz_od.ai.web_tools import (
@@ -50,6 +51,7 @@ from zzz_od.gui.services.chat_task_actions import (
     TaskTargets,
     conversation_receipt,
 )
+from zzz_od.gui.services.chat_task_plan import ChatTaskPlanner
 from zzz_od.gui.services.chat_task_tracker import ChatTaskTracker
 from zzz_od.gui.services.miyoushe_controller import MiyousheController
 from zzz_od.miyoushe.record_models import dashboard_for_model
@@ -90,6 +92,8 @@ class Turn:
     task_targets: TaskTargets = field(default_factory=dict)
     retry_requested: bool = False
     local_action: bool = False
+    user_text: str = ''
+    plan_requested: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +160,7 @@ class ChatController(QObject):
         self.memory_store: MemoryStore = MemoryStore(self.root / 'ai' / 'memory')
         self.tools: GameTools = GameTools(ctx, schedules)
         self.task_actions = ChatTaskActions(self.tools)
+        self.task_planner = ChatTaskPlanner(self.tools, self.memory_store)
         self.task_tracker: ChatTaskTracker = ChatTaskTracker(self.tools, self.store, self)
         self.task_tracker.updated.connect(self._receipt_updated)
         self.task_tracker.save_failed.connect(self._receipt_save_failed)
@@ -314,10 +319,13 @@ class ChatController(QObject):
                 'component_id': pending[2].component['component_id']}
 
     @property
-    def pending_approval(self) -> dict[str, str] | None:
+    def pending_approval(self) -> dict[str, Any] | None:
         if self._pending is None or not isinstance(self._pending[2], ToolRequest):
             return None
         request_id, _, request, _ = self._pending
+        if request.name == 'draft_task_plan':
+            return {'id': request_id, 'title': request.title, 'details': request.details,
+                    **self.task_planner.preview(request)}
         confirm = '跳过缺项并运行' if request.start_check and request.start_check.skipped else '确认执行'
         return {'id': request_id, 'title': request.title, 'details': request.details, 'confirm_text': confirm}
 
@@ -492,10 +500,14 @@ class ChatController(QObject):
             user_index, history = self.store.begin(self._account, self.current_conversation_id, text.strip())
             try:
                 memories = self.memory_store.start_turn(self._account)
-                prompt += memory_context(memories, self.memory_store.retrieve(self._account, text.strip()))
                 if memories['enabled']:
                     memory_tools = MemoryTools(self.memory_store, self._account, self.current_conversation_id,
                                                user_index, text.strip(), memories['revision'])
+                    if remember_daily(memory_tools, text.strip()):
+                        memories = self.memory_store.snapshot(self._account)
+                        prompt += '\n本轮用户定义的日常安排已保存在当前账号，勿重复保存或直接执行。'
+                        self.memory_changed.emit()
+                prompt += memory_context(memories, self.memory_store.retrieve(self._account, text.strip()))
             except (ValueError, OSError):
                 memory_warning = '长期记忆暂不可用，原文件已保留；本轮按当前对话继续。'
                 prompt += '\n' + memory_warning + '不可声称已保存或检索长期记忆。'
@@ -504,7 +516,8 @@ class ChatController(QObject):
             self._fail(str(error))
             return False
         turn = Turn(uuid4().hex, self._account, self.current_conversation_id, user_index,
-                    auto_approve=self.config.auto_approve, memory_tools=memory_tools, save_warning=memory_warning)
+                    auto_approve=self.config.auto_approve, memory_tools=memory_tools, save_warning=memory_warning,
+                    user_text=text.strip())
         self._turn = turn
         self.status_text = '蕾米埃尔正在想一想…'
         self.status_is_error = False
@@ -760,7 +773,9 @@ class ChatController(QObject):
             if invocation.name in READ_TOOL_NAMES:
                 self.status_text = '正在查看当前账号的本地记录…'
                 self.activity.emit(self.status_text)
-                if invocation.name == 'get_task_followup':
+                if invocation.name == 'get_task_options':
+                    result = self.task_planner.options(turn.account, invocation.arguments)
+                elif invocation.name == 'get_task_followup':
                     self.task_tracker.poll()
                     result = self.task_actions.query(self.messages, turn.account, invocation.arguments, turn.task_targets)
                 else:
@@ -779,11 +794,25 @@ class ChatController(QObject):
                 self.activity.emit(self.status_text)
                 self.question_requested.emit(self.pending_question)
                 return
-            if turn.retry_requested and invocation.name in {'retry_task_item', 'start_task'}:
+            if turn.plan_requested and invocation.name in {'draft_task_plan', 'start_task', 'retry_task_item', 'save_schedule'}:
+                raise ValueError('本轮已经处理任务清单，不能重复执行或改用其他方式提交')
+            if turn.retry_requested and invocation.name in {'retry_task_item', 'start_task', 'draft_task_plan'}:
                 raise ValueError('本轮已处理单项重试，不能再提交任务。请告知用户上次操作的结果')
             if invocation.name == 'retry_task_item':
                 turn.retry_requested = True
-            if invocation.name in TASK_ACTIONS:
+            # 兼容旧模型的启动工具。支持清单的 PC 调度宿主统一走本人确认。
+            can_plan = callable(getattr(self.tools.schedules, 'submit_plan', None))
+            if invocation.name == 'draft_task_plan' or (invocation.name == 'start_task' and can_plan):
+                turn.plan_requested = True
+                if not can_plan:
+                    raise ValueError('当前宿主不支持一次性清单')
+                arguments = invocation.arguments
+                if invocation.name == 'start_task':
+                    self.tools.validate(invocation.name, arguments)
+                    key = arguments['app_id']
+                    arguments = {} if key == 'one_dragon' or simple_daily(turn.user_text) else {'app_ids': [key]}
+                request = self.task_planner.prepare(turn.account, turn.user_text, arguments)
+            elif invocation.name in TASK_ACTIONS:
                 request = self.task_actions.from_tool(turn.account, invocation.name, invocation.arguments, turn.task_targets)
             else:
                 request = self.tools.prepare(invocation.name, invocation.arguments, turn.account)
@@ -829,12 +858,28 @@ class ChatController(QObject):
 
     def _request_approval(self, invocation: Invocation, request: ToolRequest) -> None:
         self._pending = (uuid4().hex, invocation, request, time.monotonic() + 300)
-        if invocation.turn.auto_approve:
+        if invocation.turn.auto_approve and request.name != 'draft_task_plan':
             self._resolve_approval(self._pending[0], True, automatic=True)
             return
         self.status_text = '操作已准备好，等你确认。'
         self.activity.emit(self.status_text)
         self.approval_requested.emit(self.pending_approval)
+
+    def edit_task_plan(self, request_id: str, revision: int, action: str, value: object) -> bool:
+        """主窗口和桌宠共享版本。旧按钮、旧账号、超时后的编辑一律无效。"""
+        if not self._pending or self._pending[0] != request_id:
+            return False
+        _, invocation, request, deadline = self._pending
+        if (not isinstance(request, ToolRequest) or request.name != 'draft_task_plan'
+                or time.monotonic() >= deadline or not self._active(invocation.turn)):
+            return False
+        try:
+            changed = self.task_planner.edit(request, revision, action, value)
+        except (ValueError, OSError) as error:
+            self._fail(str(error))
+            changed = False
+        self.approval_requested.emit(self.pending_approval)
+        return changed
 
     def approve(self, request_id: str, accepted: bool) -> None:
         """明确确认具体操作；旧卡、双击和取消后的确认均不产生副作用。"""
@@ -845,6 +890,21 @@ class ChatController(QObject):
         if self._pending is None or self._pending[0] != request_id or not isinstance(self._pending[2], ToolRequest):
             return
         _, invocation, request, deadline = self._pending
+        is_plan = request.name == 'draft_task_plan'
+        accepted = accepted is True and not (automatic and is_plan)
+        if (is_plan and accepted and not invocation.result.done() and self._active(invocation.turn)
+                and time.monotonic() < deadline):
+            try:
+                warning = self.task_planner.recheck(request)
+            except (ValueError, OSError) as error:
+                warning = str(error)
+            if warning:
+                self._pending = (uuid4().hex, invocation, request, deadline)
+                request.guard.warning = warning
+                self.status_text = warning
+                self.activity.emit(warning)
+                self.approval_requested.emit(self.pending_approval)
+                return
         self._pending = None
         self.approval_requested.emit(None)
         if invocation.result.done():
@@ -855,8 +915,12 @@ class ChatController(QObject):
             self.status_text = f'{"自动同意，正在" if automatic else "正在"}执行：{request.title}'
             self.activity.emit(self.status_text)
             try:
-                result = (self.task_actions.execute(request) if request.name in TASK_ACTIONS
-                          else self.tools.execute(request))
+                if is_plan:
+                    result = self.task_planner.execute(request)
+                elif request.name in TASK_ACTIONS:
+                    result = self.task_actions.execute(request)
+                else:
+                    result = self.tools.execute(request)
             except ValueError as error:
                 result = {'ok': False, 'state': 'not_applied', 'error': str(error)}
             except Exception as error:
@@ -866,7 +930,7 @@ class ChatController(QObject):
                 result = {**result, 'approval': 'automatic'}
         try:
             account, conversation_id = invocation.turn.account, invocation.turn.conversation_id
-            if (request.name in {'start_task', 'retry_task_item'} and result.get('state') == 'accepted' and result.get('request_id')
+            if (request.name in {'start_task', 'retry_task_item', 'draft_task_plan'} and result.get('state') == 'accepted' and result.get('request_id')
                     and self.tools.run_future(result['request_id'], account) is not None):
                 receipt = make_receipt(result['request_id'], request.title.removeprefix('启动 '), automatic, result)
                 text = receipt_text(receipt)
@@ -877,6 +941,10 @@ class ChatController(QObject):
                     self.tool_steps_changed.emit()
                 elif self._active(invocation.turn):
                     self.reload()
+            elif is_plan:
+                description = ('清单已取消，没有启动任务。' if result.get('state') == 'declined' else
+                               result.get('error') or '清单未启动。')
+                self.store.append(account, conversation_id, 'system', f'{description}\n{request.details}')
             elif not invocation.turn.local_action:
                 self.store.append(account, conversation_id, 'system',
                                   f'{"自动同意 · " if automatic else ""}{request.title}\n{request.details}\n结果：{self.tools.describe_result(result)}')
