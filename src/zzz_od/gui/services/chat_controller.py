@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from threading import Event, Thread
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from PySide6.QtCore import QCoreApplication, QObject, Qt, QThread, QTimer, Signal, Slot
@@ -51,7 +51,7 @@ from zzz_od.gui.services.chat_task_actions import (
     TaskTargets,
     conversation_receipt,
 )
-from zzz_od.gui.services.chat_task_plan import ChatTaskPlanner
+from zzz_od.gui.services.chat_task_plan import ChatTaskPlanner, PlanInputError
 from zzz_od.gui.services.chat_task_tracker import ChatTaskTracker
 from zzz_od.gui.services.miyoushe_controller import MiyousheController
 from zzz_od.miyoushe.record_models import dashboard_for_model
@@ -93,7 +93,7 @@ class Turn:
     retry_requested: bool = False
     local_action: bool = False
     user_text: str = ''
-    plan_requested: bool = False
+    plan_state: Literal['new', 'correctable', 'closed'] = 'new'
 
 
 @dataclass(frozen=True, slots=True)
@@ -794,7 +794,9 @@ class ChatController(QObject):
                 self.activity.emit(self.status_text)
                 self.question_requested.emit(self.pending_question)
                 return
-            if turn.plan_requested and invocation.name in {'draft_task_plan', 'start_task', 'retry_task_item', 'save_schedule'}:
+            correcting = turn.plan_state == 'correctable' and invocation.name == 'draft_task_plan'
+            if (turn.plan_state != 'new' and not correcting
+                    and invocation.name in {'draft_task_plan', 'start_task', 'retry_task_item', 'save_schedule'}):
                 raise ValueError('本轮已经处理任务清单，不能重复执行或改用其他方式提交')
             if turn.retry_requested and invocation.name in {'retry_task_item', 'start_task', 'draft_task_plan'}:
                 raise ValueError('本轮已处理单项重试，不能再提交任务。请告知用户上次操作的结果')
@@ -803,7 +805,8 @@ class ChatController(QObject):
             # 兼容旧模型的启动工具。支持清单的 PC 调度宿主统一走本人确认。
             can_plan = callable(getattr(self.tools.schedules, 'submit_plan', None))
             if invocation.name == 'draft_task_plan' or (invocation.name == 'start_task' and can_plan):
-                turn.plan_requested = True
+                # 先封住其他提交入口。只有尚未展示清单的参数错误可以纠正一次。
+                turn.plan_state = 'closed'
                 if not can_plan:
                     raise ValueError('当前宿主不支持一次性清单')
                 arguments = invocation.arguments
@@ -811,7 +814,14 @@ class ChatController(QObject):
                     self.tools.validate(invocation.name, arguments)
                     key = arguments['app_id']
                     arguments = {} if key == 'one_dragon' or simple_daily(turn.user_text) else {'app_ids': [key]}
-                request = self.task_planner.prepare(turn.account, turn.user_text, arguments)
+                try:
+                    request = self.task_planner.prepare(turn.account, turn.user_text, arguments)
+                except PlanInputError as error:
+                    if not correcting:
+                        turn.plan_state = 'correctable'
+                    invocation.result.set_result({'ok': False, 'state': 'invalid_plan', 'error': str(error),
+                                                  'can_correct': not correcting})
+                    return
             elif invocation.name in TASK_ACTIONS:
                 request = self.task_actions.from_tool(turn.account, invocation.name, invocation.arguments, turn.task_targets)
             else:

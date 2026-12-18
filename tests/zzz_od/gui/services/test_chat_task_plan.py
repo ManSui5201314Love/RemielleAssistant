@@ -247,7 +247,12 @@ def test_edit_across_main_and_pet_then_submit_once(host, dark):
             assert page.approve_button.parentWidget() == page.composer
             assert page.input.isHidden() and page.stop_button.isHidden()
             assert page.approve_button.geometry().right() < page.composer.width()
+        # 主窗口按下开始，桌宠在松开前改了内容。旧手势不能确认新清单。
+        main.approve_button.pressed.emit()
         small.plan_editor.rows['coffee'].check.click()
+        main.approve_button.clicked.emit()
+        h.submit.assert_not_called()
+        assert main.approve_button.isEnabled()
         assert not main.plan_editor.rows['coffee'].check.isChecked()
         main.plan_editor.rows['random_play'].up.click()
         assert selected(h.c.pending_approval['plan']) == ['scratch_card', 'random_play', 'engagement_reward']
@@ -420,3 +425,102 @@ def test_question_about_daily_is_not_saved(host):
     assert h.c.send('日常任务要怎么刷体力')
     until(lambda: not h.c.busy)
     assert not h.c.memory_snapshot()['entries']
+
+
+def test_invalid_mission_can_be_corrected_once_before_review(host):
+    h = host
+    mission = h.c.task_planner.options(1, {'query': '丁尼'})['missions'][0]
+    args = {'app_ids': ['charge_plan'], 'mission_id': 'guessed', 'times': 2}
+    h.model.complete.side_effect = [
+        Reply('', [ToolCall('bad', 'draft_task_plan', json.dumps(args))]),
+        Reply('', [ToolCall('query', 'get_task_options', '{"query":"丁尼"}')]),
+        Reply('', [ToolCall('fix', 'draft_task_plan', json.dumps({**args, 'mission_id': mission['id']}))]),
+        Reply('', [ToolCall('replay', 'draft_task_plan', '{"app_ids":["coffee"]}')]),
+        Reply('收到。'),
+    ]
+    assert h.c.send('帮我刷两次丁尼')
+    until(lambda: h.c.pending_approval or not h.c.busy)
+    pending = h.c.pending_approval
+    assert pending and pending['plan']['mission_id'] == mission['id']
+    h.submit.assert_not_called()
+    h.c.approve(pending['id'], True)
+    until(lambda: not h.c.busy or h.c.pending_approval)
+    assert not h.c.busy and h.c.pending_approval is None
+    h.submit.assert_called_once()
+    assert h.submit.call_args.args[0].app_ids == ('charge_plan',)
+    results = [json.loads(m['content']) for m in h.model.complete.call_args_list[-1].args[0] if m['role'] == 'tool']
+    assert results[0]['state'] == 'invalid_plan' and results[0]['can_correct']
+    assert results[2]['state'] == 'accepted' and not results[3]['ok']
+
+
+def test_correction_is_bounded_and_cannot_switch_to_another_start_tool(host):
+    h = host
+    h.model.complete.side_effect = [
+        Reply('', [ToolCall('bad', 'draft_task_plan', '{"app_ids":["fake"]}')]),
+        Reply('', [ToolCall('start', 'start_task', '{"app_id":"coffee"}')]),
+        Reply('', [ToolCall('bad2', 'draft_task_plan', '{"app_ids":["unknown"]}')]),
+        Reply('', [ToolCall('extra', 'draft_task_plan', '{"app_ids":["coffee"]}')]),
+        Reply('没有启动。'),
+    ]
+    assert h.c.send('帮我安排喝咖啡')
+    until(lambda: h.c.pending_approval or not h.c.busy)
+    assert not h.c.pending_approval
+    results = [json.loads(m['content']) for m in h.model.complete.call_args_list[-1].args[0] if m['role'] == 'tool']
+    assert len(results) == 4 and not any(row['ok'] for row in results)
+    assert results[0]['can_correct'] and not results[2]['can_correct']
+    h.submit.assert_not_called()
+
+
+@pytest.mark.parametrize('text', [
+    '今天帮我做日常，不喝咖啡', '今天日常，咖啡先别喝', '今天做日常，跳过咖啡和刮刮卡',
+])
+def test_daily_negative_only_keeps_remembered_mission_and_limits(host, text):
+    h = host
+    h.model.complete.side_effect = [Reply('好。')]
+    assert h.c.send('以后我的日常就是喝咖啡，刷十二次丁尼，再领活跃度奖励')
+    until(lambda: not h.c.busy)
+    pending = draft(h, text, {'app_ids': ['coffee', 'notorious_hunt', 'charge_plan'], 'until_empty': True})
+    plan = pending['plan']
+    assert selected(plan) == ['charge_plan', 'engagement_reward']
+    assert '丁尼' in plan['mission_label'] and plan['times'] == 12 and not plan['until_empty']
+    h.c.approve(pending['id'], False)
+    until(lambda: not h.c.busy)
+    assert selected(draft(h)['plan']) == ['coffee', 'charge_plan', 'engagement_reward']
+    h.submit.assert_not_called()
+
+
+@pytest.mark.parametrize('count, expected', [
+    ('九十九', 99), ('二十', 20), ('十一', 11), ('十二', 12), ('2', 2), ('两', 2),
+    ('零', None), ('0', None), ('一百一十二', None), ('123', None), ('1.5', None), ('一到三', None), ('2~4', None),
+])
+def test_remembered_count_never_uses_the_last_digit_of_an_invalid_number(count, expected):
+    from zzz_od.ai.task_plan import remembered_mission
+
+    actual = remembered_mission(f'每天刷{count}次丁尼', {'key': '材料 · 丁尼'})
+    assert actual == (('key', expected) if expected else ('', 1))
+
+
+def test_daily_no_energy_overrides_explicit_model_target(host):
+    h = host
+    mission = h.c.task_planner.options(1, {'query': '丁尼'})['missions'][0]
+    plan = draft(h, '日常照旧，体力先别刷', {
+        'app_ids': ['coffee', 'charge_plan'], 'mission_id': mission['id'], 'until_empty': True})['plan']
+    assert selected(plan) == ['scratch_card', 'coffee', 'random_play', 'engagement_reward']
+    assert not plan['until_empty'] and not plan['mission_id'] and plan['can_start']
+    h.submit.assert_not_called()
+
+
+@pytest.mark.parametrize('text', ['今天日常照旧', '帮我把日常跑一下', '按老样子做日常'])
+def test_daily_as_usual_cannot_add_extra_tasks(host, text):
+    h = host
+    plan = draft(h, text, {'app_ids': ['notorious_hunt']})['plan']
+    assert selected(plan) == ['scratch_card', 'coffee', 'random_play', 'engagement_reward']
+    h.submit.assert_not_called()
+
+
+def test_exclusion_ends_before_the_next_positive_clause(host):
+    from zzz_od.ai.task_plan import daily_scope
+
+    assert daily_scope('今天做日常，咖啡先别喝，录像店照常', host.names) == (False, {'coffee'})
+    assert daily_scope('不做日常，只喝咖啡', host.names) == (False, set())
+    assert daily_scope('做日常，不喝咖啡也不开录像店', host.names) == (True, {'coffee', 'random_play'})

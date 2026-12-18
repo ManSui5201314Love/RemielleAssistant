@@ -255,6 +255,10 @@ class RemielleChatInterface(BaseInterface):
         self.input.submitted.connect(self._send)
         self.input.textChanged.connect(self._update_send)
         self.stop_button.clicked.connect(controller.cancel)
+        self._visible_approval: tuple[str, int] | None = None
+        self._pressed_approval: tuple[str, int] | None = None
+        self.approve_button.pressed.connect(self._begin_approval)
+        self.reject_button.pressed.connect(self._begin_approval)
         self.approve_button.clicked.connect(lambda: self._approve(True))
         self.reject_button.clicked.connect(lambda: self._approve(False))
         controller.changed.connect(self.refresh)
@@ -491,12 +495,17 @@ class RemielleChatInterface(BaseInterface):
             self.controller.new_conversation()
             self._return_to_chat()
 
+    def _begin_approval(self) -> None:
+        """主窗口与桌宠可同时编辑，按下时只确认屏幕上这一版。"""
+        self._pressed_approval = self._visible_approval
+
     def _approve(self, accepted: bool) -> None:
-        pending = self.controller.pending_approval
-        if pending:
-            self.approve_button.setEnabled(False)
-            self.reject_button.setEnabled(False)
-            self.controller.approve(pending['id'], accepted)
+        pressed, self._pressed_approval = self._pressed_approval, None
+        if pressed is None or pressed != self._visible_approval:
+            return
+        self.approve_button.setEnabled(False)
+        self.reject_button.setEnabled(False)
+        self.controller.approve(pressed[0], accepted)
 
     @Slot()
     def _approval(self) -> None:
@@ -504,6 +513,7 @@ class RemielleChatInterface(BaseInterface):
         changed = self.approval_card.isHidden() and bool(pending)
         self.approval_card.setVisible(bool(pending))
         plan = pending.get('plan') if pending else None
+        self._visible_approval = (pending['id'], plan['revision'] if plan else 0) if pending else None
         self.plan_editor.setVisible(bool(plan))
         if plan:
             self.activity_label.hide()

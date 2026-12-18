@@ -19,10 +19,9 @@ from zzz_od.ai.game_tools import GameTools, ToolRequest
 from zzz_od.ai.task_plan import (
     SIGN_IN,
     daily_choice,
-    exclude_declined,
+    daily_scope,
     remembered_mission,
     sign_in_choice,
-    simple_daily,
 )
 from zzz_od.application.charge_plan.charge_plan_config import (
     ChargePlanConfig,
@@ -51,6 +50,10 @@ class PlanDraft:
     revision: int = 0
     view: dict[str, Any] = field(default_factory=dict)
     selection: ApplicationSelection | None = None
+
+
+class PlanInputError(ValueError):
+    """模型可在生成首张清单之前纠正的参数错误，不包含账号、配置或调度失败。"""
 
 
 class ChatTaskPlanner:
@@ -103,30 +106,37 @@ class ChatTaskPlanner:
                              if query and query in (label + key).casefold()]}
 
     def prepare(self, account: int, text: str, arguments: dict[str, Any]) -> ToolRequest:
-        self.tools.validate('draft_task_plan', arguments)
+        try:
+            self.tools.validate('draft_task_plan', arguments)
+        except ValueError as error:
+            raise PlanInputError(str(error)) from error
         names = self._names(account)
         if set(arguments.get('app_ids', [])) - names.keys():
-            raise ValueError('清单中有当前账号不可用的任务，请先查询 get_task_options')
+            raise PlanInputError('清单中有当前账号不可用的任务，请先查询 get_task_options')
         if 'times' in arguments and arguments.get('until_empty'):
-            raise ValueError('请选择固定次数或用到电量不足')
+            raise PlanInputError('请选择固定次数或用到电量不足')
         preference = ''
-        if 'app_ids' not in arguments or simple_daily(text):
+        use_daily, excluded = daily_scope(text, names)
+        if 'app_ids' not in arguments or use_daily:
             keys, source, preference = self._daily(account, names)
         else:
             keys, source = arguments['app_ids'], '按这次的要求'
-        keys = exclude_declined(keys, text, names)
+        keys = [key for key in keys if key not in excluded]
         if not keys:
             raise ValueError('没有匹配的日常任务，请说明本次要做哪些事')
-        if 'charge_plan' not in keys and arguments.keys() & {'mission_id', 'times', 'until_empty'}:
-            raise ValueError('请先把体力刷本加入清单')
-        mission = arguments.get('mission_id', '')
-        if mission and mission not in self._missions():
-            raise ValueError('未找到指定的副本，请重新查询材料名称')
-        times, until_empty = arguments.get('times', 1), arguments.get('until_empty', False)
-        if 'charge_plan' in keys and simple_daily(text):
-            # 日常原话没有要求改动体力，不靠模型自行扩大次数或改成耗尽电量。
-            mission, times = remembered_mission(preference, self._missions())
-            until_empty = False
+        mission, times, until_empty = '', 1, False
+        if 'charge_plan' in keys:
+            missions = self._missions()
+            if use_daily:
+                # 临时跳过别的任务也不允许模型扩大体力范围。
+                mission, times = remembered_mission(preference, missions)
+            else:
+                mission = arguments.get('mission_id', '')
+                if mission and mission not in missions:
+                    raise PlanInputError('未找到指定的副本，请重新查询材料名称')
+                times, until_empty = arguments.get('times', 1), arguments.get('until_empty', False)
+        elif 'charge_plan' not in excluded and arguments.keys() & {'mission_id', 'times', 'until_empty'}:
+            raise PlanInputError('请先把体力刷本加入清单')
         draft = PlanDraft(tuple(keys), frozenset(keys), self.ctx.run_context.stop_generation, source,
                           mission, times, until_empty)
         if 'daily_signin' in keys:

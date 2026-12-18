@@ -25,13 +25,20 @@ _ALIASES = {
 _DEFINITION = re.compile(r'(?:我的日常|我认为的日常|我说的日常|日常任务|每天的日常|日常安排|以后.{0,6}日常|平时.{0,5}日常)'
                          r'(?:任务)?(?:就|都|只|通常|一般|固定|默认|每天|是|指|包括|算|按|为|要|[：:])+')
 _TEMPORARY = re.compile(r'今天|这次|这回|本次|临时|明天|今晚|这周|本周|如果|假设|比如|例如|不要记|不用记|别记|怎么|为什么|能不能|要不要|是否|什么|[?？]')
-_SIMPLE_DAILY = re.compile(r'(?>请|你|给我|帮我|替我|麻烦|把|我|今天|的|来|做|跑|处理|安排|一下|一遍|执行|清理|清|完成|下|个|一套|一轮|全部|所有)*'
-                           r'日常(?:任务)?(?:吧|了|清了|做了|跑了|做完|清完|一遍|一下|弄好|就行)*')
+_SIMPLE_DAILY = re.compile(r'(?>请|你|给我|帮我|替我|麻烦|把|我|今天|今日|按老样子|照常|照旧|的|来|做|跑|处理|安排|一下|一遍|执行|清理|清|完成|下|个|一套|一轮|全部|所有)*'
+                           r'日常(?:任务)?(?:吧|了|清了|做了|跑了|做完|清完|一遍|一下|弄好|就行|照旧|照常|照旧来|按老样子|[跑做清]一下)*')
 
 
 def simple_daily(text: str) -> bool:
     """纯粹的日常请求不应因模型多填了任务而扩大范围。"""
     return len(text) <= 80 and bool(_SIMPLE_DAILY.fullmatch(re.sub(r'[\s，。！？!,.~～]', '', text).removeprefix('蕾米埃尔')))
+
+
+# “咖啡先不喝”和“不喝咖啡”都算排除；后置否定不能越过下一个任务的名称。
+_DECLINE_AFTER = re.compile(
+    r'^\s*(?:今天|这次|也|就|先|都|暂时)*(?:不(?:要|用|做|跑|买|喝|刷|开|领|刮|碰)|别|跳过|取消|算了)'
+    r'(?:再|做|跑|买|喝|刷|开|领|刮|碰|了|吧|啦|哦)*\s*(?=$|[，。！,;；、]|然后|再去)'
+)
 
 
 def _mentioned(text: str, names: dict[str, str]) -> tuple[list[str], set[str]]:
@@ -47,10 +54,12 @@ def _mentioned(text: str, names: dict[str, str]) -> tuple[list[str], set[str]]:
         prefix = text[last:match.start()]
         if re.search(r'但|然后|再|只要|照常|[，。；,;]', prefix):
             negative = False
-        if re.search(r'不(?:要|用|需|包括|含|做|跑|买|喝|刷|开|领|刮|点|去|碰)|别|排除|跳过|去掉|取消|除去', prefix):
+            # “咖啡先别喝，录像店照常”中的“别”只影响上一项。
+            prefix = re.split(r'但|然后|[，。；,;]', prefix)[-1]
+        if re.search(r'不(?:要|用|需|包括|含|做|跑|买|喝|刷|开|领|刮|点|去|碰|动)|别|排除|跳过|去掉|取消|除去', prefix):
             negative = True
         key = terms[match.group()]
-        if negative:
+        if negative or _DECLINE_AFTER.match(text[match.end():]):
             excluded.add(key)
         elif key not in selected:
             selected.append(key)
@@ -58,24 +67,46 @@ def _mentioned(text: str, names: dict[str, str]) -> tuple[list[str], set[str]]:
     return [key for key in selected if key not in excluded], excluded
 
 
-def exclude_declined(keys: list[str], text: str, names: dict[str, str]) -> list[str]:
-    """保留用户本轮明确排除的约束，即使模型仍提议了该任务。"""
-    _, excluded = _mentioned(text, names)
-    return [key for key in keys if key not in excluded]
+def daily_scope(text: str, names: dict[str, str]) -> tuple[bool, set[str]]:
+    """只说日常或只排除了几项时，仍以本人原来的顺序、副本和次数为准。"""
+    selected, excluded = _mentioned(text, names)
+    use_daily = simple_daily(text) or ('日常' in text and bool(excluded) and not selected)
+    return use_daily, excluded
+
+
+_DIGITS = '零一二三四五六七八九'
+_REPETITIONS = re.compile(r'([+-]?[0-9一二两三四五六七八九十零〇百千万亿点.]+)\s*(?:次|把|轮)')
+
+
+def _repeat_count(raw: str) -> int | None:
+    """只接受完整的 1 到 99，不截取大数、小数或混写数字中的一部分。"""
+    if re.fullmatch(r'[1-9][0-9]?', raw):
+        return int(raw)
+    raw = raw.replace('两', '二')
+    if re.fullmatch(r'[一二三四五六七八九]', raw):
+        return _DIGITS.index(raw)
+    if re.fullmatch(r'[一二三四五六七八九]?十[一二三四五六七八九]?', raw):
+        tens, ones = raw.split('十')
+        return 10 * _DIGITS.index(tens or '一') + _DIGITS.index(ones or '零')
+    return None
 
 
 def remembered_mission(preference: str, missions: dict[str, str]) -> tuple[str, int]:
-    """只使用清楚、唯一的副本名称，含糊的材料仍留给人选择。"""
+    """只使用明确唯一的副本和次数；有歧义时留给人确认，避免自动选错。"""
     hits = [key for key, label in missions.items() if label.split(' · ')[-1] in preference]
     if len(hits) != 1:
         return '', 1
     label = missions[hits[0]].split(' · ')[-1]
-    clause = next(part for part in re.split(r'[，,。；;、]', preference) if label in part)
-    counts = re.findall(r'(?<![0-9])([1-9][0-9]?|[一二两三四五六七八九十])\s*(?:次|把|轮)', clause)
-    if len(counts) != 1:
+    clauses = [part for part in re.split(r'[，,。；;、]', preference) if label in part]
+    if len(clauses) != 1:
+        return '', 1
+    if re.search(r'(?:[0-9一二两三四五六七八九十])\s*(?:到|至|或|~|～|、)', clauses[0]):
+        return '', 1
+    counts = _REPETITIONS.findall(clauses[0])
+    if not counts:
         return hits[0], 1
-    raw = counts[0].replace('两', '二')
-    return hits[0], int(raw) if raw.isdigit() else '零一二三四五六七八九十'.index(raw)
+    times = _repeat_count(counts[0]) if len(counts) == 1 else None
+    return (hits[0], times) if times is not None else ('', 1)
 
 
 def sign_in_choice(text: str) -> str:
