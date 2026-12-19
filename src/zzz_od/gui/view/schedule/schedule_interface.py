@@ -6,8 +6,8 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from PySide6.QtCore import QDate, Qt, QTime, QTimer
-from PySide6.QtGui import QHideEvent, QResizeEvent
+from PySide6.QtCore import QDate, QPointF, Qt, QTime, QTimer
+from PySide6.QtGui import QColor, QHideEvent, QPainter, QPaintEvent, QPen, QResizeEvent
 from PySide6.QtWidgets import (
     QAbstractButton,
     QBoxLayout,
@@ -53,6 +53,8 @@ from zzz_od.gui.widgets.remielle_theme import (
     LIGHT_PALETTE,
     apply_control_skin,
     apply_primary_skin,
+    skin_palette,
+    translucent,
 )
 
 if TYPE_CHECKING:
@@ -234,6 +236,51 @@ class ScheduleEditor(MessageBoxBase):
         return True
 
 
+class ScheduleDial(QWidget):
+    """静态表盘表示实际计划时间，文字保留 24 小时制。"""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setFixedSize(58, 58)
+        self.moment = QTime()
+        self.active = False
+        qconfig.themeChangedFinished.connect(self.update)
+
+    def display(self, value: str, active: bool) -> None:
+        moment = QTime.fromString(value, 'HH:mm')
+        if (moment, active) != (self.moment, self.active):
+            self.moment, self.active = moment, active
+            self.setAccessibleName(f'计划时间 {value}')
+            self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        if not self.moment.isValid():
+            return
+        palette = skin_palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.translate(29, 29)
+        accent = palette.rose if self.active else palette.muted
+        painter.setPen(QPen(QColor(accent), 1.5))
+        painter.setBrush(translucent(accent, 24))
+        painter.drawEllipse(QPointF(), 26, 26)
+        for i in range(12):
+            painter.drawLine(0, -22, 0, -19 if i % 3 == 0 else -21)
+            painter.rotate(30)
+        minutes = self.moment.minute()
+        for angle, length, color, width in (
+            (self.moment.hour() * 30 + minutes * .5, 12, accent, 3),
+            (minutes * 6, 17, palette.rose if self.active else accent, 2),
+        ):
+            painter.save()
+            painter.rotate(angle)
+            pen = QPen(QColor(color), width)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.drawLine(0, 1, 0, -length)
+            painter.restore()
+
+
 class ScheduleTaskCard(RemielleCard):
     """以时间和运行目标为重点，更新状态时保留控件与当前焦点。"""
 
@@ -281,7 +328,9 @@ class ScheduleTaskCard(RemielleCard):
         self.more_menu.addAction(self.delete_action)
 
         self.detail_layout: QBoxLayout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-        self.detail_layout.setSpacing(22)
+        self.detail_layout.setSpacing(16)
+        self.dial = ScheduleDial(self)
+        self.detail_layout.addWidget(self.dial, 0, Qt.AlignmentFlag.AlignVCenter)
         time_layout = QVBoxLayout()
         time_layout.setSpacing(2)
         time_layout.addStretch(1)
@@ -332,6 +381,7 @@ class ScheduleTaskCard(RemielleCard):
         self.enabled_check.setChecked(task.enabled)
         self.enabled_check.setToolTip('停用计划' if task.enabled else '启用计划')
         self.enabled_check.setAccessibleName(f'启用计划：{task.name}')
+        self.dial.display(task.time, task.enabled)
         self.time_label.setText(task.time)
         self.repeat_label.setText(period)
         self.summary_label.setText(f'{account}  ·  {target}')
@@ -360,6 +410,7 @@ class ScheduleTaskCard(RemielleCard):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
+        self.dial.setVisible(self.width() >= 730)
         self.detail_layout.setDirection(
             QBoxLayout.Direction.TopToBottom if self.width() < 540 else QBoxLayout.Direction.LeftToRight
         )
@@ -465,7 +516,7 @@ class ScheduleInterface(BaseInterface):
         self.search.textChanged.connect(self._filter_cards)
         self.category.currentIndexChanged.connect(self._filter_cards)
         apply_control_skin(content)
-        self.upcoming.setTextColor(LIGHT_PALETTE.violet, DARK_PALETTE.violet)
+        self.upcoming.setTextColor(LIGHT_PALETTE.rose, DARK_PALETTE.rose)
         self.refresh()
 
     def _show_error(self, message: str) -> None:

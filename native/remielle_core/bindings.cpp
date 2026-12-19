@@ -1,6 +1,7 @@
 #include "vision.hpp"
 
 #include <pybind11/numpy.h>
+#include <pybind11/stl.h>
 #include <pybind11/pybind11.h>
 
 namespace py = pybind11;
@@ -42,10 +43,35 @@ py::array_t<float> pack_rgb(const py::array& frame, int width, int height) {
     }
     return output;
 }
+
+int color_span(const py::array& frame, remielle::Color low, remielle::Color high, int maximum) {
+    const auto image = checked_image(frame, 3);
+    if (image.width * image.height < 4096) return remielle::color_span(image, low, high, maximum);
+    py::gil_scoped_release release;
+    return remielle::color_span(image, low, high, maximum);
+}
+
+std::vector<int> nms_sorted(const py::array& boxes, float threshold) {
+    if (!boxes.dtype().is(py::dtype::of<float>()) || !(boxes.flags() & py::array::c_style) ||
+        boxes.ndim() != 2 || boxes.shape(1) != 4 ||
+        static_cast<std::size_t>(boxes.shape(0)) > remielle::max_candidates ||
+        reinterpret_cast<std::uintptr_t>(boxes.data()) % alignof(float) != 0)
+        throw py::value_error("expected aligned float32 array of shape (N, 4)");
+    std::span<const float> input(static_cast<const float*>(boxes.data()), static_cast<std::size_t>(boxes.size()));
+    if (boxes.shape(0) < 64) return remielle::nms_sorted(input, threshold);
+    py::gil_scoped_release release;
+    return remielle::nms_sorted(input, threshold);
+}
 }  // namespace
 
+void bind_portrait(py::module_& module);
+
 PYBIND11_MODULE(_native, module) {
-    module.attr("API_VERSION") = 1;
+    bind_portrait(module);
+    module.attr("API_VERSION") = 2;
+    module.def("color_span", &color_span, py::arg("frame").noconvert(), py::arg("low"),
+               py::arg("high"), py::arg("maximum"));
+    module.def("nms_sorted", &nms_sorted, py::arg("boxes").noconvert(), py::arg("threshold"));
     module.def("measure_gray", &measure_gray, py::arg("gray").noconvert(), py::arg("low"),
                py::arg("high"), py::arg("maximum"), py::arg("split_low"),
                py::arg("split_high"), py::arg("background"));

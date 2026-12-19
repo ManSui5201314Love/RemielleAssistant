@@ -7,7 +7,7 @@ find_package(pybind11 CONFIG REQUIRED)
 add_library(remielle_vision STATIC vision.cpp)
 set_target_properties(remielle_vision PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(remielle_vision PUBLIC cxx_std_20)
-pybind11_add_module(_native MODULE NO_EXTRAS bindings.cpp)
+pybind11_add_module(_native MODULE NO_EXTRAS bindings.cpp portrait.cpp)
 target_link_libraries(_native PRIVATE remielle_vision)
 if(MSVC)
     # The extension owns no Python allocations across CRT boundaries.

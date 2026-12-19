@@ -70,12 +70,7 @@ class SettingCustomInterface(VerticalScrollInterface):
         self.ui_language_opt.value_changed.connect(self._on_ui_language_changed)
         basic_group.addSettingCard(self.ui_language_opt)
 
-        self.theme_opt = ComboBoxSettingCard(
-            icon=FluentIcon.CONSTRACT, title='界面主题',
-            options_enum=ThemeEnum
-        )
-        self.theme_opt.value_changed.connect(self._on_theme_changed)
-        basic_group.addSettingCard(self.theme_opt)
+        self._add_theme_cards(basic_group)
 
         # 自定义主题色按钮
         self.custom_theme_color_btn = PrimaryPushButton(icon=FluentIcon.PALETTE, text=gt('自定义主题色'))
@@ -122,6 +117,14 @@ class SettingCustomInterface(VerticalScrollInterface):
         basic_group.addSettingCard(self.custom_banner_opt)
 
         return basic_group
+
+    def _add_theme_cards(self, basic_group: SettingCardGroup) -> None:
+        self.theme_opt = ComboBoxSettingCard(
+            icon=FluentIcon.CONSTRACT, title='界面主题',
+            options_enum=ThemeEnum
+        )
+        self.theme_opt.value_changed.connect(self._on_theme_changed)
+        basic_group.addSettingCard(self.theme_opt)
 
     def on_interface_shown(self) -> None:
         VerticalScrollInterface.on_interface_shown(self)

@@ -7,6 +7,7 @@ from copy import deepcopy
 from threading import Event
 from typing import Any, Protocol
 
+from zzz_od.ai.desktop_tools import DESKTOP_NAMES
 from zzz_od.ai.provider import Cancelled, ProviderError, Reply
 from zzz_od.ai.web_tools import WEB_TOOL_NAMES
 
@@ -49,6 +50,7 @@ class Agent:
         self.execute: Callable[[str, dict[str, Any], Event], dict[str, Any]] = execute
         self.tools: list[dict[str, Any]] = tools
         self.generated: list[dict[str, Any]] = []
+        self.used_desktop = False
 
     def run(self, messages: list[dict[str, Any]], cancel: Event,
             delta: Callable[[str], None], activity: Callable[[str], None],
@@ -56,11 +58,12 @@ class Agent:
         """工具结果以 tool 角色续接；同轮重复编号不重复产生副作用。"""
         context = deepcopy(messages)
         self.generated = []
+        self.used_desktop = False
         seen: dict[str, tuple[str, str, dict[str, Any]]] = {}
         registered = {item['function']['name'] for item in self.tools}
         once: dict[tuple[str, str], dict[str, Any]] = {}
         web_results: dict[tuple[str, str], dict[str, Any]] = {}
-        once_names = {'draft_task_plan', 'start_task', 'retry_task_item', 'open_task_settings', 'control_task', 'save_schedule', 'delete_schedule', 'ask_user_question', 'render_ui', 'remember_memory', 'forget_memory'}
+        once_names = {*DESKTOP_NAMES - {'desktop_list', 'desktop_read'}, 'draft_task_plan', 'start_task', 'retry_task_item', 'open_task_settings', 'control_task', 'save_schedule', 'delete_schedule', 'ask_user_question', 'render_ui', 'remember_memory', 'forget_memory'}
         calls = 0
         budget_exhausted = False
         for request_index in range(8):
@@ -101,6 +104,8 @@ class Agent:
             if not reply.tools:
                 return reply.content
             for call in reply.tools:
+                if call.name in DESKTOP_NAMES:
+                    self.used_desktop = True
                 if cancel.is_set():
                     raise Cancelled()
                 previous = seen.get(call.id)

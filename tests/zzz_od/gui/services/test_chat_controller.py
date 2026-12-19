@@ -639,3 +639,83 @@ def test_invalid_question_is_returned_as_error_without_showing_a_card(controller
     until(app, lambda: not controller.busy)
     assert controller.pending_question is None
     assert controller.messages[-1]['state'] == 'complete'
+
+
+@pytest.mark.parametrize('decision', ['accept', 'decline', 'revoke', 'switch'])
+def test_permanent_delete_requires_its_own_live_confirmation(controller, app, tmp_path, monkeypatch, decision):
+    import json
+    from pathlib import Path
+
+    from zzz_od.ai.desktop_access import DesktopAccess
+    from zzz_od.gui.widgets.chat_permissions_dialog import ChatPermissionsDialog
+
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+    directory = tmp_path / 'allowed'
+    directory.mkdir()
+    target = directory / 'report.txt'
+    target.write_text('private data')
+    access = controller.desktop_access = DesktopAccess(tmp_path / 'settings', tmp_path / 'program')
+    panel = ChatPermissionsDialog(controller, None)
+    panel._show(directory, False, None)
+    panel.boxes['delete'].setChecked(True)
+    panel.automatic.setChecked(True)
+    panel.save()
+    rule, = access.snapshot(1)
+    args = json.dumps({'resource': rule.key, 'path': 'report.txt'})
+    provider(controller, [Reply('', [ToolCall('call1', 'desktop_delete', args),
+                                     ToolCall('call2', 'desktop_delete', args)]), Reply('知道了。')])
+    assert controller.save_settings('v4', 'high', auto_approve=True)
+    assert controller.send('删除报告')
+    until(app, lambda: controller.pending_approval is not None)
+    request = controller.pending_approval
+    assert '永久删除' in request['confirm_text'] and str(target) in request['details']
+    assert target.exists()
+    if decision == 'revoke':
+        access.clear(1)
+    if decision == 'switch':
+        controller.ctx.current_instance_idx = 2
+        controller.account_changed()
+    controller.approve(request['id'], decision != 'decline')
+    until(app, lambda: not controller.busy)
+    assert target.exists() == (decision != 'accept')
+    if decision in ('accept', 'decline'):
+        controller.new_conversation()
+        assert not access.snapshot(1)
+
+
+def test_file_content_is_available_for_one_turn_only(controller, app, tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+
+    from zzz_od.ai.desktop_access import DesktopAccess
+
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+    folder = tmp_path / 'workspace'
+    folder.mkdir()
+    (folder / '隐私测试.txt').write_text('本轮工具正文', encoding='utf-8')
+    access = controller.desktop_access = DesktopAccess(tmp_path / 'config', tmp_path / 'install')
+    rule = access.grant(folder, ('read',), automatic=True)
+    access.save(1, (), (rule,))
+    seen = []
+
+    class Fake:
+        def complete(self, messages, tools, cancel, delta):
+            names = {t['function']['name'] for t in tools}
+            seen.append((json.dumps(messages, ensure_ascii=False), names))
+            if len(seen) == 1:
+                return Reply('', [ToolCall('read', 'desktop_read', json.dumps(
+                    {'resource': rule.key, 'path': '隐私测试.txt'}, ensure_ascii=False))])
+            return Reply('已处理。')
+
+    controller._provider_factory = lambda *args: Fake()
+    assert controller.save_settings('v4', 'high', 'offline-test-key')
+    assert controller.send('读取目录下的文本')
+    until(app, lambda: not controller.busy)
+    assert 'desktop_read' in seen[0][1] and 'desktop_delete' not in seen[0][1]
+    assert '本轮工具正文' in seen[1][0]
+    assert str(folder) not in seen[1][0]
+    access.clear(1)
+    assert controller.send('现在还有文件权限吗？')
+    until(app, lambda: not controller.busy)
+    assert not any(n.startswith('desktop_') for n in seen[2][1])
+    assert '隐私测试.txt' not in seen[2][0] and '本轮工具正文' not in seen[2][0]

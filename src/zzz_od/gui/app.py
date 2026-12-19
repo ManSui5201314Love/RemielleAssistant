@@ -109,6 +109,13 @@ try:
             )
             self.update_controller.state_changed.connect(self.tools_interface.set_update_status)
             self.desktop_pet_manager = DesktopPetManager(self)
+            models = self.desktop_pet_manager.models
+            home = self.overview_interface
+            models.notice.connect(lambda text: home.show_info_bar('蕾米埃尔', text, duration=5000))
+            models.attach('home', home.stage, home.mascot)
+            home.look_button.clicked.connect(lambda: models.menu(
+                'home', home.look_button, home.look_button.mapToGlobal(home.look_button.rect().bottomLeft())))
+            home.look_button.show()
             self.pet_chat_window: PetChatWindow | None = None
             self.desktop_pet_manager.return_to_assistant.connect(self._show_assistant)
             self.desktop_pet_manager.talk_requested.connect(self._open_pet_chat)
@@ -194,6 +201,8 @@ try:
             )
             self.overview_interface = RemielleHomeInterface(self.ctx, parent=self)
             self.add_sub_interface(self.overview_interface)
+            self.background.set_motion_enabled(self.ctx.custom_config.dynamic_gradient is True)
+            self.background.bind_stage(self.overview_interface.stage)
 
             from zzz_od.gui.services.chat_controller import ChatController
             from zzz_od.gui.view.ai.remielle_chat_interface import RemielleChatInterface

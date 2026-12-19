@@ -30,13 +30,17 @@ class AdapterInitMixin:
             return
 
         def load_value():
+            if current_generation != self._adapter_load_generation:
+                return
             try:
                 value = self._get_adapter_value(adapter)
                 self._schedule_value_apply(value, current_generation)
             except Exception:
                 log.error("加载配置项失败", exc_info=True)
 
-        QTimer.singleShot(0, load_value)
+        # 读取、写回各跨一次事件循环。窗口可能在两次回调之间销毁，
+        # 用控件作为 Qt 的上下文，使所有未投递的回调随控件一起取消。
+        QTimer.singleShot(0, self, load_value)
 
     def default_adapter_value(self) -> Any:
         """当没有适配器时使用的默认值。"""
@@ -74,4 +78,4 @@ class AdapterInitMixin:
                 return
             self._apply_adapter_value(value)
 
-        QTimer.singleShot(0, apply_value)
+        QTimer.singleShot(0, self, apply_value)

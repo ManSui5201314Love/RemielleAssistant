@@ -637,6 +637,8 @@ class RemielleTasksInterface(BaseInterface):
         if isinstance(self.settings_content, BaseInterface):
             if active:
                 self.settings_content.on_interface_shown()
+                # 嵌入设置在首次显示时才创建按钮和表单。
+                apply_settings_skin(self.settings_content)
             else:
                 self.settings_content.on_interface_hidden()
 
@@ -650,9 +652,10 @@ class RemielleTasksInterface(BaseInterface):
         self.settings_host.setVisible(self._selected_id is not None)
         content.show()
         content.setEnabled(not self.ctx.run_context.is_busy)
-        apply_settings_skin(content)
         self._settings_key = (self._instance_idx, self._selected_id)
         self._sync_setting_visibility()
+        if not isinstance(content, BaseInterface):
+            apply_settings_skin(content)
 
     def clear_setting_content(self) -> None:
         """释放旧账号或旧选择的界面，实例仍由设置管理器缓存。"""

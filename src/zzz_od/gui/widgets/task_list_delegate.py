@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
 from qfluentwidgets import FluentIcon, ListItemDelegate
 
-from zzz_od.gui.widgets.remielle_theme import skin_palette
+from zzz_od.gui.widgets.remielle_theme import skin_palette, translucent
 
 ROW_DETAIL = Qt.ItemDataRole.UserRole + 1
 
@@ -42,7 +42,22 @@ class TaskListDelegate(ListItemDelegate):
             caption_font.setPointSizeF(10.5)
             color = {'已完成': palette.success, '运行中': palette.violet, '待配置': palette.gold,
                      '失败': palette.error, '运行记录读取失败': palette.error}.get(status, palette.muted)
-            width = int(rect.width()) - 24
+            task_id = index.data(Qt.ItemDataRole.UserRole)
+            icon, tone = {
+                'coffee': (FluentIcon.CAFE, palette.gold),
+                'random_play': (FluentIcon.MOVIE, palette.rose),
+                'email': (FluentIcon.MAIL, palette.violet),
+                'charge_plan': (FluentIcon.POWER_BUTTON, palette.aqua),
+                'engagement_reward': (FluentIcon.HEART, palette.rose),
+                'redemption_code': (FluentIcon.TAG, palette.gold),
+                'scratch_card': (FluentIcon.LABEL, palette.gold),
+            }.get(task_id, (FluentIcon.FLAG, palette.rose) if period == '每周'
+                  else (FluentIcon.CALENDAR, palette.violet))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(translucent(tone, 32))
+            painter.drawEllipse(QRectF(rect.left()+10, rect.center().y()-15, 30, 30))
+            icon.render(painter, QRectF(rect.left()+17, rect.center().y()-8, 16, 16), fill=tone)
+            width = int(rect.width()) - 62
             caption = f'{period} · {status}'
             if enabled:
                 FluentIcon.ACCEPT.render(painter, QRectF(rect.right() - 25, rect.y() + 12, 14, 14), fill=palette.violet)
@@ -56,7 +71,7 @@ class TaskListDelegate(ListItemDelegate):
             ):
                 painter.setFont(font)
                 painter.setPen(QColor(ink))
-                painter.drawText(QRectF(rect.left() + 12, rect.top() + offset, available, 23),
+                painter.drawText(QRectF(rect.left() + 50, rect.top() + offset, available, 23),
                                  Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                                  QFontMetrics(font).elidedText(text, Qt.TextElideMode.ElideRight, available))
         finally:

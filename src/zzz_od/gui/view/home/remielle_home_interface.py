@@ -5,7 +5,14 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QHideEvent, QResizeEvent
-from PySide6.QtWidgets import QBoxLayout, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QBoxLayout,
+    QGridLayout,
+    QHBoxLayout,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
@@ -18,7 +25,9 @@ from qfluentwidgets import (
     SubtitleLabel,
     TitleLabel,
     TransparentTogglePushButton,
+    TransparentToolButton,
     qconfig,
+    setCustomStyleSheet,
 )
 
 from one_dragon.base.operation.application.application_preparation import (
@@ -40,7 +49,7 @@ from zzz_od.gui.services.preparation_navigation import (
     selected_issue_index,
 )
 from zzz_od.gui.widgets.miyoushe_dashboard import MiyousheOverviewCard
-from zzz_od.gui.widgets.remielle_card import RemielleCard
+from zzz_od.gui.widgets.remielle_card import RemielleStage
 from zzz_od.gui.widgets.remielle_mascot import RemielleMascot
 from zzz_od.gui.widgets.remielle_task_row import RemielleTaskRow
 from zzz_od.gui.widgets.remielle_theme import (
@@ -50,7 +59,6 @@ from zzz_od.gui.widgets.remielle_theme import (
     SkinTone,
     apply_control_skin,
     apply_entry_skin,
-    apply_primary_skin,
     tone_colors,
 )
 
@@ -121,45 +129,51 @@ class RemielleHomeInterface(BaseInterface):
         qconfig.themeChangedFinished.connect(self._refresh_theme)
         self._refresh_theme()
         layout = QVBoxLayout(self.view)
-        layout.setContentsMargins(28, 24, 28, 28)
-        layout.setSpacing(16)
+        layout.setContentsMargins(26, 16, 26, 24)
+        layout.setSpacing(12)
 
-        heading = QHBoxLayout()
-        heading.addWidget(TitleLabel('总览', self.view), 1)
-        current_date = datetime.now()
-        self.today = CaptionLabel(f'{current_date.month:02d} 月 {current_date.day:02d} 日', self.view)
-        heading.addWidget(self.today)
-        layout.addLayout(heading)
-
-        # 角色档案占主要空间；欢迎区和执行入口放在右侧。
-        hero = RemielleCard(self.view)
-        hero.setMinimumHeight(216)
-        hero_layout = QVBoxLayout(hero)
-        hero_layout.setContentsMargins(16, 12, 16, 16)
-        hero_row = QHBoxLayout()
-        text = QVBoxLayout()
-        text.setSpacing(6)
-        self.status_label: CaptionLabel = CaptionLabel('正在读取运行状态', hero)
-        self.status_label.setTextColor(LIGHT_PALETTE.muted, DARK_PALETTE.muted)
-        text.addWidget(self.status_label)
-        self.greeting: BodyLabel = BodyLabel('', hero)
-        self.greeting.setWordWrap(True)
+        self.stage = RemielleStage(self.view)
+        self.stage.setMinimumHeight(178)
+        hero_layout = QVBoxLayout(self.stage)
+        hero_layout.setContentsMargins(26, 16, 20, 20)
+        hero_layout.setSpacing(10)
+        context = QHBoxLayout()
+        context.setSpacing(14)
+        self.today = CaptionLabel(self.stage)
+        self.status_label = CaptionLabel('正在读取运行状态', self.stage)
+        context.addWidget(self.today)
+        context.addWidget(self.status_label)
+        self.look_button = TransparentToolButton(FluentIcon.PALETTE, self.stage)
+        self.look_button.setAccessibleName('主页形象')
+        self.look_button.setToolTip('主页形象 · 导入本地 MMD 模型')
+        self.look_button.setFixedSize(28, 28)
+        self.look_button.hide()
+        context.addWidget(self.look_button)
+        context.addStretch(1)
+        hero_layout.addLayout(context)
+        self.greeting = TitleLabel(self.stage)
+        self.greeting.setTextFormat(Qt.TextFormat.PlainText)
+        self.greeting.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.greeting.setTextColor(LIGHT_PALETTE.text, DARK_PALETTE.text)
-        text.addWidget(self.greeting)
-        hero_row.addLayout(text, 1)
-        self.mascot: RemielleMascot = RemielleMascot(hero, size=88)
-        hero_row.addWidget(self.mascot)
-        hero_layout.addLayout(hero_row)
-        self.start_button: PrimaryPushButton = PrimaryPushButton(text='开始完整运行', parent=hero, icon=FluentIcon.PLAY)
-        apply_primary_skin(self.start_button)
+        hero_layout.addWidget(self.greeting)
+        hero_layout.addSpacing(4)
+        actions = QHBoxLayout()
+        actions.setSpacing(10)
+        self.start_button = PrimaryPushButton(FluentIcon.PLAY, '开始完整运行', self.stage)
         self.start_button.clicked.connect(self._start_one_dragon)
-        hero_layout.addWidget(self.start_button)
-        links = QHBoxLayout()
-        for title, target in [('查看任务', 'tasks_interface'), ('定时计划', 'schedule_interface')]:
-            button = PushButton(title, hero)
-            button.clicked.connect(lambda checked=False, name=target: self.navigate(name))
-            links.addWidget(button)
-        hero_layout.addLayout(links)
+        self.monitor_button = PrimaryPushButton(FluentIcon.VIEW, '查看运行', self.stage)
+        self.monitor_button.clicked.connect(lambda: self.navigate('one_dragon_interface'))
+        self.monitor_button.hide()
+        self.edit_tasks = PushButton('调整任务', self.stage)
+        self.edit_tasks.clicked.connect(lambda: self.navigate('tasks_interface'))
+        self.schedule_button = PushButton('定时计划', self.stage)
+        self.schedule_button.clicked.connect(lambda: self.navigate('schedule_interface'))
+        for button in (self.start_button, self.monitor_button, self.edit_tasks, self.schedule_button):
+            button.setMinimumHeight(40)
+            actions.addWidget(button)
+        actions.addStretch(1)
+        hero_layout.addLayout(actions)
+        layout.addWidget(self.stage)
 
         self.stats: list[OverviewStat] = [
             OverviewStat(title, self.view, icon=icon, tone=tone) for title, icon, tone in (
@@ -170,18 +184,17 @@ class RemielleHomeInterface(BaseInterface):
             )
         ]
         self.stats_grid: QGridLayout = QGridLayout()
-        self.stats_grid.setSpacing(12)
+        self.stats_grid.setSpacing(18)
         self.stats[0].hide()
         self.game_column: QWidget = QWidget(self.view)
         game_layout = QVBoxLayout(self.game_column)
         game_layout.setContentsMargins(0, 0, 0, 0)
-        game_layout.setSpacing(20)
+        game_layout.setSpacing(12)
         self.miyoushe_card = MiyousheOverviewCard(self.view)
         self.miyoushe_card.openRequested.connect(self._open_miyoushe)
         self.miyoushe_card.recordsRequested.connect(self._open_miyoushe)
-        self.miyoushe_card.notes_row.insertWidget(0, self.stats[2], 1)
+        self.miyoushe_card.notes_row.insertWidget(0, self.stats[2], 1, Qt.AlignmentFlag.AlignTop)
         self.stats[2].hide()
-        game_layout.addWidget(self.miyoushe_card)
         self.pending_only = TransparentTogglePushButton(FluentIcon.FILTER, '只看未完成', self.view)
         self.pending_only.setEnabled(False)
         self.plan_card, plan_layout = self._card('任务清单', self.pending_only)
@@ -197,7 +210,7 @@ class RemielleHomeInterface(BaseInterface):
         self.plan_rows: dict[str, RemielleTaskRow] = {}
         self._plan_signature: tuple = ()
         self._plan_rows_layout: QVBoxLayout = QVBoxLayout()
-        self._plan_rows_layout.setSpacing(2)
+        self._plan_rows_layout.setSpacing(0)
         plan_layout.addLayout(self._plan_rows_layout)
         self.filtered_empty = CaptionLabel('已启用的任务都已完成', self.plan_card)
         self.filtered_empty.hide()
@@ -206,18 +219,38 @@ class RemielleHomeInterface(BaseInterface):
         side_layout = QVBoxLayout(self.side)
         side_layout.setContentsMargins(0, 0, 0, 0)
         side_layout.setSpacing(14)
-        side_layout.addWidget(hero)
+        side_layout.addWidget(self.miyoushe_card)
         self.stats_grid.addWidget(self.stats[1], 0, 0)
         self.stats_grid.addWidget(self.stats[3], 0, 1)
         self.stats_grid.setColumnStretch(0, 1)
         self.stats_grid.setColumnStretch(1, 1)
-        side_layout.addLayout(self.stats_grid)
-        side_layout.addWidget(self.plan_card)
+        game_layout.addLayout(self.stats_grid)
+        game_layout.addWidget(self.plan_card)
         last, last_layout = self._card('最近任务记录')
         self.last_text: BodyLabel = BodyLabel('暂无运行记录', last)
         self.last_text.setWordWrap(True)
         last_layout.addWidget(self.last_text)
-        shortcuts, shortcuts_layout = self._card('快捷入口')
+        self.shortcuts = shortcuts = QWidget(self.view)
+        shortcuts_layout = QVBoxLayout(shortcuts)
+        shortcuts_layout.setContentsMargins(0, 0, 0, 0)
+        invitation = QHBoxLayout()
+        self.mascot = RemielleMascot(self.game_column, size=68)
+        invitation.addWidget(self.mascot)
+        self.chat_button = PushButton(FluentIcon.CHAT, '今天想让我做什么？', self.game_column)
+        self.chat_button.setAccessibleName('和蕾米埃尔对话，安排任务')
+        self.chat_button.setToolTip('打开对话，和蕾米埃尔一起安排任务')
+        self.chat_button.clicked.connect(lambda: self.navigate('chat_interface'))
+        self.chat_button.setMinimumHeight(46)
+        setCustomStyleSheet(self.chat_button, *[
+            f'PushButton {{ background: {p.selected}; color: {p.rose}; border: 1px solid transparent;'
+            f' border-radius: 19px; border-bottom-left-radius: 3px; }}'
+            f'PushButton:hover, PushButton:focus {{ border-color: {p.rose}; }}'
+            f'PushButton:pressed {{ background: {p.hover}; }}'
+            for p in (LIGHT_PALETTE, DARK_PALETTE)
+        ])
+        invitation.addWidget(self.chat_button, 1)
+        game_layout.insertLayout(1, invitation)
+        self.mascot.poseChanged.connect(self._mascot_reply)
         self.shortcut_grid = QGridLayout()
         self.shortcut_grid.setSpacing(10)
         self.shortcut_buttons: list[PushButton] = []
@@ -232,30 +265,36 @@ class RemielleHomeInterface(BaseInterface):
             button.clicked.connect(lambda checked=False, name=target: self.navigate(name))
             self.shortcut_buttons.append(button)
         shortcuts_layout.addLayout(self.shortcut_grid)
-        game_layout.addWidget(shortcuts)
+        side_layout.addWidget(shortcuts)
         game_layout.addStretch(1)
         self._checks_account: int | None = None
         self.configure_button: PushButton = PushButton('前往配置', self.view)
         self.configure_button.hide()
         self.configure_button.clicked.connect(self._configure_missing)
-        checks, checks_layout = self._card('运行前检查', self.configure_button)
-        self.checks_text: BodyLabel = BodyLabel('正在检查配置', checks)
+        self.checks_row = QWidget(self.view)
+        checks_layout = QHBoxLayout(self.checks_row)
+        checks_layout.setContentsMargins(2, 0, 0, 0)
+        self.checks_text = CaptionLabel('正在检查配置', self.checks_row)
+        checks_layout.setSpacing(10)
         for label in (self.status_label, self.plan_text, self.last_text, self.checks_text):
             label.setTextFormat(Qt.TextFormat.PlainText)
         self.checks_text.setWordWrap(True)
         checks_layout.addWidget(self.checks_text)
+        checks_layout.addWidget(self.configure_button)
+        checks_layout.addStretch(1)
+        self.checks_row.hide()
+        layout.addWidget(self.checks_row)
         self.local_status = QWidget(self.side)
         local_layout = QVBoxLayout(self.local_status)
         local_layout.setContentsMargins(0, 0, 0, 0)
         local_layout.setSpacing(14)
-        local_layout.addWidget(checks)
         local_layout.addWidget(last)
         side_layout.addWidget(self.local_status)
         side_layout.addStretch(1)
         self.bottom: QBoxLayout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-        self.bottom.setSpacing(28)
-        self.bottom.addWidget(self.game_column, 1, Qt.AlignmentFlag.AlignTop)
-        self.bottom.addWidget(self.side, 0)
+        self.bottom.setSpacing(32)
+        self.bottom.addWidget(self.game_column, 5, Qt.AlignmentFlag.AlignTop)
+        self.bottom.addWidget(self.side, 7, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(self.bottom)
         credit = HyperlinkButton('https://www.taptap.cn/moment/829776654774569802?group_id=330333',
                                  '形象素材：绝区零官方表情包', self.view)
@@ -263,6 +302,10 @@ class RemielleHomeInterface(BaseInterface):
         layout.addStretch(1)
         self._apply_layout(1000)
         apply_control_skin(self.view)
+        self.checks_text.setTextColor(*tone_colors('gold'))
+        self.checks_text.setMinimumWidth(210)
+        self.status_label.setTextColor(*tone_colors('rose'))
+        self._refresh_greeting()
 
     def _card(self, title: str, action: QWidget | None = None) -> tuple[QWidget, QVBoxLayout]:
         card = QWidget(self.view)
@@ -313,6 +356,7 @@ class RemielleHomeInterface(BaseInterface):
         matching = controller is not None and controller.account == self.ctx.current_instance_idx
         snapshot = controller.snapshot if matching else {}
         self.stats[0].value.setText((snapshot.get('selected_role') or {}).get('nickname') or name)
+        self._refresh_greeting()
         connected = snapshot.get('state') == 'connected'
         self._has_profile = connected or bool(matching and controller.dashboard.get('sections'))
         self._place_local_status()
@@ -353,23 +397,30 @@ class RemielleHomeInterface(BaseInterface):
     def _apply_layout(self, width: int) -> None:
         if not hasattr(self, 'bottom'):
             return
-        wide = width >= 860
-        columns = 4 if width >= 975 or 575 <= width < 860 else 2
+        self._refresh_greeting()
+        wide = width >= 812
+        columns = 4 if width >= 1490 or 620 <= width < 840 else 2
         if self._shortcut_columns != columns:
             self._shortcut_columns = columns
             for index, button in enumerate(self.shortcut_buttons):
                 self.shortcut_grid.addWidget(button, index // columns, index % columns)
-        self.mascot.setVisible(width >= 520)
         if self._wide == wide:
             return
         self._wide = wide
-        self.bottom.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
-        self.side.setMinimumWidth(300 if wide else 0)
-        self.side.setMaximumWidth(312 if wide else 16777215)
+        # 账号和画廊占左侧主栏，操作与任务沿右侧对齐。窄窗先显示可操作的任务。
+        self.bottom.setDirection(QBoxLayout.Direction.RightToLeft if wide else QBoxLayout.Direction.TopToBottom)
+        self.bottom.setStretch(0, 5 if wide else 0)
+        self.bottom.setStretch(1, 7 if wide else 0)
+        self.side.setMinimumWidth(394 if wide else 0)
+        self.game_column.setMinimumWidth(320 if wide else 0)
         self._place_local_status()
 
     def _place_local_status(self) -> None:
-        """未连接时把本地信息放到空出的档案栏，窄窗仍优先显示启动操作。"""
+        """已绑定账号时平衡两栏的长度，窄窗优先显示日常与运行前检查。"""
+        where = self.game_column if self._wide and self._has_profile else self.side
+        if self.shortcuts.parentWidget() is not where:
+            where.layout().insertWidget(where.layout().count() - 1, self.shortcuts)
+            self.shortcuts.show()
         column = self.game_column if self._wide and not self._has_profile else self.side
         if self.local_status.parentWidget() is not column:
             layout = column.layout()
@@ -482,19 +533,35 @@ class RemielleHomeInterface(BaseInterface):
         if not open_preparation_issue(self, self.ctx, rows[index][1]):
             self.show_info_bar('配置页暂不可用', '请在任务或资源管理中处理此缺项。')
 
+    def _mascot_reply(self, index: int) -> None:
+        replies = ('今天想让我做什么？', '又被你发现了。聊聊？', '共犯，来对个暗号？',
+                   '有新委托？说来听听。', '偷会儿懒？我陪你。', '嘘，来聊点秘密。')
+        self.chat_button.setText(replies[index % len(replies)])
+
+    def _refresh_greeting(self) -> None:
+        now = datetime.now()
+        self.today.setText(f'{now.month:02d} 月 {now.day:02d} 日')
+        hour = now.hour
+        greeting = '早上好' if 5 <= hour < 11 else ('下午好' if 11 <= hour < 18 else '晚上好')
+        name = self.stats[0].value.text()
+        title = f'{greeting}，{name}' if name and name != '未知' else '今天的委托'
+        available = max(325, int(self.width() * .41) - 30)
+        self.greeting.setToolTip(title)
+        self.greeting.setText(self.greeting.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, available))
+
     def refresh_status(self) -> None:
         """只读取记录，不调用会重置任务或电量快照的检查方法。"""
         run = self.ctx.run_context
-        current = datetime.now()
-        self.today.setText(f'{current.month:02d} 月 {current.day:02d} 日')
-        hour = current.hour
-        greeting = '早上好' if 5 <= hour < 11 else ('下午好' if 11 <= hour < 18 else '晚上好')
-        self.greeting.setText(f'{greeting}，好好市民')
         self.stats[0].note.setText('当前配置与任务记录所属账号')
         ready = self.ctx.ready_for_application
         self.status_label.setText(run.run_status_text if ready else '正在初始化应用与任务')
-        self.start_button.setEnabled(ready and not run.is_busy)
+        busy = ready and run.is_busy
+        self.start_button.setEnabled(ready and not busy)
+        self.start_button.setVisible(not busy)
+        self.monitor_button.setVisible(busy)
         self._checks_account = None
+        missing: list[tuple[str, ApplicationIssue]] = []
+        check_failed = False
         errors: list[str] = []
         if self.miyoushe is None:
             self._refresh_miyoushe()
@@ -518,6 +585,7 @@ class RemielleHomeInterface(BaseInterface):
                     self._checks_account = self.ctx.current_instance_idx
             except Exception as error:
                 errors.append(f'运行前检查：{error}')
+                check_failed = True
                 self.checks_text.setText('检查暂不可用，请稍后重试。')
         else:
             self._set_plan_rows([])
@@ -530,6 +598,13 @@ class RemielleHomeInterface(BaseInterface):
                 self.stats[index].value.setText('未知')
                 self.stats[index].note.setText('正在初始化')
                 self.stats[index].progress.hide()
+        self.checks_row.setVisible(ready and (self._checks_account is not None or check_failed))
+        pending_ids = {issue.app_id for _, issue in missing} if self._checks_account is not None else set()
+        for app_id, name, status, code in self._plan_signature:
+            label = '待配置' if app_id in pending_ids and code not in (1, 2, 3) else status
+            row = self.plan_rows[app_id]
+            if row.status_label.text() != label:
+                row.update_content(name, label)
         self.configure_button.setVisible(self._checks_account is not None)
         self.configure_button.setEnabled(ready and not run.is_busy)
         try:
@@ -537,7 +612,7 @@ class RemielleHomeInterface(BaseInterface):
             summary = controller.overview_summary() if controller is not None else {}
             moment = summary.get('next_run')
             self.stats[3].value.setText(moment.strftime('%m-%d %H:%M') if moment else '未安排')
-            self.stats[3].note.setText(summary.get('next_name') or '前往「定时计划」管理计划')
+            self.stats[3].note.setText(summary.get('next_name') or '暂无定时任务')
         except Exception as error:
             errors.append(f'定时计划：{error}')
             self.stats[3].value.setText('不可用')
@@ -602,16 +677,13 @@ class RemielleHomeInterface(BaseInterface):
         self._plan_signature = signature
         existing = self.plan_rows.copy()
         self.plan_rows.clear()
-        for index, (app_id, name, status, code) in enumerate(rows):
-            icon = FluentIcon.ACCEPT if code == AppRunRecord.STATUS_SUCCESS else (
-                FluentIcon.CLOSE if code == AppRunRecord.STATUS_FAIL else FluentIcon.PLAY
-            )
+        for index, (app_id, name, status, _) in enumerate(rows):
             button = existing.pop(app_id, None)
             if button is None:
-                button = RemielleTaskRow(name, status, icon, self.plan_card)
+                button = RemielleTaskRow(name, status, self.plan_card)
                 button.clicked.connect(lambda checked=False, key=app_id: self._open_task(key))
             else:
-                button.update_content(name, status, icon)
+                button.update_content(name, status)
             if self._plan_rows_layout.indexOf(button) != index:
                 self._plan_rows_layout.insertWidget(index, button)
             self.plan_rows[app_id] = button
@@ -625,11 +697,14 @@ class RemielleHomeInterface(BaseInterface):
         """按真实记录原位筛选，保留列表顺序和可点击控件。"""
         filtered = self.pending_only.isChecked()
         self.pending_only.setEnabled(bool(self._plan_signature))
-        visible = 0
-        for app_id, _, _, code in self._plan_signature:
+        visible = []
+        for index, (app_id, _, _, code) in enumerate(self._plan_signature, 1):
             show = not filtered or code != AppRunRecord.STATUS_SUCCESS
             self.plan_rows[app_id].setVisible(show)
-            visible += int(show)
+            if show:
+                visible.append((index, self.plan_rows[app_id]))
+        for position, (number, button) in enumerate(visible):
+            button.stop.position(number, position == 0, position + 1 == len(visible))
         self.filtered_empty.setVisible(bool(self._plan_signature) and not visible)
 
     def _open_task(self, app_id: str) -> None:

@@ -1,4 +1,4 @@
-"""蕾米埃尔看板娘：官方表情包轮换，点按弹性动效与三月七小助手一致。"""
+"""蕾米埃尔看板娘，支持官方表情包和本地模型预览。"""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from PySide6.QtGui import (
     QPainter,
     QPaintEvent,
     QPen,
+    QPixmap,
     QRadialGradient,
     QShowEvent,
 )
@@ -91,6 +92,7 @@ class RemielleMascot(QWidget):
         root = Path(get_work_dir()) / DEFAULT_ASSET_DIR if asset_dir is None else Path(asset_dir)
         self._poses: list[Path] = sorted(root.glob('*.gif')) if root.is_dir() else []
         self._size = max(64, size)
+        self.model = QPixmap()
         self._index = 0
         self._press_position = None
         self._dragging = False
@@ -162,6 +164,14 @@ class RemielleMascot(QWidget):
             else:
                 break
 
+    def set_model(self, image: QPixmap) -> None:
+        self.model = image
+        if image.isNull():
+            self._bind(self._index)
+        elif self._movie is not None:
+            self._movie.stop()
+        self.update()
+
     def _bind(self, index: int) -> None:
         if self._movie is not None and self._movie is not self._movies.get(index):
             self._movie.stop()
@@ -171,7 +181,7 @@ class RemielleMascot(QWidget):
         if movie is None:
             return
         movie.jumpToFrame(0)
-        if self.isVisible() and not reduce_motion():
+        if self.isVisible() and self.model.isNull() and not reduce_motion():
             movie.start()
         self.update()
 
@@ -228,7 +238,7 @@ class RemielleMascot(QWidget):
             self._movies.clear()
             self._bind(self._index)
             return
-        if self._movie is not None and self._movie.isValid() and not reduce_motion():
+        if self.model.isNull() and self._movie is not None and self._movie.isValid() and not reduce_motion():
             self._movie.start()
 
     def hideEvent(self, event: QHideEvent) -> None:
@@ -304,9 +314,9 @@ class RemielleMascot(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         movie = self._movie
-        if movie is None:
+        if self.model.isNull() and movie is None:
             return
-        frame = movie.currentPixmap()
+        frame = movie.currentPixmap() if self.model.isNull() else self.model
         if frame.isNull():
             return
         painter = QPainter(self)
@@ -316,7 +326,7 @@ class RemielleMascot(QWidget):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), 10, 10)
         painter.save()
-        sx, sy = self._scale()
+        sx, sy = self._scale() if self.model.isNull() else (1., 1.)
         painter.translate(self.width() / 2, self.height() - 2)
         painter.scale(sx, sy)
         target = QRectF(-self._size / 2, -self._size, self._size, self._size)

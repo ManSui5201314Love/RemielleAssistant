@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import cos, sin
 from typing import Literal
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPaintEvent, QPen
+from PySide6.QtGui import (
+    QColor,
+    QFontMetrics,
+    QLinearGradient,
+    QPainter,
+    QPaintEvent,
+    QPen,
+)
 from PySide6.QtWidgets import QWidget
 from qfluentwidgets import (
     BodyLabel,
@@ -15,6 +23,7 @@ from qfluentwidgets import (
     ExpandSettingCard,
     FluentIcon,
     HyperlinkButton,
+    LineEdit,
     ListWidget,
     Pivot,
     PrimaryPushButton,
@@ -56,18 +65,18 @@ class RemiellePalette:
 
 
 LIGHT_PALETTE = RemiellePalette(
-    canvas='#f5f5f7', panel_top='#ffffff', panel_bottom='#ffffff',
-    hero_top='#f4f1f8', hero_bottom='#efedf5', edge='#dedee3',
-    text='#1d1d1f', muted='#626267', violet='#7052a3', rose='#a33259',
-    aqua='#237754', gold='#87601b', on_accent='#ffffff',
-    hover='#eeeef1', selected='#e8e1f1', success='#237754', error='#b32644',
+    canvas='#fbf8fc', panel_top='#ffffff', panel_bottom='#fcf8fc',
+    hero_top='#ffdae9', hero_bottom='#e5dcff', edge='#e7dbe5',
+    text='#302338', muted='#66546b', violet='#66429a', rose='#a52560',
+    aqua='#166c56', gold='#80500d', on_accent='#ffffff',
+    hover='#f8eaf3', selected='#fad9e9', success='#146949', error='#af263c',
 )
 DARK_PALETTE = RemiellePalette(
-    canvas='#161618', panel_top='#242426', panel_bottom='#242426',
-    hero_top='#292630', hero_bottom='#24232b', edge='#444448',
-    text='#f5f5f7', muted='#b0b0b6', violet='#c9aff4', rose='#f3a8bd',
-    aqua='#9acfb8', gold='#e3c18d', on_accent='#21182f',
-    hover='#303033', selected='#3b3348', success='#9acfb8', error='#f3a8bd',
+    canvas='#1b1621', panel_top='#29222f', panel_bottom='#231c29',
+    hero_top='#58223f', hero_bottom='#37244e', edge='#4b394c',
+    text='#fff4fa', muted='#d2bbcf', violet='#d6b7ff', rose='#ffabc9',
+    aqua='#8cddc5', gold='#ffcd89', on_accent='#361225',
+    hover='#39293c', selected='#5a2943', success='#8de1c1', error='#ff9e9e',
 )
 
 
@@ -85,6 +94,24 @@ def translucent(color: str, alpha: int) -> QColor:
     return result
 
 
+def ribbon_gradient(area: QRectF, phase: float, *, feather: bool = False) -> QLinearGradient:
+    """沿标题移动色带中心，首尾相接。首页右侧渐隐，保留原图色彩。"""
+    palette = skin_palette()
+    pink, lilac = QColor(palette.hero_top), QColor(palette.hero_bottom)
+    light = QColor('#67304d' if isDarkTheme() else '#fff1f5')
+    # 两个波峰的轨迹不同，避免整块画面来回平移。
+    slope = .35 + .34 * cos(phase)
+    wash = QLinearGradient(area.left(), area.top(), area.right(), area.top() + area.height() * slope)
+    wash.setColorAt(0, pink)
+    wash.setColorAt(.28 + .18 * sin(phase), light)
+    wash.setColorAt(.62 + .13 * cos(phase), lilac)
+    if feather:
+        wash.setColorAt(1, translucent(palette.hero_bottom, 0))
+    else:
+        wash.setColorAt(.93 + .06 * sin(phase), pink)
+    return wash
+
+
 def apply_primary_skin(button: PrimaryPushButton | TransparentTogglePushButton) -> None:
     """只修改产品操作按钮，不覆盖用户保存的全局主题色。"""
     # 筛选按钮只在选中时使用强调色；其余状态保留透明背景。
@@ -92,8 +119,8 @@ def apply_primary_skin(button: PrimaryPushButton | TransparentTogglePushButton) 
     styles: list[str] = []
     for dark in (False, True):
         palette = skin_palette(dark)
-        normal = palette.violet
-        hover, pressed = ('#d5bef6', '#bca0e7') if dark else ('#654794', '#573b84')
+        normal = palette.rose
+        hover, pressed = ('#ffc4da', '#f592b7') if dark else ('#901d54', '#791845')
         styles.append(f'''
             {selector} {{
                 background: {normal}; color: {palette.on_accent};
@@ -123,10 +150,10 @@ def apply_entry_skin(button: PushButton) -> None:
             }}
             PushButton:hover {{
                 background: {palette.hover};
-                border-color: {palette.violet};
+                border-color: {palette.rose};
             }}
             PushButton:pressed {{ background: {palette.selected}; }}
-            PushButton:focus {{ border: 2px solid {palette.violet}; }}
+            PushButton:focus {{ border: 2px solid {palette.rose}; }}
         ''')
     setCustomStyleSheet(button, styles[0], styles[1])
 
@@ -140,15 +167,17 @@ def apply_control_skin(root: QWidget) -> None:
         if isinstance(control, PrimaryPushButton | TransparentTogglePushButton):
             apply_primary_skin(control)
         elif isinstance(control, SwitchButton):
-            control.setCheckedIndicatorColor(LIGHT_PALETTE.violet, DARK_PALETTE.violet)
+            control.setCheckedIndicatorColor(LIGHT_PALETTE.rose, DARK_PALETTE.rose)
         elif isinstance(control, CheckBox | ListWidget):
-            control.setCheckedColor(LIGHT_PALETTE.violet, DARK_PALETTE.violet)
+            control.setCheckedColor(LIGHT_PALETTE.rose, DARK_PALETTE.rose)
+        elif isinstance(control, LineEdit):
+            control.setCustomFocusedBorderColor(LIGHT_PALETTE.rose, DARK_PALETTE.rose)
         elif isinstance(control, Pivot):
-            control.setIndicatorColor(LIGHT_PALETTE.violet, DARK_PALETTE.violet)
+            control.setIndicatorColor(LIGHT_PALETTE.rose, DARK_PALETTE.rose)
         elif isinstance(control, HyperlinkButton):
             setCustomStyleSheet(control,
-                                f'HyperlinkButton {{ color: {LIGHT_PALETTE.violet}; }}',
-                                f'HyperlinkButton {{ color: {DARK_PALETTE.violet}; }}')
+                                f'HyperlinkButton {{ color: {LIGHT_PALETTE.rose}; }}',
+                                f'HyperlinkButton {{ color: {DARK_PALETTE.rose}; }}')
         else:
             continue
         control.setProperty('remielleControlSkin', True)
@@ -177,6 +206,9 @@ def apply_settings_skin(root: QWidget) -> None:
     """为现有设置卡绘制产品材质，不替换控件、信号或配置适配器。"""
     apply_control_skin(root)
     for card in root.findChildren(SettingCard):
+        if card.property('remielleSettingsSkin'):
+            continue
+        card.setProperty('remielleSettingsSkin', True)
         styles = []
         for dark in (False, True):
             palette = skin_palette(dark)
@@ -238,4 +270,6 @@ class RemielleIconBadge(QWidget):
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(translucent(color, 30 if isDarkTheme() else 24))
         painter.drawRoundedRect(QRectF(self.rect()), 10, 10)
-        self._icon.render(painter, QRectF(9, 9, 16, 16), fill=color)
+        size = round(self.width() * .48)
+        margin = (self.width() - size) / 2
+        self._icon.render(painter, QRectF(margin, margin, size, size), fill=color)

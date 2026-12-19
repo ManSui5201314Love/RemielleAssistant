@@ -40,6 +40,8 @@ config/one_dragon.yml
 config/schedule.yml
 config/remielle_ai.yml
 config/remielle_ai.lock
+config/remielle_desktop_pet.json
+config/remielle_models.json
 config/ai/
 config/miyoushe/
 config/pip.yml

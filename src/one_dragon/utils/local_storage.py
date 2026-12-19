@@ -6,16 +6,22 @@ import tempfile
 from pathlib import Path
 
 
-def atomic_write(path: Path, content: bytes) -> None:
-    """写入完整临时文件再替换，失败时保留原文件。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
+def atomic_write(path: Path, content: bytes, *, overwrite: bool = True) -> None:
+    """完整落盘后再发布。仅新建模式要求已有父目录，且并发同名文件优先。"""
+    if overwrite:
+        path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
     try:
         with os.fdopen(descriptor, 'wb') as stream:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        if overwrite:
+            os.replace(temporary, path)
+        elif os.name == 'nt':
+            os.rename(temporary, path)  # Windows 拒绝替换存在的目标。
+        else:
+            os.link(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
 

@@ -51,7 +51,14 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import _native as core
 import numpy as np
-assert core.API_VERSION == 1
+assert core.API_VERSION == 2
+image = np.zeros((3, 3, 4), np.uint8)
+vertices = np.array([[0, 0, 0, 0, 0, 1], [3, 0, 0, 0, 0, 1], [0, 3, 0, 0, 0, 1]], np.float32)
+core.paint_layer(image, np.ones((3, 3), np.float32), vertices, np.arange(3, dtype=np.int32),
+                 np.full((1, 1, 4), 255, np.uint8), 1.0)
+assert image[0, 0, 3] == 255 and image[2, 2, 3] == 0
+assert core.color_span(np.zeros((1, 2, 3), np.uint8), (0, 0, 0), (1, 1, 1), 100) == 100
+assert core.nms_sorted(np.array([[0, 0, 2, 2], [0, 0, 2, 2]], np.float32), .5) == [0]
 assert core.measure_gray(np.array([[200, 30, 60]], np.uint8), 90, 255, 120, 0, 30, False) == 60
 t = core.pack_rgb(np.array([[[255, 0, 128]]], np.uint8), 2, 1)
 assert t.shape == (1, 3, 1, 2) and t[0, 0, 0, 0] == 1 and t[0, 1, 0, 1] == np.float32(114/255)

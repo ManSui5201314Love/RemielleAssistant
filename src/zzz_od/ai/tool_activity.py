@@ -4,6 +4,9 @@ from __future__ import annotations
 from typing import Any
 
 TOOL_TITLES: dict[str, str] = {
+    'desktop_list': '浏览文件夹', 'desktop_read': '读取文本', 'desktop_create': '新建文件',
+    'desktop_mkdir': '新建文件夹', 'desktop_edit': '修改文本', 'desktop_move': '移动或重命名文件',
+    'desktop_delete': '永久删除文件', 'desktop_launch': '打开程序',
     'get_account_state': '查看账号状态', 'get_run_result': '核对运行结果',
     'get_task_options': '核对日常与副本', 'draft_task_plan': '整理本次清单',
     'list_tasks': '查找可用任务', 'list_schedules': '查看定时计划',

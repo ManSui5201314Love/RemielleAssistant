@@ -4,7 +4,7 @@ import numpy as np
 from cv2.typing import MatLike
 
 from one_dragon.utils import cv2_utils
-from remielle_core.vision import measure_bar
+from remielle_core.vision import color_span, measure_bar
 from zzz_od.context.zzz_context import ZContext
 from zzz_od.game_data.agent import AgentStateDef
 
@@ -155,30 +155,8 @@ def check_length_by_foreground_color(
     if template is None:
         return 0
     part = cv2_utils.crop_image_only(screen, template.get_template_rect_by_point())
-    to_check = part
-
-    mask = filter_by_color(to_check, state_def)
-    # 查找所有非零（白色）像素的坐标
-    white_pixels_coords = cv2.findNonZero(mask)
-
-    if white_pixels_coords is None:
-        # 如果没有找到任何白色像素，则长度为0
-        fg_cnt = 0
-    else:
-        # 使用 boundingRect 计算所有非零像素的最小外接矩形
-        _, _, w, _ = cv2.boundingRect(white_pixels_coords)
-        fg_cnt = w # 我们需要的长度就是这个矩形的宽度
-
-    total_cnt = part.shape[1] # 裁剪区域的总宽度，即横条可能达到的最大水平长度
-
-    # 边界检查
-    if fg_cnt < 0:
-        fg_cnt = 0
-    # 这里的 total_cnt 已经是宽度，所以 fg_cnt 应该与宽度比较
-    if fg_cnt > total_cnt:
-        fg_cnt = total_cnt
-
-    return int(fg_cnt * state_def.max_length / total_cnt)
+    return color_span(part, state_def.max_length, state_def.hsv_color, state_def.hsv_color_diff,
+                      state_def.lower_color, state_def.upper_color)
 
 
 def check_template_not_found(

@@ -22,6 +22,7 @@ from qfluentwidgets import (
 
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from zzz_od.branding import APP_VERSION
+from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_mascot import RemielleMascot
 from zzz_od.gui.widgets.remielle_page import RemiellePageHeader
 from zzz_od.gui.widgets.remielle_theme import (
@@ -29,6 +30,7 @@ from zzz_od.gui.widgets.remielle_theme import (
     LIGHT_PALETTE,
     RemielleIconBadge,
     SkinTone,
+    apply_control_skin,
 )
 
 if TYPE_CHECKING:
@@ -41,7 +43,7 @@ class ToolEntryButton(PushButton):
     def __init__(self, name: str, description: str, icon: FluentIcon, tone: SkinTone,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent=parent)
-        self.setMinimumHeight(72)
+        self.setMinimumHeight(84)
         self.setAccessibleName(name)
         self.setToolTip(description)
         self.setAccessibleDescription(description)
@@ -58,6 +60,7 @@ class ToolEntryButton(PushButton):
         row.setContentsMargins(10, 9, 14, 9)
         row.setSpacing(14)
         picture = RemielleIconBadge(icon, self, tone)
+        picture.setFixedSize(48, 48)
         text = QWidget(self)
         column = QVBoxLayout(text)
         column.setContentsMargins(0, 0, 0, 0)
@@ -102,15 +105,16 @@ class RemielleToolsInterface(BaseInterface):
         self.find_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.find_shortcut.activated.connect(self.search.setFocus)
         layout.addWidget(header)
-        self._assistant = assistant = QWidget(content)
+        self._assistant = assistant = RemielleCard(content, hero=True)
         banner = QHBoxLayout(assistant)
-        banner.setContentsMargins(0, 0, 0, 0)
-        self.mascot = RemielleMascot(assistant, size=78)
+        banner.setContentsMargins(16, 12, 16, 12)
+        self.mascot = RemielleMascot(assistant, size=100)
         banner.addWidget(self.mascot)
         assistant_column = QVBoxLayout()
+        assistant_column.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         banner.addLayout(assistant_column, 1)
         assistant_column.setSpacing(8)
-        self.update_status = CaptionLabel(f'蕾米埃尔小助手 {APP_VERSION}', assistant)
+        self.update_status = BodyLabel(f'蕾米埃尔小助手 {APP_VERSION}', assistant)
         self.update_status.setTextFormat(Qt.TextFormat.PlainText)
         self.update_status.setWordWrap(True)
         assistant_column.addWidget(self.update_status)
@@ -186,6 +190,7 @@ class RemielleToolsInterface(BaseInterface):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(content)
         outer.addWidget(scroll)
+        apply_control_skin(content)
         self._filter()
 
     def open_route(self, route: str) -> None:

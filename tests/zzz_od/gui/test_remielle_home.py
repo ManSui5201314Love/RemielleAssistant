@@ -389,3 +389,61 @@ def test_plan_row_keeps_status_visible_and_full_row_navigates(page, monkeypatch)
     row.setFocus()
     QTest.keyClick(row, Qt.Key.Key_Space)
     assert opened.call_count == 2
+
+
+def test_active_run_entry_and_unknown_name_do_not_start_again(page, monkeypatch):
+    page.ctx.one_dragon_config.current_active_instance.name = '01'
+    page.ctx.run_context.is_busy = True
+    page.refresh_status()
+    assert '01' not in page.greeting.text()
+    assert page.start_button.isHidden() and not page.monitor_button.isHidden()
+    opened = Mock()
+    monkeypatch.setattr(page, 'navigate', opened)
+    page.monitor_button.click()
+    opened.assert_called_once_with('one_dragon_interface')
+    assert not page.ctx.signal.start_onedragon
+    page.ctx.run_context.is_busy = False
+    page.refresh_status()
+    assert not page.start_button.isHidden() and page.monitor_button.isHidden()
+
+
+def test_route_filter_preserves_stop_position_and_chat_opens(page, monkeypatch):
+    page._set_plan_rows([('a', '完成', '已完成', 1), ('b', '待办', '待运行', 0)])
+    page.pending_only.setChecked(True)
+    assert page.plan_rows['a'].isHidden()
+    assert page.plan_rows['b'].stop._stop == (2, True, True)
+    page.pending_only.setChecked(False)
+    assert page.plan_rows['b'].stop._stop == (2, False, True)
+    opened = Mock()
+    monkeypatch.setattr(page, 'navigate', opened)
+    page.chat_button.click()
+    opened.assert_called_once_with('chat_interface')
+
+
+def test_default_width_keeps_the_four_note_values_aligned(page, app):
+    page._has_profile = True
+    page._apply_layout(1026)
+    assert page.bottom.direction() == home.QBoxLayout.Direction.RightToLeft
+    page.stats[2].value.setText('180 / 240')
+    page.stats[2].show()
+    daily = page.miyoushe_card.daily
+    daily.set_notes({
+        'engagement': {'current': 300, 'maximum': 400},
+        'bounty_commission': {'current': 1, 'maximum': 4},
+        'weekly_task': {'current': 2, 'maximum': 3},
+    }, False)
+    daily.show()
+    panel = page.miyoushe_card
+    panel.setParent(None)
+    try:
+        panel.resize(548, 600)
+        panel.show()
+        app.processEvents()
+        assert daily._columns == 3
+        assert daily.metrics['weekly_task'][0].y() == daily.metrics['engagement'][0].y()
+        panel.resize(440, 600)
+        app.processEvents()
+        assert panel.notes_row.direction() == home.QBoxLayout.Direction.TopToBottom
+    finally:
+        panel.close()
+        panel.setParent(page.side)

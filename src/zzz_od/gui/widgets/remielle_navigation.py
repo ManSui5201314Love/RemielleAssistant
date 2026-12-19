@@ -8,6 +8,7 @@ from PySide6.QtGui import (
     QColor,
     QIcon,
     QKeySequence,
+    QLinearGradient,
     QMouseEvent,
     QPainter,
     QPaintEvent,
@@ -87,7 +88,7 @@ class RemielleNavigationHeader(NavigationWidget):
         self.account_button.setMinimumHeight(38)
         layout.addWidget(self.account_button)
         self.search: SearchLineEdit = SearchLineEdit(self)
-        self.search.setPlaceholderText('搜索功能入口')
+        self.search.setPlaceholderText('搜索   Ctrl+K')
         self.search.setAccessibleName('搜索功能入口')
         self.search.setToolTip('搜索功能入口（Ctrl+K）')
         layout.addWidget(self.search)
@@ -113,6 +114,11 @@ class RemielleNavigationAction(NavigationWidget):
         layout.setContentsMargins(0, 2, 10, 2)
         layout.setSpacing(4)
         original.setParent(self)
+        if original.objectName() == 'back_nav_btn':
+            original.setFixedWidth(36)
+            original.setSelectedColor(LIGHT_PALETTE.rose, '#973664')
+            layout.setContentsMargins(14, 2, 10, 2)
+            layout.setSpacing(8)
         layout.addWidget(original)
         title = '返回上级页面' if original.objectName() == 'back_nav_btn' else '画中画模式'
         self.label: BodyLabel = BodyLabel(title, self)
@@ -169,7 +175,11 @@ class RemielleNavigationInterface(NavigationInterface):
     def paintEvent(self, event: QPaintEvent) -> None:
         palette = skin_palette()
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(palette.panel_top if self.isHidden() else palette.hover))
+        paper = QLinearGradient(0, 0, 0, self.height())
+        paper.setColorAt(0, QColor(palette.hero_top))
+        paper.setColorAt(.5, QColor(palette.panel_top))
+        paper.setColorAt(1, QColor(palette.panel_bottom))
+        painter.fillRect(self.rect(), paper)
         painter.setPen(QColor(palette.edge))
         painter.drawLine(self.width() - 1, 0, self.width() - 1, self.height())
 
@@ -183,6 +193,7 @@ class RemielleNavigationInterface(NavigationInterface):
         self.menu_button.setToolTip('导航与侧栏\nCtrl+Shift+B 收起或展开 · Ctrl+K 搜索')
         self.menu_button.clicked.connect(self._show_navigation_menu)
         title_bar.hBoxLayout.insertWidget(0, self.menu_button)
+        self._sync_titlebar()
         for keys, callback in [('Ctrl+Shift+B', self.toggle_sidebar), ('Ctrl+K', self.show_and_focus_search)]:
             shortcut = QShortcut(QKeySequence(keys), self.window())
             shortcut.activated.connect(callback)
@@ -201,6 +212,11 @@ class RemielleNavigationInterface(NavigationInterface):
     def _sync_titlebar(self) -> None:
         title_bar = getattr(self.window(), 'titleBar', None)
         if title_bar is not None:
+            # 展开侧栏时已有品牌和版本，保留系统窗口标题供任务栏和读屏使用。
+            for name in ('titleLabel', 'iconLabel'):
+                label = getattr(title_bar, name, None)
+                if label is not None:
+                    label.setVisible(self.isHidden())
             offset = 0 if self.isHidden() else self.width()
             title_bar.setGeometry(offset, 0, self.window().width() - offset, 32)
 
@@ -258,21 +274,24 @@ class RemielleNavigationInterface(NavigationInterface):
             painter = QPainter(target)
             painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
             painter.setPen(Qt.PenStyle.NoPen)
-            rect = QRectF(target.rect()).adjusted(1, 1, -1, -1)
+            rect = QRectF(target.rect()).adjusted(6, 1, -6, -1)
             if item.isSelected or target.isEnter:
-                painter.setBrush(QColor(palette.selected if item.isSelected else palette.canvas))
-                painter.drawRoundedRect(rect, 8, 8)
-            item.icon().paint(painter, 14, (target.height() - 16) // 2, 16, 16)
+                painter.setBrush(QColor(palette.selected if item.isSelected else palette.hover))
+                painter.drawRoundedRect(rect, 10, 10)
+            if item.isSelected:
+                painter.setBrush(QColor(palette.rose))
+                painter.drawRoundedRect(QRectF(8, rect.center().y() - 8, 3, 16), 1.5, 1.5)
+            item.icon().paint(painter, 23, (target.height() - 17) // 2, 17, 17)
             row_font = item.font()
             if item.isSelected:
                 row_font.setWeight(row_font.Weight.DemiBold)
             painter.setFont(row_font)
-            painter.setPen(QColor(palette.violet if item.isSelected else palette.text))
-            painter.drawText(QRectF(44, 0, target.width() - 54, target.height()),
+            painter.setPen(QColor(palette.rose if item.isSelected else palette.text))
+            painter.drawText(QRectF(54, 0, target.width() - 68, target.height()),
                              Qt.AlignmentFlag.AlignVCenter, item.text())
             if item.hasFocus():
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.setPen(QPen(QColor(palette.violet), 2))
+                painter.setPen(QPen(QColor(palette.rose), 2))
                 painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 7, 7)
 
         item.itemWidget.paintEvent = paint

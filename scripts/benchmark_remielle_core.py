@@ -14,6 +14,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
+from one_dragon.utils import cv2_utils
+from one_dragon.yolo.detect_utils import compute_iou, nms
 from one_dragon.yolo.onnx_utils import scale_input_image_u
 from remielle_core import vision
 
@@ -24,6 +26,22 @@ def old_bar(image: np.ndarray) -> int:
     hit = np.where((gray >= 90) & (gray <= 255))
     length = np.max(hit, initial=0) - np.min(hit, initial=gray.size + 1) + 1
     return int(max(length, 0) * 120 / gray.size) if gray.size else 0
+
+
+def old_color(image: np.ndarray) -> int:
+    hsv = cv2_utils.filter_by_color(image, mode='hsv', hsv_color=(95, 100, 190), hsv_diff=(35, 155, 70))
+    hits = cv2.findNonZero(hsv)
+    return cv2.boundingRect(hits)[2] * 160 // image.shape[1] if hits is not None else 0
+
+
+def old_nms(boxes: np.ndarray, scores: np.ndarray) -> list:
+    order = np.argsort(scores)[::-1]
+    keep = []
+    while order.size:
+        keep.append(order[0])
+        overlaps = compute_iou(boxes[order[0]], boxes[order[1:]])
+        order = order[np.where(overlaps < 0.45)[0] + 1]
+    return keep
 
 
 def old_tensor(image: np.ndarray) -> np.ndarray:
@@ -69,6 +87,12 @@ def main() -> None:
     bar = scene[74:75, 379:564]
     expected_tensor = old_tensor(scene)
     expected_bar = old_bar(bar)
+    strip = scene[100:101, 768:796]
+    expected_color = old_color(strip)
+    boxes = rng.integers(0, 100, (64, 4)).astype(np.float32)
+    boxes[:, 2:] += boxes[:, :2] + 8
+    scores = rng.random(len(boxes), dtype=np.float32)
+    expected_indices = old_nms(boxes, scores)
     original = vision.native
     results = {}
     try:
@@ -83,9 +107,17 @@ def main() -> None:
             def tensor(mode: str = name) -> np.ndarray:
                 return old_tensor(scene) if mode == 'baseline' else scale_input_image_u(scene, 640, 640)[0]
 
-            if gauge() != expected_bar or not np.array_equal(tensor(), expected_tensor):
+            def color(mode: str = name) -> int:
+                return old_color(strip) if mode == 'baseline' else vision.color_span(strip, 160, (95, 100, 190), (35, 155, 70))
+
+            def suppress(mode: str = name) -> list:
+                return old_nms(boxes, scores) if mode == 'baseline' else nms(boxes, scores, 0.45)
+
+            if (gauge() != expected_bar or not np.array_equal(tensor(), expected_tensor)
+                    or color() != expected_color or suppress() != expected_indices):
                 raise RuntimeError(f'{name} 结果与基线不一致')
-            results[name] = {'bar': measure(gauge, 10000), 'preprocess': measure(tensor, 400)}
+            results[name] = {'bar': measure(gauge, 10000), 'preprocess': measure(tensor, 400),
+                             'color_bar': measure(color, 10000), 'nms_64': measure(suppress, 400)}
     finally:
         vision.native = original
     print(json.dumps({'two_cores': options.two_cores, 'results': results}, ensure_ascii=False, indent=2))

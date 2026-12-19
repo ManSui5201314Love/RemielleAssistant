@@ -209,6 +209,8 @@ class DailySummary(QWidget):
             number.setTextFormat(Qt.TextFormat.PlainText)
             bar = ProgressBar(item, useAni=False)
             bar.setFixedHeight(4)
+            # Qt 默认给进度条预留百分比文字宽度，这里数值已经单独呈现。
+            bar.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             bar.setCustomBarColor(*tone_colors(tone))
             bar.setAccessibleName(caption)
             for widget in (title, number, bar):
@@ -290,14 +292,14 @@ class MiyousheOverviewCard(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
-        self.banner = RemielleCard(self, hero=True)
+        self.banner = RemielleCard(self)
         self.banner.setMinimumHeight(216)
         spotlight = QHBoxLayout(self.banner)
-        spotlight.setContentsMargins(24, 18, 20, 18)
+        spotlight.setContentsMargins(18, 14, 16, 14)
         spotlight.setSpacing(16)
         identity = QVBoxLayout()
         identity.setSpacing(5)
-        self.profile = TitleLabel('未知', self.banner)
+        self.profile = SubtitleLabel('未知', self.banner)
         plain_label(self.profile)
         identity.addWidget(self.profile)
         self.role_caption = CaptionLabel(self)
@@ -358,7 +360,9 @@ class MiyousheOverviewCard(QWidget):
         for label in (self.roster, self.gacha):
             plain_label(label)
         self.daily = DailySummary(self)
-        self.notes_row.addWidget(self.daily, 2)
+        self.daily.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        # 给电量和常见的三项日常各留一份宽度，默认 1280 窗口也能排成一行。
+        self.notes_row.addWidget(self.daily, 3)
         roster_heading = QHBoxLayout()
         self.roster_title = SubtitleLabel('代理人', self)
         roster_heading.addWidget(self.roster_title, 1)
@@ -442,7 +446,7 @@ class MiyousheOverviewCard(QWidget):
         for element in (self.daily, self.roster_title, self.roster, self.roster_button,
                         self.gacha_title, self.gacha, self.gacha_button):
             element.setVisible(has_data)
-        self.banner.setMinimumHeight(216 if has_data else 152)
+        self.banner.setMinimumHeight(194 if has_data else 136)
         self.refresh_button.setVisible(connected)
         self.metric_strip.setVisible(connected)
         self.refresh_button.setEnabled(bool(controller and connected and not controller.busy))

@@ -13,6 +13,8 @@ from PySide6.QtWidgets import QLabel, QMenu, QVBoxLayout, QWidget
 
 from one_dragon.utils.os_utils import get_work_dir
 from zzz_od.gui.widgets.remielle_mascot import RemielleMascot
+from zzz_od.gui.widgets.remielle_model import Wardrobe
+from zzz_od.gui.widgets.remielle_visual_preferences import reduce_motion
 
 
 class DesktopPet(QWidget):
@@ -51,6 +53,13 @@ class DesktopPet(QWidget):
             lambda point: self.menu(self.mascot.mapTo(self, point)))
 
     def interact(self) -> None:
+        self.say('蕾米埃尔在这里陪你。')
+
+    def say(self, message: str) -> None:
+        self.bubble.setTextFormat(Qt.TextFormat.PlainText)
+        self.bubble.setWordWrap(True)
+        self.bubble.setMaximumWidth(self.manager.state['size'])
+        self.bubble.setText(message)
         self.bubble.show()
         self.bubble_timer.start(2500)
 
@@ -77,7 +86,9 @@ class DesktopPet(QWidget):
 
     def menu(self, position: QPoint) -> None:
         menu = QMenu(self)
+        self.manager.models.populate('pet', menu.addMenu('桌宠形象'))
         poses = menu.addMenu('切换动作')
+        poses.setEnabled(self.mascot.model.isNull())
         for index in range(self.mascot.pose_count):
             poses.addAction(f'动作 {index + 1}', lambda i=index: self.mascot.set_pose(i))
         sizes = menu.addMenu('大小')
@@ -89,6 +100,7 @@ class DesktopPet(QWidget):
             action.setChecked(self.manager.state[key])
             action.toggled.connect(lambda value, k=key: self.manager.set_option(k, value))
         pause = menu.addAction('暂停动画')
+        pause.setEnabled(self.mascot.model.isNull())
         pause.setCheckable(True)
         pause.setChecked(self.mascot._movie is not None and self.mascot._movie.state().name == 'Paused')
         pause.toggled.connect(self.mascot.set_paused)
@@ -96,6 +108,7 @@ class DesktopPet(QWidget):
         menu.addAction('返回助手', self.manager.return_to_assistant.emit)
         menu.addAction('关闭桌宠', self.close)
         menu.exec(self.mapToGlobal(position))
+        menu.deleteLater()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.manager.state['enabled'] = False
@@ -118,6 +131,7 @@ class DesktopPetManager(QObject):
                                             'topmost': True, 'walking': False,
                                             'auto_restore': True, 'enabled': False}
         self.pet: DesktopPet | None = None
+        self.models = Wardrobe(self.config_path.with_name('remielle_models.json'), self)
         self._pending_error: str | None = None
         try:
             data = json.loads(self.config_path.read_text(encoding='utf-8'))
@@ -145,11 +159,13 @@ class DesktopPetManager(QObject):
     def show_pet(self, position: QPoint | None = None, pose: int | None = None) -> None:
         if self.pet is None:
             self.pet = DesktopPet(self)
+            self.models.notice.connect(self.pet.say)
+            self.models.attach('pet', self.pet.mascot, self.pet.mascot)
         self.pet.mascot.set_pose(self.state['pose'] if pose is None else pose)
         self.pet.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, self.state['topmost'])
         self.pet.move(self.clamp(position or QPoint(self.state['x'], self.state['y'])))
         self.pet.show()
-        if self.pet.mascot._movie is not None:
+        if self.pet.mascot.model.isNull() and self.pet.mascot._movie is not None and not reduce_motion():
             self.pet.mascot._movie.start()
         self.pet.walk_timer.start() if self.state['walking'] else self.pet.walk_timer.stop()
         self.state['enabled'] = True

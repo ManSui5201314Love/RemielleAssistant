@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QIntValidator
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QWidget
 from qfluentwidgets import (
     CaptionLabel,
     FluentIcon,
@@ -18,25 +18,24 @@ from qfluentwidgets import (
 
 from one_dragon.utils.i18_utils import gt
 from one_dragon_qt.widgets.column import Column
-from one_dragon_qt.widgets.setting_card.multi_push_setting_card import (
-    MultiLineSettingCard,
-)
 from one_dragon_qt.widgets.vertical_scroll_interface import VerticalScrollInterface
 from zzz_od.application.redemption_code.redemption_code_config import (
     RedemptionCodeConfig,
 )
+from zzz_od.gui.widgets.remielle_theme import apply_control_skin, apply_primary_skin
 
 if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
 
 
-class CodeCard(MultiLineSettingCard):
+class CodeCard(QWidget):
     """单个兑换码的卡片"""
 
     changed = Signal(str, str, int)  # old_code, new_code, end_dt
     deleted = Signal(str)  # code
 
     def __init__(self, parent=None) -> None:
+        super().__init__(parent)
         self.original_code = ''
         self.is_new = False
         self.readonly = False
@@ -56,15 +55,25 @@ class CodeCard(MultiLineSettingCard):
         self.delete_btn = ToolButton(FluentIcon.DELETE)
         self.delete_btn.clicked.connect(self._on_delete_clicked)
 
-        MultiLineSettingCard.__init__(
-            self,
-            icon=FluentIcon.GAME,
-            title='',
-            line_list=[
-                [self.code_label, self.code_input, self.end_dt_label, self.end_dt_input, self.delete_btn]
-            ],
-            parent=parent,
-        )
+        self.delete_btn.setAccessibleName('删除兑换码')
+        self.code_input.setAccessibleName('兑换码')
+        self.end_dt_input.setAccessibleName('过期日期')
+        self.end_dt_input.setToolTip('按年月日填写，例如 20261231')
+        layout = QGridLayout(self)
+        layout.setContentsMargins(0, 4, 0, 6)
+        layout.setHorizontalSpacing(12)
+        layout.setVerticalSpacing(4)
+        layout.setColumnStretch(0, 3)
+        layout.setColumnStretch(1, 2)
+        button_size = self.delete_btn.sizePolicy()
+        button_size.setRetainSizeWhenHidden(True)
+        self.delete_btn.setSizePolicy(button_size)
+        layout.addWidget(self.code_label, 0, 0)
+        layout.addWidget(self.end_dt_label, 0, 1)
+        layout.addWidget(self.code_input, 1, 0)
+        layout.addWidget(self.end_dt_input, 1, 1)
+        layout.addWidget(self.delete_btn, 1, 2)
+        apply_control_skin(self)
 
         self.code_input.editingFinished.connect(self._on_changed)
         self.end_dt_input.editingFinished.connect(self._on_changed)
@@ -126,9 +135,14 @@ class RedemptionCodeSettingInterface(VerticalScrollInterface):
 
         self.card_list: list[CodeCard] = []
 
-        self.add_btn = PrimaryPushButton(text=gt('新增'))
+        self.add_btn = PrimaryPushButton(FluentIcon.ADD, gt('新增兑换码'))
+        apply_primary_skin(self.add_btn)
         self.add_btn.clicked.connect(self._on_add_clicked)
-        self.content_widget.add_widget(self.add_btn, stretch=1)
+        actions = QHBoxLayout()
+        actions.addWidget(self.add_btn)
+        actions.addStretch(1)
+        self.content_widget.v_layout.addLayout(actions)
+        self.content_widget.add_stretch(1)
 
         return self.content_widget
 

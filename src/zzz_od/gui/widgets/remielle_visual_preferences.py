@@ -16,13 +16,14 @@ def reduce_motion() -> bool:
     return bool(ok) and not enabled.value
 
 
+class HighContrast(ctypes.Structure):
+    _fields_ = [('size', wintypes.UINT), ('flags', wintypes.DWORD), ('scheme', wintypes.LPWSTR)]
+
+
 def increase_contrast() -> bool:
     """高对比度模式下关闭装饰图，文字与功能仍由原控件呈现。"""
     if sys.platform != 'win32':
         return False
-
-    class HighContrast(ctypes.Structure):
-        _fields_ = [('size', wintypes.UINT), ('flags', wintypes.DWORD), ('scheme', wintypes.LPWSTR)]
 
     settings = HighContrast()
     settings.size = ctypes.sizeof(settings)

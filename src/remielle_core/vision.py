@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Sequence
+from functools import lru_cache
 from importlib import import_module
 from types import ModuleType
 
@@ -17,8 +18,8 @@ def _load() -> ModuleType | None:
         return None
     try:
         module = import_module('remielle_core._native')
-        if (getattr(module, 'API_VERSION', None) != 1 or not callable(getattr(module, 'measure_gray', None))
-                or not callable(getattr(module, 'pack_rgb', None))):
+        if (getattr(module, 'API_VERSION', None) != 2 or not all(
+                callable(getattr(module, name, None)) for name in ('measure_gray', 'pack_rgb', 'color_span', 'nms_sorted'))):
             raise ImportError('Remielle Core 接口版本不匹配')
         return module
     except (ImportError, OSError) as exc:
@@ -70,6 +71,41 @@ def measure_bar(rgb: np.ndarray, low: int, high: int, maximum: int,
     return python_bar(gray, low, high, maximum, split, background)
 
 
+@lru_cache(maxsize=128)
+def _hsv_limits(center: tuple[int, ...], delta: tuple[int, ...]) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """OpenCV 的色相周期是 180，半径达到 90 时覆盖全部色相。"""
+    h, s, v = map(int, center)
+    dh, ds, dv = map(int, delta)
+    lo, hi = (0, 179) if dh >= 90 else ((h - dh) % 180, (h + dh) % 180)
+    return (lo, max(0, s - ds), max(0, v - dv)), (hi, min(255, s + ds), min(255, v + dv))
+
+
+def color_span(rgb: np.ndarray, maximum: int, hsv: Sequence[int] | None = None,
+               diff: Sequence[int] | None = None, lower: Sequence[int] | None = None,
+               upper: Sequence[int] | None = None) -> int:
+    """按有命中像素的最左和最右列折算状态值，空裁剪或无命中返回 0。"""
+    if not rgb.size:
+        return 0
+    if hsv is not None and diff is not None:
+        pixels = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+        low, high = _hsv_limits(tuple(hsv), tuple(diff))
+    elif lower is not None and upper is not None:
+        pixels = rgb
+        low, high = tuple(map(int, lower)), tuple(map(int, upper))
+        if any(a > b for a, b in zip(low, high, strict=True)):
+            return 0
+    else:
+        return maximum
+    if native is not None and pixels.dtype == np.uint8:
+        return native.color_span(np.ascontiguousarray(pixels), low, high, maximum)
+    if low[0] <= high[0]:
+        mask = cv2.inRange(pixels, low, high)
+    else:
+        mask = cv2.bitwise_or(cv2.inRange(pixels, low, (179, *high[1:])),
+                              cv2.inRange(pixels, (0, *low[1:]), high))
+    return cv2.boundingRect(mask)[2] * maximum // pixels.shape[1]
+
+
 def pack_rgb(image: np.ndarray, width: int, height: int) -> np.ndarray:
     """将已缩放 RGB 写入独立的 NCHW float32 缓冲区，右、下补 114。"""
     if (image.ndim != 3 or image.shape[2] != 3 or not 0 < image.shape[0] <= height
@@ -94,4 +130,8 @@ def self_check() -> dict[str, str]:
     if (measure_bar(rgb, 90, 255, 120, (0, 30)) != 60
             or tensor.shape != (1, 3, 1, 4) or tensor[0, 1, 0, 3] != np.float32(114 / 255)):
         raise RuntimeError('Remielle Core 视觉计算自检失败')
+    if color_span(rgb, 120, lower=(30, 30, 30), upper=(60, 60, 60)) != 40:
+        raise RuntimeError('彩色状态条自检失败')
+    if native is not None and native.nms_sorted(np.ones((2, 4), np.float32), 0.5) != [0]:
+        raise RuntimeError('候选框筛选自检失败')
     return {'backend': backend(), 'status': 'ok'}

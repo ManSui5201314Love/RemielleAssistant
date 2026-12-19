@@ -1,4 +1,4 @@
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
     QGridLayout,
@@ -34,7 +34,6 @@ from one_dragon_qt.widgets.setting_card.expand_setting_card_group import (
 )
 from one_dragon_qt.widgets.setting_card.help_card import HelpCard
 from one_dragon_qt.widgets.setting_card.multi_push_setting_card import (
-    MultiLineSettingCard,
     MultiPushSettingCard,
 )
 from one_dragon_qt.widgets.setting_card.switch_setting_card import SwitchSettingCard
@@ -55,6 +54,31 @@ from zzz_od.application.notorious_hunt.notorious_hunt_config import (
 from zzz_od.context.zzz_context import ZContext
 from zzz_od.gui.widgets.remielle_card import RemielleCard
 from zzz_od.gui.widgets.remielle_theme import apply_primary_skin, apply_settings_skin
+
+
+def _plan_fields(layout: QVBoxLayout, entries: list[tuple[str, ComboBox]]) -> dict[QWidget, QWidget]:
+    """普通计划、活动设置共用两列。隐藏选项时标题跟随控件，不占据下一行。"""
+    fields = QGridLayout()
+    fields.setHorizontalSpacing(14)
+    fields.setVerticalSpacing(8)
+    groups = {}
+    for index, (label, control) in enumerate(entries):
+        field = QWidget()
+        field_layout = QVBoxLayout(field)
+        field_layout.setContentsMargins(0, 0, 0, 0)
+        field_layout.setSpacing(4)
+        field_layout.addWidget(CaptionLabel(label, field))
+        control.setMinimumWidth(0)
+        control.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        control.setAccessibleName(label)
+        control.setPlaceholderText(f'选择{label}')
+        field_layout.addWidget(control)
+        groups[control] = field
+        fields.addWidget(field, index // 2, index % 2)
+    fields.setColumnStretch(0, 1)
+    fields.setColumnStretch(1, 1)
+    layout.addLayout(fields)
+    return groups
 
 
 class ChargePlanCard(DraggableListItem):
@@ -125,30 +149,12 @@ class ChargePlanCard(DraggableListItem):
         header.addWidget(self.move_top_btn)
         header.addWidget(self.del_btn)
         layout.addLayout(header)
-        fields = QGridLayout()
-        fields.setHorizontalSpacing(14)
-        fields.setVerticalSpacing(8)
-        self._fields: dict[QWidget, QWidget] = {}
-        for index, (label, control) in enumerate((
+        self._fields = _plan_fields(layout, [
             ('副本类别', self.category_combo_box), ('材料类型', self.mission_type_combo_box),
             ('关卡目标', self.mission_combo_box), ('每轮用卡', self.card_num_box),
             ('预设编队', self.predefined_team_opt), ('战斗方案', self.auto_battle_combo_box),
             ('恶名增益', self.notorious_hunt_buff_num_opt),
-        )):
-            field = QWidget(content_widget)
-            field_layout = QVBoxLayout(field)
-            field_layout.setContentsMargins(0, 0, 0, 0)
-            field_layout.setSpacing(4)
-            field_layout.addWidget(CaptionLabel(label, field))
-            control.setMinimumWidth(0)
-            control.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            control.setAccessibleName(label)
-            field_layout.addWidget(control)
-            self._fields[control] = field
-            fields.addWidget(field, index // 2, index % 2)
-        fields.setColumnStretch(0, 1)
-        fields.setColumnStretch(1, 1)
-        layout.addLayout(fields)
+        ])
         counts = QHBoxLayout()
         counts.addWidget(run_times_label)
         self.run_times_input.setFixedWidth(72)
@@ -193,7 +199,7 @@ class ChargePlanCard(DraggableListItem):
 
     def init_mission_combo_box(self) -> None:
         config_list = self.ctx.compendium_service.get_charge_plan_mission_list(self.plan.category_name, self.plan.mission_type_name)
-        self.mission_combo_box.set_items(config_list, self.plan.mission_name)
+        self.mission_combo_box.set_items(config_list, self.plan.mission_name or '')
         self._set_field_visible(self.mission_combo_box, self.plan.category_name == '实战模拟室')
 
     def init_card_num_box(self) -> None:
@@ -265,9 +271,9 @@ class ChargePlanCard(DraggableListItem):
         category_name = self.category_combo_box.itemData(idx)
         self.plan.category_name = category_name
         self.plan.tab_name = '训练'
-        if category_name == '合成电池':
-            self.plan.mission_type_name = ''
-            self.plan.mission_name = None
+        # 只在手动改变上级选项后清空旧目标，避免改成巡防却保留模拟室的关卡。
+        self.plan.mission_type_name = ''
+        self.plan.mission_name = None
 
         self.init_mission_type_combo_box()
         self.init_mission_combo_box()
@@ -281,6 +287,7 @@ class ChargePlanCard(DraggableListItem):
     def _on_mission_type_changed(self, idx: int) -> None:
         mission_type_name = self.mission_type_combo_box.itemData(idx)
         self.plan.mission_type_name = mission_type_name
+        self.plan.mission_name = None
 
         self.init_mission_combo_box()
 
@@ -334,7 +341,7 @@ class ChargePlanCard(DraggableListItem):
 
 
 
-class DoubleRewardEventConfigCard(MultiLineSettingCard):
+class MultiRewardEventConfigCard(QWidget):
 
     changed = Signal(ChargePlanItem)
 
@@ -344,12 +351,10 @@ class DoubleRewardEventConfigCard(MultiLineSettingCard):
         plan: ChargePlanItem | None = None,
         category_name: str = '实战模拟室',
     ) -> None:
+        super().__init__()
         self.ctx: ZContext = ctx
         self.plan: ChargePlanItem = plan if plan is not None else ChargePlanItem()
         self.category_name: str = category_name
-
-        self.category_combo_box = ComboBox()
-        self.category_combo_box.setDisabled(True)
 
         self.mission_type_combo_box = ComboBox()
         self.mission_type_combo_box.currentIndexChanged.connect(self._on_mission_type_changed)
@@ -363,45 +368,37 @@ class DoubleRewardEventConfigCard(MultiLineSettingCard):
         self.auto_battle_combo_box = ComboBox()
         self.auto_battle_combo_box.currentIndexChanged.connect(self._on_auto_battle_changed)
 
-        MultiLineSettingCard.__init__(
-            self,
-            icon=FluentIcon.CALENDAR,
-            title=self.category_name,
-            line_list=[
-                [
-                    self.category_combo_box,
-                    self.mission_type_combo_box,
-                    self.mission_combo_box,
-                    self.predefined_team_opt,
-                    self.auto_battle_combo_box,
-                ]
-            ]
-        )
-
+        patrol = category_name == '区域巡防'
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 10, 18, 16)
+        self._fields = _plan_fields(layout, [
+            ('巡防副本' if patrol else '材料类型', self.mission_type_combo_box), ('关卡目标', self.mission_combo_box),
+            ('预设编队', self.predefined_team_opt), ('战斗方案', self.auto_battle_combo_box),
+        ])
+        if patrol:
+            self._fields[self.mission_combo_box].hide()
+            grid = layout.itemAt(0).layout()
+            grid.addWidget(self._fields[self.mission_type_combo_box], 0, 0, 1, 2)
         self.init_with_plan(self.plan)
 
     def init_with_plan(self, plan: ChargePlanItem) -> None:
         """
-        以双倍活动配置初始化。
+        以多倍活动配置初始化。
         """
         self.plan = plan
         self.plan.tab_name = '训练'
         self.plan.category_name = self.category_name
 
-        self.init_category_combo_box()
         self.init_mission_type_combo_box()
         self.init_mission_combo_box()
         self.init_predefined_team_opt()
         self.init_auto_battle_box()
 
-    def init_category_combo_box(self) -> None:
-        self.category_combo_box.set_items([ConfigItem(self.category_name, self.category_name)], self.category_name)
-
     def init_mission_type_combo_box(self) -> None:
         config_list = self.ctx.compendium_service.get_charge_plan_mission_type_list(self.plan.category_name)
         config_list = [
             config for config in config_list
-            if config.label != '特训目标' and config.value != '特训目标'
+            if config.label != '特训目标' and config.value not in ('特训目标', '代理人方案培养')
         ]
         self.mission_type_combo_box.set_items(config_list, self.plan.mission_type_name)
 
@@ -409,7 +406,10 @@ class DoubleRewardEventConfigCard(MultiLineSettingCard):
         config_list = self.ctx.compendium_service.get_charge_plan_mission_list(
             self.plan.category_name, self.plan.mission_type_name
         )
-        self.mission_combo_box.set_items(config_list, self.plan.mission_name)
+        self.mission_combo_box.set_items(config_list, self.plan.mission_name or '')
+        self.mission_combo_box.setVisible(self.plan.category_name == '实战模拟室')
+        if self.plan.category_name == '区域巡防':
+            self.plan.mission_name = None
 
     def init_predefined_team_opt(self) -> None:
         """
@@ -422,10 +422,11 @@ class DoubleRewardEventConfigCard(MultiLineSettingCard):
     def init_auto_battle_box(self) -> None:
         config_list = get_auto_battle_op_config_list(sub_dir='auto_battle')
         self.auto_battle_combo_box.set_items(config_list, self.plan.auto_battle_config)
-        self.auto_battle_combo_box.setVisible(self.plan.predefined_team_idx == -1)
+        self._fields[self.auto_battle_combo_box].setVisible(self.plan.predefined_team_idx == -1)
 
     def _on_mission_type_changed(self, idx: int) -> None:
         self.plan.mission_type_name = self.mission_type_combo_box.itemData(idx)
+        self.plan.mission_name = None
         self.init_mission_combo_box()
         self._emit_value()
 
@@ -493,22 +494,18 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
 
         self.double_reward_group = ExpandSettingCardGroup(
             icon=FluentIcon.FLAG,
-            title='双倍活动',
-            content='有活动时自动添加对应任务',
+            title='多倍活动',
+            content='只用当前电量，优先实战模拟室。每轮最多安排一项活动。',
         )
-        self.content_widget.add_widget(self.double_reward_group)
 
-        # 自动识别实战模拟室双倍活动开关
         self.double_reward_opt = SwitchSettingCard(
-            icon=FluentIcon.FLAG, title='启用双倍活动'
+            icon=FluentIcon.FLAG, title='实战模拟室活动'
         )
         self.double_reward_opt.value_changed.connect(
             self.on_double_reward_changed
         )
-        self.double_reward_group.addHeaderWidget(
-            self.double_reward_opt.btn
-        )
-        self.combat_simulation_double_reward_config_card = DoubleRewardEventConfigCard(
+        self.double_reward_group.addSettingCard(self.double_reward_opt)
+        self.combat_simulation_double_reward_config_card = MultiRewardEventConfigCard(
             self.ctx,
             category_name='实战模拟室',
         )
@@ -517,6 +514,19 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
         )
         self.double_reward_group.addSettingCard(
             self.combat_simulation_double_reward_config_card
+        )
+        self.patrol_reward_opt = SwitchSettingCard(icon=FluentIcon.FLAG, title='区域巡防活动')
+        self.double_reward_group.addSettingCard(self.patrol_reward_opt)
+        self.area_patrol_double_reward_config_card = MultiRewardEventConfigCard(
+            self.ctx,
+            category_name='区域巡防',
+        )
+        self.patrol_reward_opt.value_changed.connect(self.area_patrol_double_reward_config_card.setEnabled)
+        self.area_patrol_double_reward_config_card.changed.connect(
+            self.set_area_patrol_double_reward_config
+        )
+        self.double_reward_group.addSettingCard(
+            self.area_patrol_double_reward_config_card
         )
 
         self.cancel_btn = PushButton(icon=FluentIcon.CANCEL, text=gt('撤销'))
@@ -591,23 +601,32 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
 
         self.update_plan_list_display()
 
-        self.combat_simulation_double_reward_config_card.init_with_plan(
-            self.config.combat_simulation_double_reward_config
-        )
+        # 切换账号加载时，下拉框重建不得将临时的第一项写入用户配置。
+        for card, plan in (
+            (self.combat_simulation_double_reward_config_card, self.config.combat_simulation_double_reward_config),
+            (self.area_patrol_double_reward_config_card, self.config.area_patrol_double_reward_config),
+        ):
+            with QSignalBlocker(card):
+                card.init_with_plan(plan)
 
         self.loop_opt.init_with_adapter(get_prop_adapter(self.config, 'loop'))
         self.skip_plan_opt.init_with_adapter(get_prop_adapter(self.config, 'skip_plan'))
         self.daily_reset_plan_times_opt.init_with_adapter(get_prop_adapter(self.config, 'daily_reset_plan_times'))
         self.double_reward_opt.init_with_adapter(get_prop_adapter(self.config, 'double_reward'))
+        self.patrol_reward_opt.init_with_adapter(get_prop_adapter(self.config, 'patrol_reward_enabled'))
         self.restore_charge_opt.init_with_adapter(get_prop_adapter(self.config, 'restore_charge'))
 
         self.combat_simulation_double_reward_config_card.setEnabled(self.config.double_reward)
+        self.area_patrol_double_reward_config_card.setEnabled(self.config.patrol_reward_enabled)
 
     def on_double_reward_changed(self, value: bool) -> None:
         self.combat_simulation_double_reward_config_card.setEnabled(value)
 
     def set_combat_simulation_double_reward_config(self, config: ChargePlanItem) -> None:
         self.config.combat_simulation_double_reward_config = config
+
+    def set_area_patrol_double_reward_config(self, config: ChargePlanItem) -> None:
+        self.config.area_patrol_double_reward_config = config
 
     def on_interface_hidden(self) -> None:
         VerticalScrollInterface.on_interface_hidden(self)

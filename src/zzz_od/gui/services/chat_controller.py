@@ -16,6 +16,9 @@ from PySide6.QtCore import QCoreApplication, QObject, Qt, QThread, QTimer, Signa
 from one_dragon.utils.log_utils import log
 from one_dragon.utils.os_utils import get_work_dir
 from zzz_od.ai.agent import Agent
+from zzz_od.ai.desktop_access import DesktopAccess, Grant
+from zzz_od.ai.desktop_tools import DESKTOP_NAMES, DesktopTools, prompt_for
+from zzz_od.ai.desktop_tools import definitions as desktop_definitions
 from zzz_od.ai.diagram_tools import DIAGRAM_TOOL_DEFINITION, parse_diagram
 from zzz_od.ai.game_tools import (
     READ_TOOL_NAMES,
@@ -78,6 +81,7 @@ class Turn:
     conversation_id: str
     user_index: int
     auto_approve: bool = False
+    desktop: tuple[Grant, ...] = ()
     cancel: Event = field(default_factory=Event)
     partial: str = ''
     sources: list[dict[str, Any]] = field(default_factory=list)
@@ -115,6 +119,7 @@ class Invocation:
     name: str
     arguments: dict[str, Any]
     result: Future[dict[str, Any]] = field(default_factory=Future)
+    preview: ToolRequest | None = None
 
 
 class ChatController(QObject):
@@ -154,6 +159,7 @@ class ChatController(QObject):
         super().__init__(parent)
         self.ctx: ZContext = ctx
         self.root: Path = root or Path(get_work_dir()) / 'config'
+        self.desktop_access = DesktopAccess(self.root, Path(get_work_dir()))
         self.config: ChatSettings = ChatSettings(self.root / 'remielle_ai.yml')
         self.secrets: SecretStore = SecretStore(self.root / 'ai' / 'deepseek.bin')
         self.store: ConversationStore = ConversationStore(self.root / 'ai' / 'conversations')
@@ -244,6 +250,7 @@ class ChatController(QObject):
                 revision = self.memory_store.snapshot(account)['revision']
             except ValueError:
                 revision = None
+            self.desktop_access.clear(account)
             self.memory_store.clear(account, expected_revision=revision, preserve_enabled=False)
             self.store.delete_account(account)
             self.task_tracker.discard(account)
@@ -327,6 +334,10 @@ class ChatController(QObject):
             return {'id': request_id, 'title': request.title, 'details': request.details,
                     **self.task_planner.preview(request)}
         confirm = '跳过缺项并运行' if request.start_check and request.start_check.skipped else '确认执行'
+        if request.name == 'desktop_delete':
+            confirm = '确认永久删除'
+        elif request.name in DESKTOP_NAMES:
+            confirm = '仅这一次'
         return {'id': request_id, 'title': request.title, 'details': request.details, 'confirm_text': confirm}
 
     def _fail(self, message: str) -> None:
@@ -368,6 +379,7 @@ class ChatController(QObject):
         if self._closed.is_set():
             return
         self.cancel()
+        self.desktop_access.end_session(self._account)
         self._account = self.ctx.current_instance_idx
         self.miyoushe.account_changed(self._account)
         self.status_text, self.status_is_error = '我在，接着说吧。', False
@@ -382,6 +394,7 @@ class ChatController(QObject):
             return
         try:
             self.current_conversation_id = self.store.create(self._account)['id']
+            self.desktop_access.end_session(self._account)
         except (ValueError, OSError) as error:
             self._fail(str(error))
             return
@@ -392,6 +405,8 @@ class ChatController(QObject):
         if not self._idle():
             return
         try:
+            if conversation_id != self.current_conversation_id:
+                self.desktop_access.end_session(self._account)
             messages = self.store.load(self._account, conversation_id)['messages']
         except (ValueError, OSError) as error:
             # 损坏的文件仍可选中并明确删除，但不能当作空会话覆盖。
@@ -412,6 +427,7 @@ class ChatController(QObject):
             return
         try:
             self.store.delete(self._account, self.current_conversation_id)
+            self.desktop_access.end_session(self._account)
             self.task_tracker.discard(self._account, self.current_conversation_id)
         except (ValueError, OSError) as error:
             self._fail(str(error))
@@ -489,9 +505,15 @@ class ChatController(QObject):
             web = self._web_factory(key) if self.config.web_search else None
             prompt = system_prompt() + (f'\n当前电脑时间：{datetime.now().astimezone().isoformat()}。'
                                         f'联网搜索：{"已开启" if web is not None else "已关闭，不能声称已联网核实"}。'
-                                        f'工具授权：{"用户已开启自动同意，应用校验后执行；提问仍须用户回答" if self.config.auto_approve else "逐次确认，等待应用返回授权结果"}。')
+                                        f'工具授权：{"游戏工具已开启自动同意，清单、提问与电脑操作另行授权" if self.config.auto_approve else "逐次确认，等待应用返回授权结果"}。')
             if not self.current_conversation_id:
                 self.current_conversation_id = self.store.create(self._account)['id']
+            try:
+                desktop = self.desktop_access.snapshot(self._account)
+            except (ValueError, OSError):
+                desktop = ()
+                memory_warning = '电脑权限无法读取，本轮已停用。'
+            prompt += prompt_for(desktop)
             self.task_tracker.poll()
             receipt = conversation_receipt(self.messages)
             if receipt:
@@ -517,7 +539,7 @@ class ChatController(QObject):
             return False
         turn = Turn(uuid4().hex, self._account, self.current_conversation_id, user_index,
                     auto_approve=self.config.auto_approve, memory_tools=memory_tools, save_warning=memory_warning,
-                    user_text=text.strip())
+                    user_text=text.strip(), desktop=desktop)
         self._turn = turn
         self.status_text = '蕾米埃尔正在想一想…'
         self.status_is_error = False
@@ -534,7 +556,7 @@ class ChatController(QObject):
         try:
             definitions = [*TOOL_DEFINITIONS, *MIYOUSHE_TOOL_DEFINITIONS, QUESTION_TOOL_DEFINITION, DIAGRAM_TOOL_DEFINITION, UI_TOOL_DEFINITION,
                            *(MEMORY_TOOL_DEFINITIONS if turn.memory_tools is not None else []),
-                           *(WEB_TOOL_DEFINITIONS if web is not None else [])]
+                           *desktop_definitions(turn.desktop), *(WEB_TOOL_DEFINITIONS if web is not None else [])]
 
             def execute(name: str, arguments: dict[str, Any], cancel: Event) -> dict[str, Any]:
                 step = {'id': uuid4().hex, 'name': name, 'title': TOOL_TITLES[name],
@@ -556,6 +578,10 @@ class ChatController(QObject):
                 return result
 
             def execute_tool(name: str, arguments: dict[str, Any], cancel: Event) -> dict[str, Any]:
+                if name in DESKTOP_NAMES:
+                    desktop = DesktopTools(self.desktop_access, turn.account, turn.desktop)
+                    return desktop.call(name, arguments, lambda: self._active(turn),
+                                        lambda request: self._invoke(turn, name, {}, request).get('authorized') is True)
                 if name == 'get_account_state' and arguments.get('section') == 'daily':
                     local = self._invoke(turn, name, arguments)
                     if not local.get('ok'):
@@ -598,7 +624,9 @@ class ChatController(QObject):
                                 lambda: self._emit(self._round_started, turn))
             if turn.cancel.is_set():
                 raise Cancelled()
-            exchange = [context[-1], *agent.generated]
+            # 电脑工具的原文、路径、调用参数和推理只用于本轮，后续历史仅保留用户和可见答复。
+            exchange = ([context[-1], {'role': 'assistant', 'content': content}] if agent.used_desktop
+                        else [context[-1], *agent.generated])
         except Cancelled:
             state, message = 'cancelled', '本轮生成已停止；已确认启动的游戏任务继续运行。'
         except ProviderError as error:
@@ -625,9 +653,10 @@ class ChatController(QObject):
         if not self._closed.is_set() and account == self._account == self.ctx.current_instance_idx:
             self.miyoushe.reload()
 
-    def _invoke(self, turn: Turn, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def _invoke(self, turn: Turn, name: str, arguments: dict[str, Any],
+                preview: ToolRequest | None = None) -> dict[str, Any]:
         """等待真实主线程结果；取消和退出可随时中断等待，不使用 sleep 同步。"""
-        invocation = Invocation(turn, name, arguments)
+        invocation = Invocation(turn, name, arguments, preview=preview)
         self._emit(self._tool, invocation)
         while not self._closed.is_set() and not turn.cancel.is_set():
             try:
@@ -787,6 +816,12 @@ class ChatController(QObject):
                 return
             if self._pending is not None:
                 raise ValueError('已有一个待确认请求，不能同时执行新的操作')
+            if invocation.name in DESKTOP_NAMES:
+                request = invocation.preview
+                if request is None or request.name != invocation.name or request.account != turn.account:
+                    raise ValueError('缺少有效的本机操作预览')
+                self._request_approval(invocation, request)
+                return
             if invocation.name == 'ask_user_question':
                 question = Question.parse(invocation.arguments)
                 self._pending = (uuid4().hex, invocation, question, time.monotonic() + 600)
@@ -868,7 +903,7 @@ class ChatController(QObject):
 
     def _request_approval(self, invocation: Invocation, request: ToolRequest) -> None:
         self._pending = (uuid4().hex, invocation, request, time.monotonic() + 300)
-        if invocation.turn.auto_approve and request.name != 'draft_task_plan':
+        if invocation.turn.auto_approve and request.name not in DESKTOP_NAMES and request.name != 'draft_task_plan':
             self._resolve_approval(self._pending[0], True, automatic=True)
             return
         self.status_text = '操作已准备好，等你确认。'
@@ -918,6 +953,11 @@ class ChatController(QObject):
         self._pending = None
         self.approval_requested.emit(None)
         if invocation.result.done():
+            return
+        if request.name in DESKTOP_NAMES:
+            # 主线程只返回此次确认，工作线程在执行前重新校验文件和授权，不把确认记录成成功。
+            allowed = accepted and not automatic and self._active(invocation.turn) and time.monotonic() < deadline
+            invocation.result.set_result({'authorized': allowed})
             return
         if not accepted or not self._active(invocation.turn) or time.monotonic() >= deadline:
             result = {'ok': False, 'state': 'declined', 'message': '用户未确认，此操作没有执行。不要自行重复请求此操作。'}

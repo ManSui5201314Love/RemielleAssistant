@@ -137,6 +137,13 @@ class RemielleChatInterface(BaseInterface):
         self.api_button.setToolTip('API 连接')
         self.api_button.setAccessibleName('API 连接')
         self.api_button.clicked.connect(self._show_api)
+        self.permissions_button = TransparentToolButton(FluentIcon.FOLDER, self)
+        self.permissions_button.setFixedSize(32, 32)
+        self.permissions_button.setToolTip('查看或撤销电脑权限')
+        self.permissions_button.setAccessibleName('电脑权限')
+        self.permissions_button.setVisible(hasattr(controller, 'desktop_access'))
+        self.permissions_button.clicked.connect(self._show_permissions)
+        header.addWidget(self.permissions_button)
         header.addWidget(self.api_button)
         header.addWidget(self.settings_button)
         self.delete_button: TransparentToolButton = TransparentToolButton(FluentIcon.DELETE, self)
@@ -325,6 +332,8 @@ class RemielleChatInterface(BaseInterface):
         self.memory_panel: ChatMemoryDialog | None = ChatMemoryDialog(self.controller, self) if hasattr(self.controller, 'memory_snapshot') else None
         self.settings_panel.memory_button.setEnabled(self.memory_panel is not None)
         self.settings_panel.memory_button.clicked.connect(self._show_memory)
+        self.settings_panel.permissions_button.setVisible(hasattr(self.controller, 'desktop_access'))
+        self.settings_panel.permissions_button.clicked.connect(self._show_permissions)
         self.api_panel: ChatApiConnectionDialog = ChatApiConnectionDialog(self)
         self.key_input: PasswordLineEdit = self.api_panel.key_input
         self.key_status: CaptionLabel = self.api_panel.key_status
@@ -416,6 +425,12 @@ class RemielleChatInterface(BaseInterface):
         self.settings_panel.show()
         self.settings_panel.raise_()
         self.settings_panel.activateWindow()
+
+    def _show_permissions(self) -> None:
+        from zzz_od.gui.widgets.chat_permissions_dialog import ChatPermissionsDialog
+        self.settings_panel.reject()
+        panel = ChatPermissionsDialog(self.controller, self)
+        panel.open()
 
     def _show_memory(self) -> None:
         if self.memory_panel is not None:

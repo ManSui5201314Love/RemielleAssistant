@@ -84,4 +84,64 @@ void pack_rgb(Image rgb, std::span<float> output, std::size_t width, std::size_t
         std::fill(base + width * rgb.height, base + plane, normalized[114]);
     }
 }
+
+int color_span(Image pixels, Color low, Color high, int maximum) {
+    validate(pixels, 3);
+    for (int i = 0; i < 3; ++i) {
+        if (low[i] < 0 || high[i] < 0 || low[i] > 255 || high[i] > 255 ||
+            (i && low[i] > high[i])) throw std::invalid_argument("invalid color range");
+    }
+    if (maximum < 1 || maximum > 65535) throw std::invalid_argument("invalid gauge scale");
+    // Only the hue channel wraps. Keep OpenCV's integer RGB -> HSV rounding.
+    const bool wrap = low[0] > high[0];
+    auto hit = [&](const std::uint8_t* p) {
+        if (p[1] < low[1] || p[1] > high[1] || p[2] < low[2] || p[2] > high[2]) return false;
+        return wrap ? p[0] >= low[0] || p[0] <= high[0] : p[0] >= low[0] && p[0] <= high[0];
+    };
+    auto left = pixels.width;
+    std::size_t end = 0;
+    for (std::size_t y = 0; y < pixels.height; ++y) {
+        const auto* row = pixels.bytes.data() + y * pixels.width * 3;
+        for (std::size_t x = 0; x < left; ++x) {
+            if (hit(row + 3 * x)) { left = x; break; }
+        }
+        if (left == pixels.width) continue;
+        for (auto x = pixels.width; x > end && x > left; --x) {
+            if (hit(row + 3 * (x - 1))) { end = x; break; }
+        }
+        if (!left && end == pixels.width) return maximum;
+    }
+    if (end <= left) return 0;
+    return static_cast<int>((end - left) * maximum / pixels.width);
+}
+
+std::vector<int> nms_sorted(std::span<const float> boxes, float threshold) {
+    const auto n = boxes.size() / 4;
+    if (boxes.size() % 4 || n > max_candidates || !(threshold >= 0 && threshold <= 1))
+        throw std::invalid_argument("invalid NMS input");
+    std::vector<float> area(n);
+    std::vector<int> keep;
+    keep.reserve(n);
+    std::vector<std::uint8_t> removed(n, 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto* b = boxes.data() + i * 4;
+        area[i] = (b[2] - b[0]) * (b[3] - b[1]);
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        if (removed[i]) continue;
+        keep.push_back(static_cast<int>(i));
+        const auto* a = boxes.data() + i * 4;
+        for (std::size_t j = i + 1; j < n; ++j) {
+            if (removed[j]) continue;
+            const auto* b = boxes.data() + j * 4;
+            const float w = std::max(0.f, std::min(a[2], b[2]) - std::max(a[0], b[0]));
+            const float h = std::max(0.f, std::min(a[3], b[3]) - std::max(a[1], b[1]));
+            const float overlap = w * h;
+            const float total = area[i] + area[j] - overlap;
+            // Keep the strict threshold and float32 operation order of the NumPy path.
+            if (total == 0.f || !(overlap / total < threshold)) removed[j] = 1;
+        }
+    }
+    return keep;
+}
 }  // namespace remielle
