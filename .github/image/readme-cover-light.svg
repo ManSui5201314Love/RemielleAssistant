@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="360" viewBox="0 0 1440 360" role="img" aria-labelledby="title desc">
+  <title id="title">蕾米埃尔小助手</title>
+  <desc id="desc">把日常交给我，留些时间给喜欢的事。绝区零的日常自动化、AI对话与桌面陪伴。</desc>
+  <rect width="1440" height="360" rx="24" fill="#f3f0f7"/>
+  <path d="M1120 360C1210 250 1190 75 1420 0H1440V360Z" fill="#e8e0f0"/>
+  <path d="M1235 360C1260 218 1350 188 1440 140V360Z" fill="#ded3e9"/>
+  <g fill="none" stroke="#9577b4" stroke-width="2.5" opacity=".65">
+    <path d="M1104 270C1092 176 1152 89 1278 61C1274 149 1220 244 1104 270Z"/>
+    <path d="M1085 297L1262 81M1122 250L1127 185M1144 225L1148 139M1166 200L1217 201M1187 176L1248 154"/>
+    <path d="M1317 84L1324 99L1339 106L1324 113L1317 128L1310 113L1295 106L1310 99Z"/>
+  </g>
+  <g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+    <text x="68" y="139" fill="#28212f" font-size="68" font-weight="700">蕾米埃尔小助手</text>
+    <text x="72" y="207" fill="#7052a3" font-size="31">把日常交给我，留些时间给喜欢的事。</text>
+    <text x="74" y="279" fill="#626267" font-size="23">绝区零日常自动化　·　AI 对话　·　桌面陪伴</text>
+  </g>
+</svg>

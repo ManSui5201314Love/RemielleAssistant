@@ -1,13 +1,17 @@
+> 本 fork 当前规范：可离线回归放在主仓 `tests/`，以 `uv sync --locked --group dev --python 3.11` 安装，运行 `uv run --no-sync pytest tests`。外置测试仓和 `.env` 仅用于可选截图集成测试。Windows CI 见 `.github/workflows/offline-tests.yml`，不代表已在远端运行通过。
+
 # 开发指南
 
 > `docs/develop/` 的入口与索引。开发环境与流程见 §1–§3；各类专题文档按下索引查阅。
 
 ## 文档索引
 
+- **蕾米埃尔小助手**：[使用指南](../USER_GUIDE.md) · [后续计划](../ROADMAP.md) · [版本规范](../VERSIONING.md) · [界面结构](zzz/remielle_ui.md) · [角色对话与 Agent](zzz/remielle_ai.md) · [定时计划](one_dragon/schedule.md) · [发行与独立安装器](zzz/remielle_release.md)
+
 - **开发环境与工具**：[快速开始](setup/quickstart.md) · [相关仓库](setup/repositories.md) · [AI 编码助手接入](setup/ai_coding.md)
 - **编码规范**：[agent_guidelines.md](spec/agent_guidelines.md)
 - **开发流程**：[端到端开发流程](development_workflow.md)
-- **架构设计**：[一条龙整体架构](one_dragon/one_dragon_architecture.md) · [集成启动器 RuntimeLauncher](one_dragon/runtime_launcher.md) · [Git 服务与代码源回退](one_dragon/modules/git_service.md) · [资源下载源与候选回退](one_dragon/modules/resource_download.md) · [项目工作目录](one_dragon/modules/work_directory.md) · [模块文档](one_dragon/modules/)
+- **架构设计**：[自动化框架架构](one_dragon/one_dragon_architecture.md) · [集成启动器 RuntimeLauncher](one_dragon/runtime_launcher.md) · [Git 服务与代码源回退](one_dragon/modules/git_service.md) · [资源下载源与候选回退](one_dragon/modules/resource_download.md) · [项目工作目录](one_dragon/modules/work_directory.md) · [模块文档](one_dragon/modules/)
 - **开发指引**：[应用插件开发](guides/application_plugin_guide.md) · [应用设置界面](guides/application_setting_guide.md)
 - **游戏业务**：[自动战斗](zzz/auto_battle.md) · [进游戏](zzz/enter_game.md) · [转向与灵敏度](zzz/turn_sensitivity.md) · [功能模块](zzz/application/) · [迷失之地](zzz/application/lost_void/) · [后端服务层](zzz/backend/) · [截图存档](zzz/screenshot_archive.md)
 - **AI Harness 工程**：[总览与路线图](harness/README.md)
@@ -32,22 +36,21 @@
 
 ### 1.3.测试
 
-由于部分测试代码需要游戏截图，防止仓库过大，测试相关代码存放在另一个仓库中，见 [zzz-od-test](https://github.com/OneDragon-Anything/zzz-od-test)
-
-可以将测试仓库在本项目根目录下克隆使用。请自行在IDE中设置为`Test Sources Root`。
+默认回归位于主仓 `tests/`，与实现一起维护。覆盖调度、任务运行、报告、下载校验、安装器和界面交互，不启动游戏、不发送真实输入。
+需要真实截图的可选集成测试使用外置截图测试仓，相关基建见 [测试方法论](testing/)。
 
 #### 1.3.1.环境变量
 
-部分测试需要对应环境变量，请将测试仓库中的 `.env.sample` 复制到主仓库的根目录下，重命名为 `.env`。
+主仓离线回归不需要 `.env`；Qt 测试使用 `QT_QPA_PLATFORM=offscreen`。
+仅外置截图集成测试按需配置其 `.env.sample` 中的变量。
 
-如果你不想弄这么多环境变量，本地上可以只保证自己修改部分的测试用例通过。
-
-Github Action 有完整的环境变量配置，会运行所有的测试用例。
+当前仓库已提供 Windows 离线回归 CI；提交前仍需验证直接影响部分，远端结果以本仓 Actions 实际运行记录为准。
 
 #### 1.3.2.运行测试
 
 ```shell
-uv run --env-file .env pytest zzz-od-test/
+uv sync --locked --group dev --python 3.11
+uv run --no-sync pytest tests
 ```
 
 > 测试方法论(测试基建 / FixtureController 流程测试 / 画面截图存档)见 [testing/](testing/)。
@@ -77,13 +80,13 @@ uv run --env-file .env pytest zzz-od-test/
 生成spec文件并打包
 
 ```shell
-uv run pyinstaller --onefile --windowed --uac-admin --icon="../assets/ui/installer_logo.ico" --add-data "../config/project.yml;config" --add-data "../config/repository.yml;config" ../src/zzz_od/gui/zzz_installer.py -n "OneDragon-Installer"
+uv run pyinstaller --onefile --windowed --uac-admin --icon="../assets/ui/installer_logo.ico" --add-data "../config/project.yml;config" --add-data "../config/repository.yml;config" ../src/zzz_od/gui/zzz_installer.py -n "RemielleAssistant-Installer"
 ```
 
 使用spec打包
 
 ```shell
-uv run pyinstaller --noconfirm --clean "OneDragon-Installer.spec"
+uv run pyinstaller --noconfirm --clean "RemielleAssistant-Installer.spec"
 ```
 
 ### 3.2.启动器（原始）
@@ -91,7 +94,7 @@ uv run pyinstaller --noconfirm --clean "OneDragon-Installer.spec"
 使用 spec 打包。`project.yml` 和 `repository.yml` 会随启动器写入 `resources/config`；原始启动器创建环境上下文时显式开启包内配置优先，其他入口仍读取仓库配置。
 
 ```shell
-uv run pyinstaller --noconfirm --clean "OneDragon-Launcher.spec"
+uv run pyinstaller --noconfirm --clean "RemielleAssistant-Launcher.spec"
 ```
 
 启动器的 `--version` 固定按 UTF-8 输出：版本描述含中文，按系统本地编码输出时，英文、日文、韩文等系统的本地编码无法表示这些字符，启动器会直接报错退出。旧版启动器仍按系统本地编码输出，因此版本查询先捕获原始字节，再依次尝试 UTF-8 与本地编码；不能依赖父 Python 的默认文本编码，也不要求用户关闭全局 UTF-8 模式。该路径只解析 stdout，stderr 的编码不应影响版本识别。
@@ -113,14 +116,14 @@ uv run pyinstaller --noconfirm --clean "OneDragon-Launcher.spec"
 #### 打包命令
 
 ```shell
-uv run pyinstaller --noconfirm --clean "OneDragon-RuntimeLauncher.spec"
+uv run pyinstaller --noconfirm --clean "RemielleAssistant-RuntimeLauncher.spec"
 ```
 
 #### 关键文件
 
 | 文件 | 说明 |
 |------|------|
-| `deploy/OneDragon-RuntimeLauncher.spec` | PyInstaller 打包配置 |
+| `deploy/RemielleAssistant-RuntimeLauncher.spec` | PyInstaller 打包配置 |
 | `deploy/hook_path_inject.py` | 运行时钩子，注入 `src/` 到 `sys.path` |
 | `deploy/generate_module_manifest.py` | 生成外部依赖清单 |
 | `deploy/module_manifest.py` | 自动生成的依赖清单（打包时生成） |

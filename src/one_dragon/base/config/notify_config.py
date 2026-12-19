@@ -42,7 +42,9 @@ class NotifyConfig(YamlConfig):
 
     @property
     def title(self) -> str:
-        return self.get('title', '一条龙运行通知')
+        title = self.get('title', '蕾米埃尔小助手运行通知')
+        # 兼容保存过的默认标题，不覆盖用户自定义标题或改写配置文件。
+        return '蕾米埃尔小助手运行通知' if title == '一条龙运行通知' else title
 
     @title.setter
     def title(self, new_value: str) -> None:

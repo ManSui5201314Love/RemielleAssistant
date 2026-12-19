@@ -22,7 +22,6 @@ from one_dragon_qt.services.download_queue_service import (
     ResourceDownloadTask,
     ResourceDownloadTaskState,
 )
-from one_dragon_qt.services.plugin_update_provider import PluginUpdateProvider
 from one_dragon_qt.widgets.resource_download_dialog import ResourceUpdateDialog
 
 if TYPE_CHECKING:
@@ -95,26 +94,19 @@ class ResourceUpdateCoordinator(QObject):
         self._check_interval: float = 300
         self._checks_started: bool = False
 
-        self._register_check(
-            _ResourceCheck(
-                check_id='launcher',
-                check_update=self.ctx.update_service.is_launcher_update_available,
-                build_specs=self._build_launcher_specs,
+        if getattr(self.ctx.project_config, 'launcher_update_enabled', True):
+            self._register_check(
+                _ResourceCheck(
+                    check_id='launcher',
+                    check_update=self.ctx.update_service.is_launcher_update_available,
+                    build_specs=self._build_launcher_specs,
+                )
             )
-        )
         self._register_check(
             _ResourceCheck(
                 check_id='project_models',
                 check_update=self.ctx.model_config.needs_model_download,
                 build_specs=self._build_model_specs,
-            )
-        )
-        self._plugin_updates = PluginUpdateProvider(self.ctx, self.window, self)
-        self._register_check(
-            _ResourceCheck(
-                check_id='plugins',
-                check_update=self._plugin_updates.check_update,
-                build_specs=self._plugin_updates.build_specs,
             )
         )
 

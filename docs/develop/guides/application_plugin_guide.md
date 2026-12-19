@@ -25,7 +25,7 @@ src/zzz_od/application/my_app/    # 内置应用
 
 APP_ID = "my_app"
 APP_NAME = "我的应用"
-DEFAULT_GROUP = True   # 是否默认进入一条龙列表
+DEFAULT_GROUP = True   # 是否默认进入默认任务列表
 NEED_NOTIFY = True     # 是否需要通知
 
 # 可选。只允许专用页面、父应用或系统代码按固定 app_id 调用时设为 True
@@ -228,7 +228,7 @@ your-repo/
 - 仓库根目录下恰好一个子目录第一层同时有 `factory.py` 和 `const.py`，它就是插件包。旧写法 `*_factory.py` / `*_const.py` 继续兼容，不推荐。仓库根放开发用的文件（文档、测试、前端工程等），不会进安装包。
 - 插件 ID 匹配 `^[a-z][a-z0-9_]*$`，运行时身份只认 `const.py` 的 `APP_ID`：`APP_ID == 插件包目录名 == plugin.json.id`，`APP_NAME == plugin.json.name`，不一致校验失败。保留 ID（`one_dragon`、`one_dragon_qt`、`zzz_od`、`plugins`、`plugin`、`test`、`example`、`sample_plugin`）不能使用。
 - 一个仓库一个插件，一个插件注册一个应用（一个工厂）。插件里的子功能写成 `Operation`，由这个应用直接调用，不需要单独做应用。只有需要在应用列表里单独出现、单独配置或单独运行的功能，才做成另一个插件。
-- 插件包内不能有 `requirements.txt`、`pyproject.toml`、`setup.py` 等依赖声明文件，只能使用一条龙主程序已有的依赖。
+- 插件包内不能有 `requirements.txt`、`pyproject.toml`、`setup.py` 等依赖声明文件，只能使用主程序已有的依赖。
 - `<id>.zip` 不超过 50 MiB，解压后总量不超过它的 10 倍；zip 里只有一个顶层目录（插件包），不能有符号链接、加密条目和不安全路径。
 
 ### plugin.json 字段
@@ -432,13 +432,13 @@ ctx.refresh_application_registration()
 
 `DEFAULT_GROUP` 和可选字段 `INTERNAL_APP` 分别控制两个维度：
 
-- `DEFAULT_GROUP`：是否默认进入一条龙列表。
+- `DEFAULT_GROUP`：是否默认进入默认任务列表。
 - `INTERNAL_APP`：是否只能由专用页面、父应用或系统代码按固定 `app_id` 调用。省略时为 `False`。
 
 | `DEFAULT_GROUP` | `INTERNAL_APP` | 行为 |
 |:---:|:---:|---|
-| `True` | `False` | 默认进入一条龙，也可在通用“应用运行”页面及后端、HTTP、MCP 的独立应用入口中选择 |
-| `False` | `False` | standalone：不进入一条龙，可在上述通用独立应用入口中选择 |
+| `True` | `False` | 默认进入整套任务，也可在通用“应用运行”页面及后端、HTTP、MCP 的独立应用入口中选择 |
+| `False` | `False` | standalone：不进入整套任务，可在上述通用独立应用入口中选择 |
 | `False` | `True` | internal：不进入任何通用应用列表，只能由固定入口调用 |
 | `True` | `True` | 非法组合，工厂加载失败 |
 
@@ -450,12 +450,12 @@ ctx.refresh_application_registration()
 
 工厂没有覆盖 `create_run_record()` 时：
 
-- `DEFAULT_GROUP=True`：父工厂创建基础 `AppRunRecord`，使用工厂的 `APP_ID`、请求的账号实例和当前区服的 `game_refresh_hour_offset`。记录按游戏日重置，一条龙据此跳过当天已经成功的应用。
+- `DEFAULT_GROUP=True`：父工厂创建基础 `AppRunRecord`，使用工厂的 `APP_ID`、请求的账号实例和当前区服的 `game_refresh_hour_offset`。记录按游戏日重置，整套任务据此跳过当天已经成功的应用。
 - `DEFAULT_GROUP=False`：默认没有运行记录，返回 `None`，不会因此抛出错误。
 
 需要每周或其他周期重置、记录业务进度、自定义完成判定，或 `DEFAULT_GROUP=False` 的应用需要普通每日完成记录（返回基础 `AppRunRecord`）时，才覆盖 `create_run_record()`。覆盖方法本身抛出的创建错误仍会正常暴露。
 
-手动运行和一条龙共享同一账号、同一应用的运行记录。手动入口不根据完成状态跳过执行，但手动成功后，一条龙会根据共享记录跳过当天已完成的应用。需要不同完成判断时提供自定义运行记录，不按运行入口另建一套每日状态。
+手动运行和整套任务共享同一账号、同一应用的运行记录。手动入口不根据完成状态跳过执行，但手动成功后，整套任务会根据共享记录跳过当天已完成的应用。需要不同完成判断时提供自定义运行记录，不按运行入口另建一套每日状态。
 
 应用组执行器本身没有注册工厂，构造时通过 `use_factory_run_record=False` 显式关闭获取工厂记录；普通应用不根据 ID 前缀判断是否需要记录。
 

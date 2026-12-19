@@ -356,7 +356,7 @@ def _build_routes() -> dict[str, RouterEntry]:
         ),
         '_group': RouterEntry(
             app_id='_group',
-            description='一条龙应用组',
+            description='蕾米埃尔小助手应用组',
             item_from_dict=_standalone_app_item_from_dict,
             get_config=_group_get_config,
             validate_item=_group_validate_item,

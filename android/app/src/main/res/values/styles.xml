@@ -1,0 +1,40 @@
+<resources>
+    <string name="app_name">蕾米埃尔小助手</string>
+    <color name="canvas">#F5F5F8</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="ink">#24212D</color>
+    <color name="secondary">#625F70</color>
+    <color name="accent">#6C4DA2</color>
+    <color name="tint">#ECE4F8</color>
+    <color name="hairline">#DEDCE6</color>
+    <color name="danger">#AD264A</color>
+    <color name="positive">#226B51</color>
+    <bool name="light_bars">true</bool>
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/canvas</item>
+        <item name="android:statusBarColor">@color/canvas</item>
+        <item name="android:navigationBarColor">@color/canvas</item>
+        <item name="android:windowLightStatusBar">@bool/light_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/light_bars</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorBackground">@color/canvas</item>
+        <item name="android:textColorPrimary">@color/ink</item>
+        <item name="android:textColorSecondary">@color/secondary</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <style name="GoalRow" parent="@android:style/Widget.Material.CompoundButton.RadioButton">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">80dp</item>
+        <item name="android:paddingHorizontal">12dp</item>
+        <item name="android:paddingVertical">13dp</item>
+        <item name="android:lineSpacingExtra">3dp</item>
+        <item name="android:background">@drawable/task_row</item>
+        <item name="android:buttonTint">@color/accent</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:textColor">@color/ink</item>
+        <item name="android:gravity">center_vertical|start</item>
+        <item name="android:saveEnabled">false</item>
+    </style>
+</resources>

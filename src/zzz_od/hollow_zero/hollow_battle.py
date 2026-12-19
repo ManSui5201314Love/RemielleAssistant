@@ -1,5 +1,5 @@
 import time
-from typing import Optional, ClassVar
+from typing import ClassVar, Optional
 
 from cv2.typing import MatLike
 
@@ -10,8 +10,11 @@ from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.base.operation.operation_round_result import OperationRoundResult
 from one_dragon.utils.i18_utils import gt
 from one_dragon.utils.log_utils import log
-from zzz_od.application.hollow_zero.withered_domain.withered_domain_run_record import WitheredDomainRunRecord
+from zzz_od.application.hollow_zero.withered_domain.withered_domain_run_record import (
+    WitheredDomainRunRecord,
+)
 from zzz_od.context.zzz_context import ZContext
+from zzz_od.hollow_zero.event import hollow_event_utils
 from zzz_od.hollow_zero.game_data.hollow_zero_event import HollowZeroSpecialEvent
 from zzz_od.operation.zzz_operation import ZOperation
 
@@ -65,7 +68,7 @@ class HollowBattle(ZOperation):
         return result
 
     @node_from(from_name='等待战斗画面加载')
-    @operation_node(name='识别特殊移动')
+    @operation_node(name='识别特殊移动', timeout_seconds=30)
     def check_special_move(self):
         self.check_distance_to_move(self.last_screenshot)
 
@@ -190,28 +193,32 @@ class HollowBattle(ZOperation):
     def period_reward_full(self) -> OperationRoundResult:
         time.sleep(1)  # 第一次稍等等一段时间 避免按键还不能响应
         self.run_record.period_reward_complete = True
-        return self.round_by_find_and_click_area(self.last_screenshot, '零号空洞-战斗', '结算周期上限-确认',
+        return self.round_by_find_and_click_area(self.screenshot(), '零号空洞-战斗', '结算周期上限-确认',
                                                  success_wait=1, retry_wait=1)
 
     @node_from(from_name='结算周期上限')
     @node_from(from_name='自动战斗', status='零号空洞-挑战结果')
-    @operation_node(name='战斗结果-确定')
+    @operation_node(name='战斗结果-确定', timeout_seconds=30, node_max_retry_times=30)
     def after_battle(self) -> OperationRoundResult:
         # 找到后稍微等待: 1.按钮刚出来的时候按不会有响应 2. 奖励列表可能还没有出现
         time.sleep(2)
+        screen = self.screenshot()
 
         # 有时候可能会识别到背景上的挑战结果 这时候也尝试点
-        result = self.round_by_find_and_click_area(self.last_screenshot, '零号空洞-战斗', '结算周期上限-确认')
+        result = self.round_by_find_and_click_area(screen, '零号空洞-战斗', '结算周期上限-确认')
         if result.is_success:
             return self.round_wait()  # 每次开始都有等待 这里就不等了
 
+        # 动画结束后可能已进入鸣徽选择或地图，交回事件层处理，避免点击旧结算坐标。
+        event = hollow_event_utils.check_bottom_choose(self.ctx, screen)
+        if (event is not None and event not in {'确认', '确定'}) or hollow_event_utils.check_in_hollow(self.ctx, screen):
+            return self.round_success('已进入空洞事件')
+
         area = self.ctx.screen_loader.get_area('零号空洞-战斗', '战斗结果-确定')
-        result = self.round_by_ocr_and_click(self.last_screenshot, '确定', area=area)
+        result = self.round_by_ocr_and_click(screen, '确定', area=area)
         if result.is_success:
             return self.round_success(result.status, wait=1)
 
-        # 匹配不到的时候 随便点击 防止有一些新的对话框出现没有处理到
-        self.round_by_click_area('零号空洞-战斗', '战斗结果-确定')
         return self.round_retry(result.status, wait=1)
 
     @node_from(from_name='自动战斗', status='普通战斗-完成')

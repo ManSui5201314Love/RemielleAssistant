@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import threading
-from concurrent.futures import ThreadPoolExecutor, Future
-from typing import List, Any, Tuple, Dict, TYPE_CHECKING
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from copy import deepcopy
+from typing import TYPE_CHECKING, Any
 
 from cv2.typing import MatLike
 
 from one_dragon.base.conditional_operation.state_recorder import StateRecord
 from one_dragon.utils.log_utils import log
+from zzz_od.auto_battle.battle_check_session import BattleCheckSession
 from zzz_od.auto_battle.target_state.target_state_checker import TargetStateChecker
 from zzz_od.context.zzz_context import ZContext
 from zzz_od.game_data.target_state import DETECTION_TASKS, DetectionTask
@@ -34,13 +37,20 @@ class AutoBattleTargetContext:
         self.checker: TargetStateChecker = TargetStateChecker(ctx)
 
         self._check_lock = threading.Lock()
+        # 只在 _check_lock 下读写。切场时也不丢弃正在占用工作线程的旧任务。
+        self._pending: dict[str, Future] = {}
 
         # 从数据定义加载所有启用的检测任务
-        self.tasks: List[DetectionTask] = [task for task in DETECTION_TASKS if task.enabled]
+        self.tasks: list[DetectionTask] = deepcopy([task for task in DETECTION_TASKS if task.enabled])
 
         # 动态初始化计时器和间隔
-        self._last_check_times: Dict[str, float] = {task.task_id: 0 for task in self.tasks}
-        self._current_intervals: Dict[str, float] = {task.task_id: task.interval for task in self.tasks}
+        self._last_check_times: dict[str, float] = {task.task_id: 0 for task in self.tasks}
+        self._current_intervals: dict[str, float] = {task.task_id: task.interval for task in self.tasks}
+
+    def reset_check_times(self) -> None:
+        """重置上帧检查时间，不改变用户禁用的目标检测项。"""
+        for task in self.tasks:
+            self._last_check_times[task.task_id] = 0
 
     def init_auto_op(
             self,
@@ -58,6 +68,8 @@ class AutoBattleTargetContext:
         """
         使用战斗配置文件中的值，覆盖任务的默认间隔
         """
+        # 配置切换从默认值重新覆盖，避免修改共享注册表或继承上个配队的检测频率。
+        self.tasks = deepcopy([task for task in DETECTION_TASKS if task.enabled])
         for task in self.tasks:
             if task.task_id == 'lock_on' and target_lock_interval > 0:
                 task.interval = target_lock_interval
@@ -71,9 +83,11 @@ class AutoBattleTargetContext:
                 log.info(f"已从配置加载 [异常状态] 检测间隔: {abnormal_status_interval}s")
 
         # 更新当前的计时器间隔
-        self._current_intervals: Dict[str, float] = {task.task_id: task.interval for task in self.tasks}
+        self._current_intervals: dict[str, float] = {task.task_id: task.interval for task in self.tasks}
 
-    def run_all_checks(self, screen: MatLike, screenshot_time: float):
+    def run_all_checks(
+        self, screen: MatLike, screenshot_time: float, *, session: BattleCheckSession | None = None,
+    ) -> None:
         """
         遍历所有检测任务，并执行到期的任务。
         这是模块的主入口，由外部的统一战斗循环在每一帧调用。
@@ -81,43 +95,65 @@ class AutoBattleTargetContext:
         if not self._check_lock.acquire(blocking=False):
             return
 
+        session = session or BattleCheckSession()
         try:
-            now = screenshot_time
-            records_to_update: List[StateRecord] = []
-            futures: Dict[Future, DetectionTask] = {}
+            records_to_update: list[StateRecord] = []
+            futures: dict[Future, DetectionTask] = {}
+            completed: list[tuple[DetectionTask, list[tuple[str, Any]]]] = []
+            deadline = time.monotonic() + 1.0
 
-            # 遍历并执行所有到期的任务
             for task in self.tasks:
-                interval = self._current_intervals[task.task_id]
-                if interval <= 0:  # 间隔为0或负数时，不执行此任务
-                    continue
+                with session.lock:
+                    if not session.active:
+                        return
+                    previous = self._pending.get(task.task_id)
+                    if previous is not None and not previous.done():
+                        continue
+                    interval = self._current_intervals[task.task_id]
+                    if interval <= 0 or screenshot_time - self._last_check_times[task.task_id] < interval:
+                        continue
+                    self._last_check_times[task.task_id] = screenshot_time
 
-                if now - self._last_check_times[task.task_id] >= interval:
-                    self._last_check_times[task.task_id] = now
-                    if task.is_async:
-                        future = _target_context_executor.submit(self.checker.run_task, screen, task)
-                        futures[future] = task
-                    else:
-                        cv_ctx, sync_results = self.checker.run_task(screen, task)
-                        self._handle_results(records_to_update, sync_results, screenshot_time, task)
+                if task.is_async:
+                    future = _target_context_executor.submit(self.checker.run_task, screen, task)
+                    futures[future] = task
+                    self._pending[task.task_id] = future
+                else:
+                    pipeline, results = self.checker.run_task(screen, task)
+                    if pipeline is None or not pipeline.check_timeout():
+                        completed.append((task, results))
 
-            # 处理异步任务结果
             for future, task in futures.items():
+                if not session.active:
+                    return
                 try:
-                    _cv_ctx, async_results = future.result(timeout=1)
-                    self._handle_results(records_to_update, async_results, screenshot_time, task)
+                    pipeline, results = future.result(timeout=max(0.0, deadline - time.monotonic()))
+                    # 超时不代表目标消失，不能清除状态或降低下次识别频率。
+                    if pipeline is None or not pipeline.check_timeout():
+                        completed.append((task, results))
+                except TimeoutError:
+                    log.warning('异步检测任务超时 [task_id=%s]', task.task_id)
                 except Exception:
                     log.error(f"异步检测任务失败 [task_id={task.task_id}]", exc_info=True)
 
-            # 批量提交状态更新
-            if records_to_update:
-                self.ctx.auto_battle_context.state_record_service.batch_update_states(records_to_update)
+            # 目标状态和下一次检测间隔属于同一场战斗。
+            with session.lock:
+                if not session.active:
+                    return
+                for task, results in completed:
+                    self._handle_results(records_to_update, results, screenshot_time, task)
+                if records_to_update:
+                    self.ctx.auto_battle_context.state_record_service.batch_update_states(records_to_update)
 
         finally:
+            # 超时或提前换场时只取消未开始的工作。已运行的等待自然退出，结果不再采用。
+            for task_id, worker in tuple(self._pending.items()):
+                if worker.done() or worker.cancel():
+                    del self._pending[task_id]
             self._check_lock.release()
 
-    def _handle_results(self, records_list: List[StateRecord],
-                        results: List[Tuple[str, Any]],
+    def _handle_results(self, records_list: list[StateRecord],
+                        results: list[tuple[str, Any]],
                         screenshot_time: float,
                         task: DetectionTask):
         """

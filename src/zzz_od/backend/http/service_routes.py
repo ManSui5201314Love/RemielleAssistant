@@ -44,7 +44,7 @@ async def handle_game_predefined_teams(backend: ZzzBackendContext, _request: Req
 
 
 async def handle_game_run_one_dragon(backend: ZzzBackendContext, request: Request | None = None) -> Response:
-    """处理 ``POST /game/run/one-dragon?block=``：启动完整一条龙运行。"""
+    """处理 ``POST /game/run/one-dragon?block=``：启动完整蕾米埃尔小助手运行。"""
     block = False
     if request is not None:
         # HTTP 侧用 query 参数控制是否等待结束；默认与 MCP 一样非阻塞。
@@ -72,7 +72,7 @@ async def handle_game_run_one_dragon(backend: ZzzBackendContext, request: Reques
             'hint': '用 /game/status 查进度与结果',
         })
     result = await asyncio.wrap_future(future)
-    msg = '一条龙运行成功' if result and result.success else f"一条龙运行失败: {getattr(result, 'status', '无结果')}"
+    msg = '蕾米埃尔小助手运行成功' if result and result.success else f"蕾米埃尔小助手运行失败: {getattr(result, 'status', '无结果')}"
     return JSONResponse({'result': msg})
 
 

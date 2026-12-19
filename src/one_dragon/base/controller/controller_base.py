@@ -11,6 +11,10 @@ if TYPE_CHECKING:
     from one_dragon.base.controller.drag_timing import DragTiming
 
 
+class GameWindowNotReadyError(RuntimeError):
+    """游戏窗口暂不可用，当前轮次不得继续执行依赖截图的操作。"""
+
+
 class ScreenshotWithTime:
 
     def __init__(self, screenshot: MatLike, create_time: float):

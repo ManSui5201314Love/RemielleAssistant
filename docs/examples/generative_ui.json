@@ -1,0 +1,66 @@
+{
+  "examples": [
+    {
+      "name": "team-and-energy",
+      "prompt": "讲讲队伍分工，再估算电量恢复时间。",
+      "ui": {"schema_version": 1, "layout": "vertical", "components": [
+        {"component_id": "roles", "type": "tabs", "title": "一支队伍，三个分工", "props": {"items": [
+          {"id": "stun", "label": "击破位", "accent": "stun", "content": "积累失衡值，为队伍创造集中输出的窗口。具体轮转需要结合角色技能与敌人状态。"},
+          {"id": "support", "label": "支援位", "accent": "support", "content": "提供队伍需要的增益与支援，让主力在合适的窗口出场。增益条件应以当前角色技能为准。"},
+          {"id": "attack", "label": "输出位", "accent": "attack", "content": "在适合的输出窗口集中造成伤害。这是职责讲解，不代表具体配队效果或账号实际拥有情况。"}
+        ]}},
+        {"component_id": "energy", "type": "calculator", "title": "距离目标电量还有多久", "source": {"kind": "assumption", "label": "可调整的恢复速度", "scope": "只按输入估算，不代表实时电量"}, "props": {"template": "energy_recovery", "values": {"current": 180, "maximum": 240, "minutes_per_point": 6}}}
+      ]}
+    },
+    {
+      "name": "chart-and-form",
+      "prompt": "看看示例趋势，再选一选今天想做什么。",
+      "ui": {"schema_version": 1, "layout": "columns", "components": [
+        {"component_id": "trend", "type": "chart", "title": "资源变化怎么读", "source": {"kind": "example", "label": "离线演示", "scope": "虚构示例，不是任何账号数据"}, "props": {"kind": "line", "labels": ["周一", "周二", "周三", "周四"], "series": [{"name": "获得", "values": [40, 80, null, 120], "accent": "resource"}, {"name": "使用", "values": [20, 40, 60, 80], "accent": "time"}], "unit": "个", "scope": "四日示例；缺失值不按零计算"}},
+        {"component_id": "preferences", "type": "form", "title": "今天想先做哪件事", "props": {"mode": "local", "fields": [
+          {"id": "goal", "type": "single", "label": "主要目标", "required": true, "options": [{"id": "daily", "label": "完成日常"}, {"id": "level", "label": "培养代理人"}, {"id": "relax", "label": "随便聊聊"}]},
+          {"id": "minutes", "type": "number", "label": "可用时间（分钟）", "required": false, "minimum": 0, "maximum": 240, "step": 5},
+          {"id": "note", "type": "text", "label": "其他想法", "required": false}
+        ]}}
+      ]}
+    },
+    {
+      "name": "flow-and-checklist",
+      "prompt": "说明开始任务前要检查哪些事情，并做一张个人清单。",
+      "ui": {"schema_version": 1, "layout": "vertical", "components": [
+        {"component_id": "flow", "type": "flowchart", "title": "从检查到运行", "props": {"direction": "horizontal", "nodes": [
+          {"id": "check", "label": "检查配置", "content": "先检查当前账号和任务配置。", "accent": "info"},
+          {"id": "prepare", "label": "准备运行", "content": "配置完整时，由现有任务入口申请运行权。", "accent": "time"},
+          {"id": "configure", "label": "前往配置", "content": "缺少配置时可以前往设置，或明确跳过该流程。", "accent": "warning"}
+        ], "edges": [{"from": "check", "to": "prepare", "label": "配置齐全"}, {"from": "check", "to": "configure", "label": "缺少配置"}], "current": "check"}},
+        {"component_id": "planning", "type": "checklist", "title": "我的运行准备", "props": {"origin": "planning", "items": [
+          {"id": "account", "label": "确认当前游戏账号", "group": "开始前", "done": false},
+          {"id": "plan", "label": "补全今天的刷取计划", "group": "开始前", "done": false},
+          {"id": "report", "label": "运行后查看执行报告", "group": "结束后", "done": false}
+        ]}}
+      ]}
+    },
+    {
+      "name": "comparison-and-timeline",
+      "prompt": "对比两种时间安排，再列一张今晚的时间轴。",
+      "ui": {"schema_version": 1, "layout": "vertical", "components": [
+        {"component_id": "comparison", "type": "comparison", "title": "先做什么更合适", "source": {"kind": "example", "label": "方案说明", "scope": "不代表实际运行耗时"}, "props": {"objects": [{"id": "daily", "label": "先做日常"}, {"id": "level", "label": "先培养角色"}], "rows": [{"label": "优点", "values": ["先收尾固定事项", "围绕当前目标集中安排"]}, {"label": "实际耗时", "values": [null, null]}]}},
+        {"component_id": "timeline", "type": "timeline", "title": "今晚的个人安排", "props": {"events": [
+          {"id": "first", "time": "20:00", "title": "确认目标", "content": "先选定今天要培养的代理人。", "status": "planned", "accent": "info"},
+          {"id": "second", "time": "20:10", "title": "整理计划", "content": "这里只是个人规划，不会创建定时任务。", "status": "planned", "accent": "time"}
+        ]}}
+      ]}
+    },
+    {
+      "name": "dashboard",
+      "prompt": "展示一张含未知值的示例看板。",
+      "ui": {"schema_version": 1, "layout": "vertical", "components": [
+        {"component_id": "dashboard", "type": "dashboard", "title": "账号快照的展示方式", "source": {"kind": "example", "label": "布局演示", "scope": "真实账号请先调用查询工具并引用数据集"}, "props": {"metrics": [
+          {"id": "energy", "label": "电量", "value": 180, "unit": "点", "maximum": 240, "accent": "resource"},
+          {"id": "agents", "label": "代理人数量", "value": null, "unit": "位", "accent": "anomaly"},
+          {"id": "activity", "label": "活跃度", "value": 200, "unit": "点", "maximum": 400, "accent": "success"}
+        ]}}
+      ]}
+    }
+  ]
+}

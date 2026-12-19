@@ -22,7 +22,7 @@ def render_instructions() -> str:
     放所有消费者(使用者/开发者)每次交互都适用的共通核心;模式差异走 guide(mode 分流),不进此处。
     保持精炼(MCP spec blog:instructions 过长是反模式),只放原则 + 指针,不放详细步骤。
     """
-    return """绝区零一条龙 MCP:操作一台 Windows 上的绝区零实机(1080p)。
+    return """蕾米埃尔小助手 MCP:操作一台 Windows 上的绝区零实机(1080p)。
 
 工具分两类(非穷尽,完整列表见各 tool 描述):
 - 观察(不改游戏状态):analyze_screen / capture_game_screen / check_game_window / get_run_status / list_*
@@ -43,7 +43,7 @@ def render_instructions() -> str:
 
 def render_check_status_guide() -> str:
     """生成状态检查提示词。"""
-    return """请按以下顺序检查绝区零一条龙当前状态：
+    return """请按以下顺序检查蕾米埃尔小助手当前状态：
 
 1. 调用 `get_run_status`，确认是否已有后台任务正在运行。
 2. 调用 `check_game_window`，确认游戏窗口是否存在、是否激活、缩放是否正常。
@@ -53,12 +53,12 @@ def render_check_status_guide() -> str:
 
 
 def render_run_one_dragon_guide() -> str:
-    """生成一条龙运行提示词。"""
-    return """请按以下顺序运行绝区零一条龙：
+    """生成蕾米埃尔小助手运行提示词。"""
+    return """请按以下顺序运行蕾米埃尔小助手：
 
 1. 调用 `get_run_status`，如果已有任务在 running，先向用户说明当前任务，不要重复启动。
 2. 调用 `check_game_window`。如果游戏窗口不可用，调用 `open_game(enter=True, block=True)` 进入游戏。
-3. 调用 `run_one_dragon(block=False)`，按 GUI 当前配置启动完整一条龙。
+3. 调用 `run_one_dragon(block=False)`，按 GUI 当前配置启动完整蕾米埃尔小助手。
 4. 周期性调用 `get_run_status`，直到状态不再是 running，或用户要求停止。
 5. 只有用户明确要求中断时，才调用 `stop_run`。
 6. 最终汇总应用名、最终状态、失败节点或结果文本、耗时。
@@ -111,8 +111,8 @@ def list_prompt_guides() -> list[dict[str, str]]:
         },
         {
             "name": "zzz_run_one_dragon",
-            "title": "运行绝区零一条龙",
-            "description": "按 GUI 当前配置启动一条龙并轮询状态。",
+            "title": "运行蕾米埃尔小助手",
+            "description": "按 GUI 当前配置启动蕾米埃尔小助手并轮询状态。",
             "mode": "user",
             "arguments": "",
         },
@@ -156,7 +156,7 @@ def render_prompt_guide(name: str, app_id: str | None = None) -> str:
 
 
 def register_prompts(mcp: MCPServer) -> None:
-    """把绝区零一条龙常用操作 prompt 注册到 MCPServer(仅 user 模式项;dev 走 tool)。
+    """把蕾米埃尔小助手常用操作 prompt 注册到 MCPServer(仅 user 模式项;dev 走 tool)。
 
     prompts 协议上 user-controlled(给人手动选),智能体平时看不到;
     对应内容同时由 ``register_prompt_tools`` 做 tool 镜像供智能体主动取。
@@ -173,11 +173,11 @@ def register_prompts(mcp: MCPServer) -> None:
 
     @mcp.prompt(
         name="zzz_run_one_dragon",
-        title="运行绝区零一条龙",
-        description="按当前实例配置启动一条龙，并持续查询运行状态。",
+        title="运行蕾米埃尔小助手",
+        description="按当前实例配置启动蕾米埃尔小助手，并持续查询运行状态。",
     )
     def zzz_run_one_dragon() -> str:
-        """生成一条龙运行提示词。"""
+        """生成蕾米埃尔小助手运行提示词。"""
         return render_run_one_dragon_guide()
 
     @mcp.prompt(

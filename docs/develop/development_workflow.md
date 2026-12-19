@@ -1,8 +1,10 @@
+> 本 fork 当前规范：可离线回归放在主仓 `tests/`，以 `uv sync --locked --group dev --python 3.11` 安装，运行 `uv run --no-sync pytest tests`。外置测试仓和 `.env` 仅用于可选截图集成测试。Windows CI 见 `.github/workflows/offline-tests.yml`，不代表已在远端运行通过。
+
 # 开发流程
 
 > 一个功能从立项到交付的端到端链路。AGENTS.md 有 always-on 骨架;本页给详细判据、实例与配套更新规则。
 >
-> 当前主干只覆盖**游戏自动化功能**(已验证场景:OpenAndEnterGame);但 **§4 提 PR 的两仓协同适用所有涉及测试仓改动的开发**(backend / 重构 / UI / 模型等只要动了测试仓代码都走这套,不限游戏自动化)。bug 修复 / 性能 / UI / 模型等其他类型见文末「其他类型」,后续补。
+> 当前主干只覆盖**游戏自动化功能**(已验证场景:OpenAndEnterGame);历史两仓流程不适用于本 fork，代码与离线测试同仓提交。原流程背景：(backend / 重构 / UI / 模型等只要动了测试仓代码都走这套,不限游戏自动化)。bug 修复 / 性能 / UI / 模型等其他类型见文末「其他类型」,后续补。
 
 ## 主干
 
@@ -37,24 +39,7 @@
 
 ### 4. 提 PR
 
-> **本步两仓协同适用所有涉及测试仓改动的开发,不限游戏自动化功能**。下文以游戏自动化为例,但「同分支 / 配对提交 / 关联 PR / 合并顺序」对 backend / 重构 / UI / 模型等任何动测试仓的改动同样强制(非游戏流程改动也常漏开测试仓 PR,见 AGENTS.md「提交流程与协作边界」)。
-
-跨仓 PR 顺序:**先建测试仓 PR,再建主仓 PR**:
-
-1. 测试仓改动先提交、推送、开 PR(`git -C zzz-od-test`),拿到测试仓 PR 链接。
-2. 主仓开 PR,**描述里带上测试仓 PR 链接**(reviewer 可跳转看测试改动);主仓与测试仓用**同分支名**(CI 按分支名 clone 测试仓)。
-3. assign **DoctorReid / ShadowLemoon**,按 `zzz-od-dev-pr-finishing` skill 走 review(逐条回复 / 修正、清 unresolved thread、处理 CodeRabbit);**关联 PR 一起收尾、合并顺序(测试仓先)见该 skill §6**。
-
-> **想让 PR 合并前进入 `test` 分支给人试用**:为 PR 添加 `test-branch` 标签,或手动触发 [Update Test Branch](../../.github/workflows/update-test-branch.yml) 并填写 PR 列表。
-
-### 5. 配套产出(按需)
-
-| 产出 | 何时做 | 在哪 |
-|---|---|---|
-| 开发文档 | 代码 / 架构变化 → **总要** | `docs/develop/` |
-| 游戏知识库 | 画面 / 玩法变化 | `docs/game/`(画面建档时同步) |
-| 模型 | 涉及 YOLO 检测 | yolo 训练仓 + dataset(见 [相关仓库](setup/repositories.md)) |
-| **使用说明(blog)** | **用户可见的功能 / 操作变化**(新功能、改用法、GUI 变化) | blog 仓;纯内部重构 / 性能 / 无感 bug → 不用 |
+代码与主仓 `tests/` 同 PR 审查；提交给本 fork 维护者，不要求上游 reviewer 或外置测试仓配对提交。
 
 ## 其他类型(后续补充)
 

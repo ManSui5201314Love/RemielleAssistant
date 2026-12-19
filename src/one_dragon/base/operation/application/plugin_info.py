@@ -49,7 +49,7 @@ class PluginInfo:
     Attributes:
         app_id: 应用唯一标识符
         app_name: 应用显示名称
-        default_group: 是否默认进入一条龙列表
+        default_group: 是否默认进入蕾米埃尔小助手列表
         internal_app: 是否只能由代码固定入口调用，不出现在通用应用列表
         source: 插件来源（由扫描器设置，非用户可控）
         author: 作者名称（可选）

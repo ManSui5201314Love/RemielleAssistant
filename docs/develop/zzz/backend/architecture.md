@@ -46,7 +46,7 @@ src/zzz_od/backend/
 | `capture()` | 截取当前游戏画面 | RGB `MatLike` |
 | `analyze()` | 截图 + OCR + 画面匹配 | `AnalyzeScreenResult` |
 | `start_run(source, op_factory, display_name=None)` | 启动 operation（op 路径，供 `open_game` / `run_operation` 经适配器调用） | `(ok, future)` |
-| `run_one_dragon(source)` | 按当前配置启动完整一条龙（app 路径） | `(ok, future)` |
+| `run_one_dragon(source)` | 按当前配置启动完整整套任务（app 路径） | `(ok, future)` |
 | `run_standalone_app(source, app_id=None)` | 启动独立应用（app 路径） | `(ok, future)` |
 | `list_applications()` | 列出当前实例可运行应用和独立应用选择状态（只读，不刷新配置） | `ApplicationListResult` |
 | `query_status()` | 查询当前或最近一次运行状态（单槽，直接委托） | `RunStatusResult` |
@@ -57,7 +57,7 @@ src/zzz_od/backend/
 
 ## 运行槽
 
-`ZzzBackendContext` 只持有**一个** `RunSlot`，所有运行（一条龙 / 独立应用 / `open_game` / 自定义 op）都经 `run_slot._start` 进入同一条单跑道。槽只做两件事：**单跑道调度** + **终态固化**；执行序列在槽内按 app / op 分派。
+`ZzzBackendContext` 只持有**一个** `RunSlot`，所有运行（整套任务 / 独立应用 / `open_game` / 自定义 op）都经 `run_slot._start` 进入同一条单跑道。槽只做两件事：**单跑道调度** + **终态固化**；执行序列在槽内按 app / op 分派。
 
 | 路径 | 触发入口 | 执行序列 | 进度句柄 | 结果来源 |
 |---|---|---|---|---|

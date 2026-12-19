@@ -1,6 +1,6 @@
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QColor, QPainter
-from qfluentwidgets import FluentIcon, FluentIconBase, drawIcon, themeColor
+from qfluentwidgets import FluentIcon, FluentIconBase, drawIcon, isDarkTheme, themeColor
 
 from one_dragon_qt.widgets.navigation_button import NavigationToggleButton
 
@@ -25,7 +25,8 @@ class BackNavigationButton(NavigationToggleButton):
     def _drawBackground(self, painter: QPainter) -> None:
         if self._active:
             # 基础强调色背景
-            painter.setBrush(themeColor())
+            accent = self.darkSelectedColor if isDarkTheme() else self.lightSelectedColor
+            painter.setBrush(accent if accent.isValid() else themeColor())
             painter.drawRoundedRect(self.rect(), 5, 5)
             # 悬停/按下时叠加半透明层（仿 PrimaryPushButton）
             if self.isPressed:

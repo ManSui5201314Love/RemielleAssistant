@@ -18,7 +18,7 @@ class ApplicationFactory:
     每个具体应用都需要继承此类并实现其抽象方法来定义应用的创建逻辑。
 
     应用入口:
-        - `DEFAULT_GROUP` 表示应用是否默认进入一条龙列表
+        - `DEFAULT_GROUP` 表示应用是否默认进入蕾米埃尔小助手列表
         - `INTERNAL_APP` 表示应用是否只能由代码固定入口调用，可选，默认为 False
         - 两者不能同时为 True
 
@@ -45,7 +45,7 @@ class ApplicationFactory:
         从 app_const 模块中自动解析以下字段:
             - APP_ID: 应用唯一标识符
             - APP_NAME: 显示用的应用名称
-            - DEFAULT_GROUP: 是否默认进入一条龙列表
+            - DEFAULT_GROUP: 是否默认进入蕾米埃尔小助手列表
             - INTERNAL_APP: 是否只能由代码固定入口调用（可选，默认 False）
             - NEED_NOTIFY: 应用是否需要通知
             - PRIORITY: 默认组排序优先级（可选）
@@ -64,7 +64,7 @@ class ApplicationFactory:
         if self.default_group and self.internal_app:
             raise ValueError(
                 f'应用 {self.app_id} 的 DEFAULT_GROUP 和 INTERNAL_APP 不能同时为 True，'
-                f'固定入口应用不能默认进入一条龙'
+                f'固定入口应用不能默认进入蕾米埃尔小助手'
             )
         self.need_notify: bool = app_const.NEED_NOTIFY
         priority = getattr(app_const, 'PRIORITY', None)
@@ -127,8 +127,8 @@ class ApplicationFactory:
         """
         创建运行记录实例。
 
-        一条龙应用默认使用按当前区服刷新时间每日重置的基础记录。
-        非一条龙应用默认没有运行记录；需要记录时由子类覆盖本方法。
+        蕾米埃尔小助手应用默认使用按当前区服刷新时间每日重置的基础记录。
+        非蕾米埃尔小助手应用默认没有运行记录；需要记录时由子类覆盖本方法。
 
         Args:
             instance_idx: 账号实例下标

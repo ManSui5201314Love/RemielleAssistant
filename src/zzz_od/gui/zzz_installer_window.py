@@ -1,7 +1,11 @@
 from one_dragon.base.operation.one_dragon_env_context import OneDragonEnvContext
 from one_dragon_qt.app.installer import InstallerWindowBase
-from one_dragon_qt.view.installer_interface import InstallerInterface
-from one_dragon_qt.view.source_config_interface import SourceConfigInterface
+from zzz_od.branding import APP_ICON, APP_TITLE, APP_VERSION
+from zzz_od.gui.view.installer.remielle_installer_interface import (
+    RemielleInstallerInterface,
+    RemielleSourceConfigInterface,
+)
+from zzz_od.gui.widgets.remielle_background import install_remielle_background
 
 
 class ZInstallerWindow(InstallerWindowBase):
@@ -10,13 +14,15 @@ class ZInstallerWindow(InstallerWindowBase):
         InstallerWindowBase.__init__(
             self,
             ctx=ctx,
-            win_title=win_title,
+            win_title=f'{APP_TITLE} · 安装',
             parent=parent,
-            app_icon='logo.ico'
+            app_icon=APP_ICON,
         )
 
         # 隐藏左侧导航栏
         self.navigationInterface.setVisible(False)
+        self.titleBar.setInstallerVersion(APP_VERSION)
+        self.background = install_remielle_background(self)
 
         # 调整标题栏位置使其左对齐
         self._adjust_title_bar_position()
@@ -33,12 +39,12 @@ class ZInstallerWindow(InstallerWindowBase):
 
     def create_sub_interface(self):
         # 创建镜像源配置界面
-        self.source_config_interface = SourceConfigInterface(self.ctx, parent=self)
+        self.source_config_interface = RemielleSourceConfigInterface(self.ctx, parent=self)
         self.source_config_interface.finished.connect(self._on_source_config_finished)
         self.add_sub_interface(self.source_config_interface)
 
         # 创建主安装界面
-        self.main_installer_interface = InstallerInterface(self.ctx, parent=self)
+        self.main_installer_interface = RemielleInstallerInterface(self.ctx, parent=self)
         self.add_sub_interface(self.main_installer_interface)
 
         # 初始显示镜像源配置界面

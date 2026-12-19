@@ -1,17 +1,17 @@
 import time
 
 import cv2
-from typing import List, Optional, Tuple
-
 import numpy as np
 from cv2.typing import MatLike
+
+from remielle_core import vision
 
 _COLORS = np.random.default_rng(3).uniform(0, 255, size=(100, 3))
 
 
 class DetectContext:
 
-    def __init__(self, raw_image: MatLike, run_time: Optional[float] = None):
+    def __init__(self, raw_image: MatLike, run_time: float | None = None):
         """
         推理过程的上下文
         用于保存临时变量
@@ -28,10 +28,10 @@ class DetectContext:
         self.img_width: int = raw_image.shape[1]
         """原图的宽度"""
 
-        self.label_list: Optional[List[str]] = None
+        self.label_list: list[str] | None = None
         """只检测特定的标签 见 labels.csv 的label"""
 
-        self.category_list: Optional[List[str]] = None
+        self.category_list: list[str] | None = None
         """只检测特定分类的标签 见 labels.csv 的category"""
 
         self.conf: float = 0.7
@@ -49,7 +49,7 @@ class DetectContext:
 
 class DetectClass:
 
-    def __init__(self, class_id: int, class_name: str, category: Optional[str] = None):
+    def __init__(self, class_id: int, class_name: str, category: str | None = None):
         """
         检测类别
         """
@@ -60,7 +60,7 @@ class DetectClass:
 
 class DetectObjectResult:
 
-    def __init__(self, rect: List,
+    def __init__(self, rect: list,
                  score: float,
                  detect_class: DetectClass
                  ):
@@ -86,7 +86,7 @@ class DetectObjectResult:
         """检测到的类别"""
 
     @property
-    def center(self) -> Tuple[int, int]:
+    def center(self) -> tuple[int, int]:
         """
         中心点的位置
         :return:
@@ -106,8 +106,8 @@ class DetectFrameResult:
 
     def __init__(self,
                  raw_image: MatLike,
-                 results: List[DetectObjectResult],
-                 run_time: Optional[float] = None,
+                 results: list[DetectObjectResult],
+                 run_time: float | None = None,
                  ):
         """
         一帧画面的识别结果
@@ -118,29 +118,31 @@ class DetectFrameResult:
         self.raw_image: MatLike = raw_image
         """识别的原始图片"""
 
-        self.results: List[DetectObjectResult] = results
+        self.results: list[DetectObjectResult] = results
         """识别的结果"""
 
 
 def nms(boxes, scores, iou_threshold):
-    # Sort by score
-    sorted_indices = np.argsort(scores)[::-1]
-
+    # 排序和同分顺序由 NumPy 决定，保持多分类结果与旧模型一致。
+    order = np.argsort(scores)[::-1]
+    if order.size < 2:
+        return order.tolist()
+    if (vision.native is not None and boxes.dtype == np.float32 and boxes.shape == (len(order), 4)
+            and len(order) <= 16384 and type(iou_threshold) in (float, int, np.float32)
+            and 0 <= iou_threshold <= 1):
+        sorted_boxes = boxes[order]
+        if np.isfinite(sorted_boxes).all():
+            keep = vision.native.nms_sorted(sorted_boxes, iou_threshold)
+            return order[keep].tolist()
     keep_boxes = []
-    while sorted_indices.size > 0:
-        # Pick the last box
-        box_id = sorted_indices[0]
-        keep_boxes.append(box_id)
-
-        # Compute IoU of the picked box with the rest
-        ious = compute_iou(boxes[box_id, :], boxes[sorted_indices[1:], :])
-
-        # Remove boxes with IoU over the threshold
-        keep_indices = np.where(ious < iou_threshold)[0]
-
-        # print(keep_indices.shape, sorted_indices.shape)
-        sorted_indices = sorted_indices[keep_indices + 1]
-
+    while order.size:
+        first = order[0]
+        keep_boxes.append(first)
+        if len(order) == 1:
+            break
+        rest = order[1:]
+        ious = compute_iou(boxes[first], boxes[rest])
+        order = rest[ious < iou_threshold]
     return keep_boxes
 
 
@@ -199,7 +201,7 @@ def draw_detections(detect_result: DetectFrameResult, mask_alpha=0.3) -> MatLike
     :return:
     """
     image: MatLike = detect_result.raw_image
-    results: List[DetectObjectResult] = detect_result.results
+    results: list[DetectObjectResult] = detect_result.results
     det_img = image.copy()
 
     img_height, img_width = image.shape[:2]
@@ -226,7 +228,7 @@ def draw_text(image: np.ndarray, text: str, result: DetectObjectResult,
     # opencv不支持中文 需要把中文字符置空
     import re
     text = re.sub(r'[\u4e00-\u9fa5]', '', text)
-    x1, y1, x2, y2 = result.x1, result.y1, result.x2, result.y2
+    x1, y1 = result.x1, result.y1
     color = _COLORS[result.detect_class.class_id]
     (tw, th), _ = cv2.getTextSize(text=text, fontFace=cv2.FONT_HERSHEY_SIMPLEX,
                                   fontScale=font_size, thickness=text_thickness)
@@ -238,7 +240,7 @@ def draw_text(image: np.ndarray, text: str, result: DetectObjectResult,
     return cv2.putText(image, text, (x1, y1), cv2.FONT_HERSHEY_SIMPLEX, font_size, (255, 255, 255), text_thickness, cv2.LINE_AA)
 
 
-def draw_masks(image: np.ndarray, results: List[DetectObjectResult], mask_alpha: float = 0.3) -> np.ndarray:
+def draw_masks(image: np.ndarray, results: list[DetectObjectResult], mask_alpha: float = 0.3) -> np.ndarray:
     mask_img = image.copy()
 
     # Draw bounding boxes and labels of detections

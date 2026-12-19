@@ -23,7 +23,7 @@ class ZOneDragonInterface(PivotNavigatorInterface):
             nav_icon=FluentIcon.BUS,
             object_name='one_dragon_interface',
             parent=parent,
-            nav_text_cn='一条龙',
+            nav_text_cn='蕾米埃尔小助手',
         )
 
         self._app_run_cards: list[AppRunCard] = []

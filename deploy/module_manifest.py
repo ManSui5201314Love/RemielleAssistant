@@ -13,6 +13,8 @@ if not getattr(sys, 'frozen', False):
     import cv2
     import datetime
     import difflib
+    import errno
+    import fcntl
     import gc
     import gettext
     import glob
@@ -23,12 +25,14 @@ if not getattr(sys, 'frozen', False):
     import importlib.util
     import inspect
     import io
+    import ipaddress
     import json
     import locale
     import logging
     import math
     import matplotlib.font_manager
     import matplotlib.pyplot
+    import msvcrt
     import numpy
     import onnxruntime
     import os
@@ -40,11 +44,11 @@ if not getattr(sys, 'frozen', False):
     import pyclipper
     import pygit2
     import pyuac
-    import pywintypes
     import queue
     import random
     import re
     import requests
+    import secrets
     import shutil
     import signal
     import smtplib
@@ -57,17 +61,20 @@ if not getattr(sys, 'frozen', False):
     import threading
     import time
     import traceback
+    import unicodedata
     import urllib.error
     import urllib.parse
     import urllib.request
     import uuid
     import vgamepad
     import warnings
+    import weakref
     import webbrowser
     import websocket
     import win32api
     import win32clipboard
     import win32con
+    import win32crypt
     import win32gui
     import win32ui
     import winreg
@@ -75,25 +82,26 @@ if not getattr(sys, 'frozen', False):
     import zipfile
     from PIL import Image, ImageDraw, ImageFont
     from PySide6 import QtCore
-    from PySide6.QtCore import QAbstractAnimation, QAbstractListModel, QByteArray, QEasingCurve, QEvent, QEventLoop, QMimeData, QModelIndex, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QRegularExpression, QRunnable, QSize, QThread, QThreadPool, QTimer, QUrl, Qt, Signal
-    from PySide6.QtGui import QBrush, QCloseEvent, QColor, QCursor, QDesktopServices, QDrag, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QEnterEvent, QFont, QFontMetrics, QGuiApplication, QIcon, QImage, QImageReader, QIntValidator, QKeyEvent, QKeySequence, QLinearGradient, QMouseEvent, QPaintEvent, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient, QResizeEvent, QShowEvent, QSyntaxHighlighter, QTextCharFormat, QValidator, QWheelEvent, Qt
+    from PySide6.QtCore import QAbstractAnimation, QAbstractListModel, QBuffer, QByteArray, QCoreApplication, QDate, QEasingCurve, QEvent, QEventLoop, QIODevice, QMimeData, QModelIndex, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QRegularExpression, QSignalBlocker, QSize, QThread, QTime, QTimer, QUrl, QVariantAnimation, Qt, Signal, Slot
+    from PySide6.QtGui import QAction, QBrush, QCloseEvent, QColor, QCursor, QDesktopServices, QDrag, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QEnterEvent, QFont, QFontDatabase, QFontMetrics, QGuiApplication, QHideEvent, QIcon, QImage, QImageReader, QInputMethodEvent, QIntValidator, QKeyEvent, QKeySequence, QLinearGradient, QMouseEvent, QMovie, QPaintEvent, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF, QRadialGradient, QResizeEvent, QShortcut, QShowEvent, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QTextDocument, QValidator, QWheelEvent, QWindowStateChangeEvent, Qt
     from PySide6.QtMultimedia import QMediaPlayer
     from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
+    from PySide6.QtNetwork import QNetworkAccessManager, QNetworkDiskCache, QNetworkReply, QNetworkRequest
     from PySide6.QtQml import QQmlApplicationEngine
     from PySide6.QtQuick import QQuickWindow
-    from PySide6.QtWidgets import QAbstractButton, QAbstractItemView, QAbstractScrollArea, QApplication, QComboBox, QCompleter, QDialog, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGraphicsEffect, QGraphicsOpacityEffect, QGraphicsScene, QGraphicsView, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpacerItem, QSpinBox, QStackedWidget, QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
+    from PySide6.QtWidgets import QAbstractButton, QAbstractItemView, QAbstractScrollArea, QApplication, QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDateEdit, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGraphicsDropShadowEffect, QGraphicsEffect, QGraphicsOpacityEffect, QGraphicsScene, QGraphicsView, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLayout, QLineEdit, QListView, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpacerItem, QSpinBox, QStackedWidget, QStyle, QStyledItemDelegate, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTextBrowser, QTimeEdit, QToolTip, QVBoxLayout, QWidget
     from abc import ABC, abstractmethod
-    from collections import deque
+    from collections import OrderedDict, deque
     from collections.abc import Callable, Iterable, Iterator, Sequence
     from colorama import Fore, Style, init
-    from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
-    from contextlib import suppress
+    from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, TimeoutError
+    from contextlib import ExitStack, contextmanager, suppress
     from copy import deepcopy
     from ctypes import wintypes
     from ctypes.wintypes import DWORD, HANDLE, RECT, SHORT, UINT, WCHAR, WORD
     from cv2.typing import MatLike
-    from dataclasses import dataclass, field, fields
-    from datetime import datetime, timedelta
+    from dataclasses import asdict, dataclass, field, fields, replace
+    from datetime import date, datetime, time, timedelta, timezone
     from email.header import Header
     from email.mime.image import MIMEImage
     from email.mime.multipart import MIMEMultipart
@@ -114,7 +122,8 @@ if not getattr(sys, 'frozen', False):
     from pygit2.enums import CheckoutStrategy, ConfigLevel, ResetMode, SortMode
     from pynput import keyboard, mouse
     from pynput.keyboard import Controller, Key
-    from qfluentwidgets import Action, BodyLabel, BreadcrumbBar, CaptionLabel, CardWidget, CheckBox, CheckableMenu, ColorDialog, ComboBox, Dialog, DisplayLabel, DoubleSpinBox, EditableComboBox, ExpandSettingCard, FlowLayout, FluentIcon, FluentIconBase, FluentStyleSheet, FluentThemeColor, FluentWindow, FlyoutViewBase, HorizontalFlipView, HorizontalSeparator, HyperlinkButton, HyperlinkCard, IconWidget, ImageLabel, IndeterminateProgressBar, IndicatorPosition, InfoBar, InfoBarIcon, InfoBarPosition, LargeTitleLabel, LineEdit, ListItemDelegate, ListWidget, MSFluentWindow, MaskDialogBase, MenuAnimationType, MessageBox, MessageBoxBase, NavigationBar, NavigationBarPushButton, NavigationItemPosition, PillPushButton, PipsPager, PipsScrollButtonDisplayMode, Pivot, PixmapLabel, PlainTextEdit, PopUpAniStackedWidget, PrimaryPushButton, ProgressBar, ProgressRing, PushButton, PushSettingCard, RoundMenu, ScrollArea, SearchLineEdit, SegmentedWidget, SettingCard, SettingCardGroup, SimpleCardWidget, Slider, SpinBox, SplashScreen, SplitTitleBar, StrongBodyLabel, StyleSheetBase, SubtitleLabel, SwitchButton, TableWidget, TeachingTip, TeachingTipTailPosition, TextBrowser, Theme, TitleLabel, ToolButton, ToolTip, ToolTipFilter, ToolTipPosition, TransparentPushButton, TransparentToolButton, VBoxLayout, drawIcon, getFont, isDarkTheme, qconfig, qrouter, setCustomStyleSheet, setFont, setTheme, setThemeColor, themeColor
+    from pywintypes import error
+    from qfluentwidgets import Action, BodyLabel, BreadcrumbBar, CaptionLabel, CardWidget, CheckBox, CheckableMenu, ColorDialog, ComboBox, Dialog, DisplayLabel, DoubleSpinBox, EditableComboBox, ExpandSettingCard, FlowLayout, FluentIcon, FluentIconBase, FluentStyleSheet, FluentThemeColor, FluentWindow, FlyoutViewBase, HorizontalFlipView, HorizontalSeparator, HyperlinkButton, HyperlinkCard, IconWidget, ImageLabel, IndeterminateProgressBar, IndicatorPosition, InfoBar, InfoBarIcon, InfoBarPosition, LargeTitleLabel, LineEdit, ListItemDelegate, ListWidget, MSFluentWindow, MaskDialogBase, MenuAnimationType, MessageBox, MessageBoxBase, NavigationBar, NavigationBarPushButton, NavigationInterface, NavigationItemPosition, NavigationTreeWidget, NavigationWidget, PasswordLineEdit, PipsPager, PipsScrollButtonDisplayMode, Pivot, PixmapLabel, PlainTextEdit, PopUpAniStackedWidget, PrimaryPushButton, ProgressBar, ProgressRing, PushButton, PushSettingCard, RoundMenu, ScrollArea, SearchLineEdit, SegmentedWidget, SettingCard, SettingCardGroup, SimpleCardWidget, Slider, SpinBox, SplashScreen, SplitTitleBar, StrongBodyLabel, StyleSheetBase, SubtitleLabel, SwitchButton, TableWidget, TeachingTip, TeachingTipTailPosition, TextEdit, Theme, TitleLabel, ToolButton, ToolTip, ToolTipFilter, ToolTipPosition, TransparentPushButton, TransparentToolButton, VBoxLayout, drawIcon, getFont, isDarkTheme, qconfig, qrouter, setCustomStyleSheet, setFont, setFontFamilies, setTheme, setThemeColor, themeColor
     from qfluentwidgets.common.animation import BackgroundAnimationWidget, ScaleSlideAnimation
     from qfluentwidgets.common.overload import singledispatchmethod
     from qfluentwidgets.common.smooth_scroll import SmoothMode
@@ -135,9 +144,12 @@ if not getattr(sys, 'frozen', False):
     from shapely.geometry import Polygon
     from shiboken6 import isValid
     from soundcard.mediafoundation import SoundcardRuntimeWarning
-    from threading import Event, Lock
+    from threading import Event, Lock, RLock, Thread, get_ident
+    from time import monotonic
     from types import ModuleType, TracebackType
     from typing import Any, Callable, ClassVar, Dict, IO, Iterable, List, Literal, NamedTuple, Optional, Protocol, TYPE_CHECKING, Tuple, Type, TypeVar, Union, cast
-    from urllib.parse import urlencode, urljoin, urlparse
-    from uuid import uuid4
+    from unittest.mock import patch
+    from urllib.parse import urlencode, urljoin, urlparse, urlsplit
+    from uuid import NAMESPACE_URL, uuid4, uuid5
     from yaml import CSafeLoader, SafeLoader
+    from zipfile import BadZipFile, ZipFile

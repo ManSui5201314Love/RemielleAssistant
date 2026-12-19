@@ -134,7 +134,7 @@ plugins/
 
 APP_ID = "my_plugin"
 APP_NAME = "我的插件"
-DEFAULT_GROUP = True  # 是否默认进入一条龙列表
+DEFAULT_GROUP = True  # 是否默认进入默认任务列表
 NEED_NOTIFY = True    # 是否需要通知
 
 # 可选，默认 False。设为 True 后只允许代码中的固定入口调用
@@ -170,19 +170,19 @@ class MyPluginFactory(ApplicationFactory):
 
 | `DEFAULT_GROUP` | `INTERNAL_APP` | 行为 |
 |:---:|:---:|---|
-| `True` | `False` | 默认进入一条龙，也可在通用“应用运行”页面及后端、HTTP、MCP 中选择 |
-| `False` | `False` | 不进入一条龙，只在上述通用独立应用入口中选择 |
+| `True` | `False` | 默认进入整套任务，也可在通用“应用运行”页面及后端、HTTP、MCP 中选择 |
+| `False` | `False` | 不进入整套任务，只在上述通用独立应用入口中选择 |
 | `False` | `True` | 不进入通用列表，只允许专用页面、父应用或系统代码按固定 `app_id` 调用 |
 
 `INTERNAL_APP` 省略时为 `False`。`DEFAULT_GROUP=True` 与 `INTERNAL_APP=True` 是非法组合，插件会加载失败。底层 `run_application()` 仍可运行 internal 应用，限制只作用于通用选择入口。
 
 ### 运行记录
 
-`DEFAULT_GROUP=True` 的普通插件不用实现 `create_run_record()`。父工厂会创建基础 `AppRunRecord`，自动使用当前区服刷新时间划分游戏日；一条龙会根据记录跳过当天已经成功的应用。
+`DEFAULT_GROUP=True` 的普通插件不用实现 `create_run_record()`。父工厂会创建基础 `AppRunRecord`，自动使用当前区服刷新时间划分游戏日；整套任务会根据记录跳过当天已经成功的应用。
 
 `DEFAULT_GROUP=False` 的插件默认没有运行记录，也不会因为缺少记录而加载或运行失败。只有需要每周或其他周期重置、记录业务进度，或自定义完成判定时，才覆盖 `create_run_record()`。
 
-手动入口始终允许执行，并与一条龙共享运行记录；手动成功后，一条龙会跳过同一账号当天已经完成的应用。
+手动入口始终允许执行，并与整套任务共享运行记录；手动成功后，整套任务会跳过同一账号当天已经完成的应用。
 
 ### 4. 实现应用逻辑
 

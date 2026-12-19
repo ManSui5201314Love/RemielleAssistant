@@ -369,7 +369,13 @@ class EnvConfig(YamlConfig):
         分支
         :return:
         """
-        return self.get('git_branch', self.repo_config.primary_branch)
+        branch = self.get('git_branch', self.repo_config.primary_branch)
+        if not self.custom_git_branch and not any(
+            item.branch_name == branch for item in self.repo_config.branches
+        ):
+            # 旧版本的预设分支可能已移除；自定义分支仍由使用者管理。
+            return self.repo_config.primary_branch
+        return branch
 
     @git_branch.setter
     def git_branch(self, new_value: str) -> None:

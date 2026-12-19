@@ -1,7 +1,6 @@
-import locale
 import os
 
-from PySide6.QtCore import QEventLoop, QSize, Qt, QTimer
+from PySide6.QtCore import QEventLoop, QLocale, QSize, Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -89,14 +88,7 @@ class DirectoryPickerTranslator:
     @staticmethod
     def detect_language():
         """自动检测系统语言"""
-        try:
-            system_locale = locale.getdefaultlocale()[0]
-            if system_locale and system_locale.startswith('zh'):
-                return 'zh'
-            else:
-                return 'en'
-        except Exception:
-            return 'zh'
+        return 'zh' if QLocale.system().language() == QLocale.Language.Chinese else 'en'
 
 
 class DirectoryPickerInterface(QWidget):

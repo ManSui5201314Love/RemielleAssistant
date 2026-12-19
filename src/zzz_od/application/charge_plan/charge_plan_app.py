@@ -1,3 +1,5 @@
+import re
+from dataclasses import replace
 from typing import ClassVar
 
 from one_dragon.base.operation.application import application_const
@@ -14,6 +16,7 @@ from zzz_od.application.charge_plan.charge_plan_config import (
     RestoreChargeEnum,
 )
 from zzz_od.application.charge_plan.charge_plan_run_record import ChargePlanRunRecord
+from zzz_od.application.charge_plan.one_time_charge import OneTimeCharge
 from zzz_od.application.zzz_application import ZApplication
 from zzz_od.context.zzz_context import ZContext
 from zzz_od.operation.back_to_normal_world import BackToNormalWorld
@@ -58,10 +61,11 @@ class ChargePlanApp(ZApplication):
         self.temp_plan: ChargePlanItem | None = None  # 本次运行临时插入的计划
         self.last_tried_plan: ChargePlanItem | None = None
         self.current_plan: ChargePlanItem | None = None
-        self.double_reward_checked: bool = False  # 本次运行是否已检查过双倍活动
+        self.double_reward_checked: bool = False  # 本次运行是否已检查过多倍活动
 
     @operation_node(name='开始体力计划', is_start_node=True)
     def start_charge_plan(self) -> OperationRoundResult:
+        # 每轮开始清理临时计划和上轮状态，确保本轮从头选择计划
         self.temp_plan = None
         self.last_tried_plan = None
         self.double_reward_checked = False
@@ -139,60 +143,90 @@ class ChargePlanApp(ZApplication):
         self.ether_battery = ether_battery
         self.run_record.record_current_charge_power(self.battery_charge)
         log.info('剩余电量 %s 储蓄电量 %s 以太电池 %s', self.battery_charge, self.backup_battery_charge, self.ether_battery)
-        if self.config.double_reward and not self.double_reward_checked:
+        # 多倍活动只在本轮首次识别电量后检查一次，后续跳过计划时直接查找下一个计划
+        if not self.double_reward_checked and (self.config.double_reward or self.config.patrol_reward_enabled):
             self.double_reward_checked = True
             return self.round_success('查看双倍活动')
         return self.round_success('查找候选计划')
 
+    @staticmethod
+    def _is_reward_event(activity_text: str) -> bool:
+        """活动横幅是否包含多倍奖励，多倍活动通常为双倍或三倍。"""
+        if not isinstance(activity_text, str):
+            return False
+        normalized = ''.join(activity_text.split())
+        return any(text in normalized for text in ('双倍', '二倍', '三倍'))
+
+    @staticmethod
+    def _get_reward_times(reward_times_text: str) -> int | None:
+        """横幅显示为个位数的剩余 / 总数。OCR 可能漏掉分隔符，不猜测缺位数字。"""
+        if not isinstance(reward_times_text, str):
+            return None
+        raw = ''.join(reward_times_text.split())
+        hit = re.fullmatch(r'(?:剩余(?:次数)?[：:]?)?([0-9])[/／]?([1-9])(?:次)?', raw)
+        if not hit or hit[1] > hit[2]:
+            return None
+        return int(hit[1])
+
     @node_from(from_name='识别电量', status='查看双倍活动')
     @operation_node(name='查看双倍活动')
     def check_double_reward_event(self) -> OperationRoundResult:
-        """
-        实战模拟室的每日双倍总数都是5次, 刷盘子的2次暂不考虑. 理由:
-        1. 如果没抽角色, 体力没事干的时候就去屯金盘收益最高, 此时体力计划能顺便覆盖盘子双倍
-        2. 双倍盘子活动出现的时机一般在卡池开了之后几天, 此时如果抽了角色也差不多养好了要刷盘子了
-        3. 双倍基础材料活动都是在版本末期, 没事干的时候整一出双倍材料, 总不能没事干的时候一直刷基础材料吧.
-           这个活动就显得很鸡肋, 像是专门给预抽卡的人群(比如氪佬)设计的
-        """
-
-        op = TransportByCompendium(self.ctx, '训练', '实战模拟室')
-        result1 = self.round_by_op_result(op.execute())
-        if not result1.is_success:
-            return result1
-
-        # 查看剩余几次的文字
-        result1 = self.round_by_find_area(
-            self.screenshot(), '快捷手册', '每日怪物卡双倍掉落次数'
+        """检查实战模拟室和区域巡防的多倍活动，并按剩余次数和当前电量生成临时计划。"""
+        # 两个栏目的横幅布局相同：左侧识别活动倍数，右侧识别剩余/总次数
+        activity_area = self.ctx.screen_loader.get_area(
+            '快捷手册', '多倍活动存在特征区'
         )
-        if not result1.is_success:
-            return self.round_success('无双倍活动')
-        # ocr 检测剩余次数
-        area = self.ctx.screen_loader.get_area('快捷手册', '怪物卡双倍剩余次数')
-        part = cv2_utils.crop_image_only(self.last_screenshot, area.rect)
-        ocr_result = self.ctx.ocr.run_ocr_single_line(part)
-        digit = str_utils.get_positive_digits(ocr_result, None)
-        if digit is None:
-            return self.round_retry('双倍活动识别出错', wait=1)
-        times_left = digit // 10
-        if times_left == 0 or digit % 10 != 5:
-            return self.round_success('无双倍活动')
-        # 识别出错
-        if times_left > 5:
-            return self.round_retry('双倍活动识别出错', wait=1)
+        reward_times_area = self.ctx.screen_loader.get_area(
+            '快捷手册', '多倍活动剩余次数区'
+        )
+        event_list = (
+            ('实战模拟室', 20, self.config.double_reward),
+            ('区域巡防', 60, self.config.patrol_reward_enabled),
+        )
+        for category_name, charge_per_run, enabled in event_list:
+            if not enabled or self.battery_charge < charge_per_run:
+                continue
+            op = TransportByCompendium(self.ctx, '训练', category_name)
+            op_result = self.round_by_op_result(op.execute())
+            if not op_result.is_success:
+                return op_result
 
-        card_num = min(self.battery_charge // 20, times_left)
-        if card_num <= 0:
-            self.temp_plan = None
-            return self.round_success('无双倍活动')
+            # 横幅文案部分（多倍活动存在特征区），用于判断是否有多倍活动
+            screen = self.screenshot()
+            activity_part = cv2_utils.crop_image_only(screen, activity_area.rect)
+            activity_text = self.ctx.ocr.run_ocr_single_line(activity_part)
+            if not self._is_reward_event(activity_text):
+                continue
 
-        temp_plan = self.config.combat_simulation_double_reward_config
-        temp_plan.skipped = False
-        temp_plan.run_times = 1
-        temp_plan.plan_times = 1
-        temp_plan.card_num = str(card_num)
+            # 横幅数字部分（多倍活动剩余次数区），实战模拟室可指卡片数量，区域巡防可指挑战次数
+            reward_times_part = cv2_utils.crop_image_only(screen, reward_times_area.rect)
+            reward_times_text = self.ctx.ocr.run_ocr_single_line(reward_times_part)
+            times_left = self._get_reward_times(reward_times_text)
+            if times_left is None:
+                return self.round_retry('多倍活动识别出错', wait=1)
 
-        self.temp_plan = temp_plan
-        return self.round_success()
+            # 活动倍数不影响消耗，执行数量取活动剩余数量与当前电量可承担数量的较小值
+            executable_times = min(self.battery_charge // charge_per_run, times_left)
+            if executable_times <= 0:
+                continue
+
+            # 生成独立 ID，临时进度不会记到同副本、同编队的常用计划上。
+            simulation = category_name == '实战模拟室'
+            configured = (self.config.combat_simulation_double_reward_config if simulation
+                          else self.config.area_patrol_double_reward_config)
+            if (configured.category_name != category_name or configured.is_agent_plan
+                    or ChargePlanConfig.validate_item(self.ctx, configured)):
+                log.warning('%s活动配置失效，保留常规计划', category_name)
+                continue
+            self.temp_plan = replace(
+                configured, plan_id=None, run_times=0, skipped=False,
+                plan_times=1 if simulation else executable_times,
+                card_num=str(min(5, executable_times)) if simulation else configured.card_num,
+            )
+            log.info('识别到%s多倍活动，计划执行%s次', category_name, executable_times)
+            return self.round_success()
+
+        return self.round_success('无多倍活动')
 
     @node_from(from_name='识别电量', status='查找候选计划')
     @node_from(from_name='查看双倍活动')
@@ -374,6 +408,10 @@ class ChargePlanApp(ZApplication):
     def back_to_world(self) -> OperationRoundResult:
         op = BackToNormalWorld(self.ctx)
         op_result = op.execute()
+        if isinstance(self.config, OneTimeCharge) and op_result.success:
+            completed, progress = self.config.progress()
+            status = f'{progress}，剩余电量 {self.battery_charge}'
+            return self.round_success(status) if completed else self.round_fail(status)
         return self.round_by_op_result(op_result, status=f'剩余电量 {self.battery_charge}')
 
 

@@ -1,0 +1,84 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical">
+    <ScrollView
+        android:id="@+id/content"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:fillViewport="true">
+        <LinearLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingHorizontal="20dp">
+            <LinearLayout
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:gravity="center_vertical" android:paddingVertical="8dp">
+                <LinearLayout
+                    android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1" android:orientation="vertical">
+                    <TextView
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="@string/app_name" android:textColor="@color/accent"
+                        android:textSize="15sp" android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/heading"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp" android:accessibilityHeading="true"
+                        android:text="@string/selected" android:textColor="@color/ink"
+                        android:textSize="28sp" android:textStyle="bold" />
+                </LinearLayout>
+                <ImageView
+                    android:id="@+id/pose" android:contentDescription="@null"
+                    android:layout_width="104dp" android:layout_height="104dp" />
+            </LinearLayout>
+            <RadioGroup
+                android:id="@+id/tasks" android:saveEnabled="false"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:divider="@drawable/divider" android:showDividers="middle">
+                <RadioButton android:id="@+id/preview" style="@style/GoalRow" />
+                <RadioButton android:id="@+id/street" style="@style/GoalRow" />
+                <RadioButton android:id="@+id/guide" style="@style/GoalRow" />
+            </RadioGroup>
+            <TextView
+                android:id="@+id/current_task"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp" android:textColor="@color/ink"
+                android:textSize="19sp" android:textStyle="bold" android:visibility="gone" />
+            <ImageView
+                android:id="@+id/game_frame" android:visibility="gone"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:adjustViewBounds="true" android:maxHeight="320dp"
+                android:contentDescription="@string/game_frame" />
+            <TextView
+                android:id="@+id/last"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="20dp" android:text="@string/last"
+                android:textColor="@color/secondary" android:textSize="14sp" android:visibility="gone" />
+            <TextView
+                android:id="@+id/status" android:accessibilityLiveRegion="polite"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:paddingBottom="16dp"
+                android:textColor="@color/ink" android:textSize="16sp" android:visibility="gone" />
+        </LinearLayout>
+    </ScrollView>
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:paddingHorizontal="20dp" android:paddingBottom="16dp">
+        <TextView
+            android:id="@+id/game"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="@color/secondary" android:textSize="14sp" />
+        <Button
+            android:id="@+id/connection"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="48dp" android:gravity="start|center_vertical"
+            android:background="?android:attr/selectableItemBackground"
+            android:textAllCaps="false" android:textColor="@color/accent" android:textSize="15sp" />
+        <Button
+            android:id="@+id/start"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="56dp" android:padding="12dp" android:layout_marginTop="6dp"
+            android:background="@drawable/start_button" android:stateListAnimator="@null"
+            android:text="@string/start" android:textColor="@color/surface"
+            android:textSize="18sp" android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>

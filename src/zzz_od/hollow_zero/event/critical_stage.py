@@ -4,7 +4,9 @@ from one_dragon.base.operation.operation_edge import node_from
 from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.base.operation.operation_round_result import OperationRoundResult
 from one_dragon.utils.i18_utils import gt
-from zzz_od.application.hollow_zero.withered_domain.withered_domain_run_record import WitheredDomainRunRecord
+from zzz_od.application.hollow_zero.withered_domain.withered_domain_run_record import (
+    WitheredDomainRunRecord,
+)
 from zzz_od.context.zzz_context import ZContext
 from zzz_od.hollow_zero.event import hollow_event_utils
 from zzz_od.hollow_zero.event.event_ocr_result_handler import EventOcrResultHandler
@@ -35,10 +37,17 @@ class CriticalStage(ZOperation):
             EventOcrResultHandler(HollowZeroSpecialEvent.CRITICAL_STAGE_ENTRY_2.value.event_name),
         ]
 
-    @operation_node(name='画面识别', is_start_node=True)
+    @operation_node(name='画面识别', is_start_node=True, timeout_seconds=60)
     def check_screen(self) -> OperationRoundResult:
-        return hollow_event_utils.check_event_text_and_run(self, self.last_screenshot, self._handlers)
+        battle = hollow_event_utils.check_battle_screen(self.ctx, self.last_screenshot)
+        if battle is not None:
+            return self.round_success(battle)
+        result = hollow_event_utils.check_event_text_and_run(self, self.last_screenshot, self._handlers)
+        if result.is_success or result.is_fail:
+            return result
+        return self.round_wait('等待关键进展事件或战斗画面', wait=1)
 
+    @node_from(from_name='画面识别', status=HollowZeroSpecialEvent.IN_BATTLE.value.event_name)
     @node_from(from_name='画面识别', status=HollowZeroSpecialEvent.CRITICAL_STAGE_ENTRY.value.event_name)
     @node_from(from_name='画面识别', status=HollowZeroSpecialEvent.CRITICAL_STAGE_ENTRY_2.value.event_name)
     @operation_node(name='自动战斗')

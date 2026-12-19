@@ -92,7 +92,13 @@ class YamlOperator:
                 )
                 return False
 
-        self._copy_on_write_source_path = None
+        # 解除按需复制前切换到可写副本。否则 save / save_diy 再次解析时
+        # 会回到示例或安装资源路径，改动原文件，重启又读到未修改的副本。
+        if self._copy_on_write_source_path is not None:
+            self.file_path = write_path
+            if hasattr(self, 'old_file_path'):
+                self.old_file_path = write_path
+            self._copy_on_write_source_path = None
         return True
 
     def _get_write_path(self) -> str | None:
@@ -112,12 +118,12 @@ class YamlOperator:
         # 尝试读取旧文件内容
         old_content = None
         try:
-            with open(write_path, 'r', encoding='utf-8') as file:
+            with open(write_path, encoding='utf-8') as file:
                 old_content = file.read()
-        except Exception:
+        except FileNotFoundError:
             pass
 
-        # 读取报错/内容不一致时写入
+        # 仅文件不存在时创建；其他读取错误必须上抛，避免覆盖无法读取的配置。
         if old_content == new_content:
             return
         with open(write_path, 'w', encoding='utf-8') as file:

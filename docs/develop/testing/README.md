@@ -1,13 +1,21 @@
+> 本 fork 当前规范：可离线回归放在主仓 `tests/`，以 `uv sync --locked --group dev --python 3.11` 安装，运行 `uv run --no-sync pytest tests`。外置测试仓和 `.env` 仅用于可选截图集成测试。Windows CI 见 `.github/workflows/offline-tests.yml`，不代表已在远端运行通过。
+
 # 测试方法论
 
-> `docs/develop/testing/` 的入口。测试代码在独立仓 `zzz-od-test`(主仓 `.gitignore` 忽略它,clone 到主仓根目录用)。本目录记**怎么跑测试 + 测试基建 + 怎么判断写哪些 + 怎么写**。
+> `docs/develop/testing/` 的入口。默认离线回归在主仓 `tests/`，外置截图仓仅提供可选集成测试。本目录说明运行方法、截图基建和测试设计。
 
 ## 1. 测试在哪 / 怎么跑
 
-- 测试代码在独立仓 [zzz-od-test](https://github.com/OneDragon-Anything/zzz-od-test);clone 到主仓根目录,IDE 里把 `zzz-od-test/` 设为 `Test Sources Root`。
-- 主仓不保留测试(`tests/` 已废弃);新测试加到 `zzz-od-test/test/` 对应被测包路径下。
-- 环境变量:把 `zzz-od-test/.env.sample` 复制到主仓根 → `.env`(部分测试需要;本地若只跑自己改的部分,可不配全)。
-- 跑测试:
+- 新增离线回归放到主仓 `tests/` 对应模块目录，与实现同一提交维护。
+- 安装锁定依赖后运行默认回归，无需外置仓、游戏或 `.env`：
+
+  ```shell
+  uv sync --locked --group dev --python 3.11
+  uv run --no-sync pytest tests
+  ```
+
+- 可选截图集成测试使用外置截图仓，克隆到主仓根目录后按需配置其 `.env.sample`，单独运行：
+
   ```shell
   uv run --env-file .env pytest zzz-od-test/
   ```
@@ -188,19 +196,16 @@ assert r2.is_success
 
 覆盖:op 的**流程逻辑**(节点图边、轮询、恢复分支)——单节点测试覆盖不到的部分。
 
-## 7. 提交坑(重要)
+## 7. 提交与 CI
 
-测试文件在 `zzz-od-test` 独立仓。主仓 `git add zzz-od-test/...` 会被 `.gitignore` **静默跳过**(不报错但未加入)。必须在测试仓内提交(always-on 提示见 [AGENTS.md](../../../AGENTS.md)「提交流程与协作边界」):
-```shell
-git -C zzz-od-test add test/ && git -C zzz-od-test commit -m "..."
-```
+主仓 `tests/` 与代码同 PR；Windows Python 3.11 CI 安装锁定依赖并运行 `pytest tests`，始终上传 JUnit 报告。外置截图集成测试按需运行，无需两仓配对提交。
 
 ## 8. 代码规范 / fixture 格式
 
 ### 代码规范(项目特有,过自检筛)
 
-- **文件路径**:测试文件放在被测文件的包路径 + 被测文件名的文件夹下(如被测 `one_dragon/base/operation/one_dragon_context.py` → `zzz-od-test/test/one_dragon/base/operation/one_dragon_context/`)。
-- **单方法文件**:每个测试文件专门测试单个方法的各种场景。
+- **文件路径**:主仓离线回归按模块放到 `tests/one_dragon/` 或 `tests/zzz_od/`；外置截图测试沿用其 `zzz-od-test/test/` 包路径。
+- **文件边界**:按被测模块或行为组织，相关场景可以在同一文件，避免只为单个方法拆分大量文件。
 - **fixture scope**:用 `pytest.fixture` 管理依赖;注意指定 `scope`(如 session 级 `test_context` 只 init 一次)。
 - **导入**:不用 `src`(`from one_dragon.base.operation import Operation` ✓;`from src.one_dragon...` ✗)。
 - **异步超时**:异步测试方法必须加超时(如 `@pytest.mark.timeout(3)`),防止无限挂起。

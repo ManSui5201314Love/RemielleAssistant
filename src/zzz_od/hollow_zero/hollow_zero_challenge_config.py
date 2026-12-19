@@ -208,7 +208,7 @@ def get_hollow_zero_challenge_new_name() -> str:
             idx = int(config_name[len(prefix):-4])
             if idx > max_idx:
                 max_idx = idx
-        except Exception:
-            pass
+        except ValueError:
+            continue
 
     return '%s%02d' % (prefix, max_idx + 1)

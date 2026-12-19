@@ -1,8 +1,30 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.base.operation.operation_round_result import OperationRoundResult
 from one_dragon.utils.i18_utils import gt
 from zzz_od.context.zzz_context import ZContext
 from zzz_od.operation.zzz_operation import ZOperation
+
+if TYPE_CHECKING:
+    from one_dragon.base.operation.operation import Operation
+
+
+def detect_normal_world(operation: Operation) -> str | None:
+    """用调用方已有截图检查大世界，不把尚在加载当成一次执行失败。"""
+    world_screens = ['大世界-普通', '大世界-勘域']
+    current = operation.check_and_update_current_screen(
+        operation.last_screenshot, screen_name_list=world_screens,
+    )
+    if current in world_screens:
+        return current
+    result = operation.round_by_find_area_binary(operation.last_screenshot, '大世界', '信息')
+    if result.is_success:
+        return result.status
+    result = operation.round_by_find_area(operation.last_screenshot, '大世界', '星期')
+    return result.status if result.is_success else None
 
 
 class WaitNormalWorld(ZOperation):
@@ -24,22 +46,9 @@ class WaitNormalWorld(ZOperation):
         识别游戏画面
         :return:
         """
-        # 大世界有两种画面：大世界-普通 / 大世界-勘域
-        world_screens = ['大世界-普通', '大世界-勘域']
-        current = self.check_and_update_current_screen(
-            self.last_screenshot,
-            screen_name_list=world_screens,
-        )
-        if current in world_screens:
-            return self.round_success(status=current)
-
-        result = self.round_by_find_area_binary(self.last_screenshot, '大世界', '信息')
-        if result.is_success:
-            return self.round_success(result.status)
-
-        result = self.round_by_find_area(self.last_screenshot, '大世界', '星期')
-        if result.is_success:
-            return self.round_success(result.status)
+        current = detect_normal_world(self)
+        if current is not None:
+            return self.round_success(current)
 
         # 只检测一次直接返回
         if self.check_once:

@@ -63,7 +63,7 @@ class LostVoidSettingInterface(VerticalScrollInterface, GroupIdMixin):
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_widget.setLayout(left_layout)
 
-        self.help_opt = HelpCard(url='https://one-dragon.com/zzz/zh/feat/feat_one_dragon/lost_void.html')
+        self.help_opt = HelpCard(url='https://github.com/ManSui5201314Love/RemielleAssistant/blob/main/docs/USER_GUIDE.md')
         left_layout.addWidget(self.help_opt)
 
         self.mission_opt = ComboBoxSettingCard(

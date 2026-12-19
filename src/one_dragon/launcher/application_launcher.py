@@ -11,10 +11,10 @@ from one_dragon.utils.log_utils import log
 
 
 class ApplicationLauncher(LauncherBase):
-    """一条龙应用启动器基类"""
+    """蕾米埃尔小助手应用启动器基类"""
 
     def __init__(self):
-        LauncherBase.__init__(self, "一条龙 应用启动器")
+        LauncherBase.__init__(self, "蕾米埃尔小助手 应用启动器")
         self.ctx: OneDragonContext | None = None
 
     @staticmethod
@@ -72,7 +72,7 @@ class ApplicationLauncher(LauncherBase):
     def run_application(self, args) -> None:
         """运行应用"""
         try:
-            # 执行一条龙应用
+            # 执行蕾米埃尔小助手应用
             run_result = self.ctx.run_context.run_application(
                 app_id=application_const.ONE_DRAGON_APP_ID,
                 instance_idx=self.ctx.current_instance_idx,

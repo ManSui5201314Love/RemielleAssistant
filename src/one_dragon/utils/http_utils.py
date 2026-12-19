@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import time
 import urllib.parse
@@ -31,6 +32,8 @@ def download_file(
     progress_signal: dict[str, str | None] | None = None,
     progress_callback: Callable[[float, str], None] | None = None,
     status_callback: Callable[[HttpDownloadProgress], None] | None = None,
+    expected_sha256: str | None = None,
+    expected_size: int | None = None,
 ) -> bool:
     """下载文件。
 
@@ -42,6 +45,8 @@ def download_file(
         progress_signal: 兼容旧调用方的取消信号。
         progress_callback: 兼容旧调用方的进度回调。
         status_callback: 结构化下载进度回调。
+        expected_sha256: 由可信发布元数据取得的 SHA-256，校验成功后才替换文件。
+        expected_size: 发布元数据中的大小，不依赖下载源声明的 Content-Length。
 
     Returns:
         下载是否成功。
@@ -128,6 +133,13 @@ def download_file(
             )
 
     try:
+        if expected_sha256 is not None and (
+            len(expected_sha256) != 64
+            or any(char not in '0123456789abcdefABCDEF' for char in expected_sha256)
+        ):
+            raise ValueError('SHA-256 摘要无效')
+        if expected_size is not None and (type(expected_size) is not int or expected_size <= 0):
+            raise ValueError('资源大小无效')
         msg = f"{gt('开始下载')} {download_url}"
         log.info(msg)
         if progress_callback is not None:
@@ -145,6 +157,7 @@ def download_file(
             download_started_at = time.monotonic()
             total_size = int(response.headers.get('Content-Length', '0') or 0)
             downloaded_bytes = 0
+            digest = hashlib.sha256()
             chunk_size = 1024 * 64
 
             with tempfile.NamedTemporaryFile('wb', dir=save_path.parent, delete=False) as file:
@@ -158,13 +171,24 @@ def download_file(
                         break
 
                     file.write(chunk)
+                    digest.update(chunk)
                     downloaded_bytes += len(chunk)
+                    if expected_size is not None and downloaded_bytes > expected_size:
+                        raise DownloadIncompleteError('资源超过可信清单声明的大小')
                     report_download_progress(downloaded_bytes, total_size)
 
+            if downloaded_bytes == 0:
+                raise DownloadIncompleteError('资源为空')
             if total_size > 0 and downloaded_bytes != total_size:
                 raise DownloadIncompleteError(
                     f"下载不完整：{downloaded_bytes}/{total_size} bytes"
                 )
+            if expected_size is not None and downloaded_bytes != expected_size:
+                raise DownloadIncompleteError(f'资源大小不匹配：{downloaded_bytes}/{expected_size} bytes')
+            if expected_sha256 is not None and digest.hexdigest() != expected_sha256.lower():
+                raise DownloadIncompleteError('资源 SHA-256 校验失败，未替换原文件')
+            if progress_signal is not None and progress_signal.get('signal') == 'cancel':
+                raise DownloadCancelledError('下载已取消')
 
             temp_path.replace(save_path)
             temp_path = None

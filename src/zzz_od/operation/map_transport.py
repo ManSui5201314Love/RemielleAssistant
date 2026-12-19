@@ -39,7 +39,7 @@ class MapTransport(ZOperation):
         self._area_search_started: bool = False
 
     @node_from(from_name='选择传送点', success=False)
-    @operation_node(name='选择区域', is_start_node=True)
+    @operation_node(name='选择区域', is_start_node=True, timeout_seconds=45)
     def choose_area(self) -> OperationRoundResult:
         if not self._area_search_started:
             if self._area_search_count >= MapTransport.AREA_SEARCH_MAX_TIMES:

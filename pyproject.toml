@@ -1,7 +1,7 @@
 [project]
-name = "ZenlessZoneZero-OneDragon"
-version = "2.0.0"
-description = "绝区零 一条龙 | 全自动 | 自动闪避 | 自动每日 | 自动空洞 | 支持手柄"
+name = "RemielleAssistant"
+version = "0.90.0"
+description = "蕾米埃尔小助手 | 全自动 | 自动闪避 | 自动每日 | 自动空洞 | 支持手柄"
 requires-python = ">=3.11.9,<3.12"
 dependencies = [
     "pyside6==6.11.1",
@@ -28,6 +28,9 @@ dependencies = [
 ]
 
 [dependency-groups]
+native = [
+    "pybind11==3.0.1",
+]
 dev = [
     "colorama==0.4.6",
     "matplotlib==3.11.0",

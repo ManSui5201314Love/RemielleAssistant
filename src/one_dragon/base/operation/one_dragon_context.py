@@ -26,6 +26,7 @@ from one_dragon.base.operation.application.application_run_context import (
     ApplicationRunContext,
     ApplicationRunContextStateEventEnum,
 )
+from one_dragon.base.operation.application.execution_history import ExecutionHistory
 from one_dragon.base.operation.application.plugin_info import PluginSource
 from one_dragon.base.operation.context_app_setting_refresh_event import (
     ContextAppSettingRefreshEvent,
@@ -73,6 +74,10 @@ class ContextInstanceEventEnum(Enum):
 
 
 class OneDragonContext(ContextEventBus, OneDragonEnvContext):
+
+    @cached_property
+    def execution_history(self) -> ExecutionHistory:
+        return ExecutionHistory(Path(os_utils.get_work_dir()) / '.log' / 'execution' / 'runs.json')
 
     def __init__(self):
         ContextEventBus.__init__(self)
@@ -321,7 +326,7 @@ class OneDragonContext(ContextEventBus, OneDragonEnvContext):
     def request_application_registration_refresh(self) -> bool:
         """安装或更新插件后请求刷新应用注册，不打断正在运行的任务。
 
-        有任务在运行时，不动当前的工厂、模块和运行依赖，只记下待刷新，
+        有任务正在初始化、运行或收尾时，不动当前的工厂、模块和运行依赖，只记下待刷新，
         等应用线程真正收尾结束（FINISHED 事件）后再刷新，新版本此时才生效；
         没有任务运行时立即刷新。
 
@@ -329,7 +334,7 @@ class OneDragonContext(ContextEventBus, OneDragonEnvContext):
             是否已经立即刷新。
         """
         with self._registration_refresh_lock:
-            if self.run_context.is_context_stop:
+            if not self.run_context.is_busy:
                 refresh_now = True
             else:
                 refresh_now = False
@@ -356,9 +361,9 @@ class OneDragonContext(ContextEventBus, OneDragonEnvContext):
         self._run_pending_registration_refresh()
 
     def _run_pending_registration_refresh(self) -> None:
-        """没有任务在运行且有待刷新时，执行一次刷新。"""
+        """运行权已释放且有待刷新时，执行一次刷新。"""
         with self._registration_refresh_lock:
-            if not self._registration_refresh_pending or not self.run_context.is_context_stop:
+            if not self._registration_refresh_pending or self.run_context.is_busy:
                 return
             self._registration_refresh_pending = False
         self.refresh_application_registration()

@@ -55,7 +55,7 @@ class Transport(ZOperation):
         return self.round_by_op_result(op.execute())
 
     @node_from(from_name='返回大世界')
-    @operation_node(name='打开地图')
+    @operation_node(name='打开地图', timeout_seconds=45)
     def open_map(self) -> OperationRoundResult:
         """
         在大世界画面 点击
@@ -68,6 +68,12 @@ class Transport(ZOperation):
         if result.is_success:
             return self.round_wait(status=result.status, wait=2)
         else:
+            # 全流程错误帧停在快捷手册，复用已有多 TAB 识别关闭它后重新截图。
+            # 仅在地图按钮未找到时恢复，不在正在打开的地图上盲点。
+            recovery = BackToNormalWorld(self.ctx)
+            closed = recovery.check_compendium(self.last_screenshot)
+            if closed is not None and closed.is_success:
+                return self.round_wait('已关闭快捷手册，重新打开地图', wait=1)
             return self.round_retry(status=result.status, wait=1)
 
     @node_from(from_name='打开地图')

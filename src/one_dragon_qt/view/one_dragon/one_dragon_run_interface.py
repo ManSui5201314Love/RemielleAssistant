@@ -44,14 +44,18 @@ from one_dragon_qt.windows.main_app_window_base import MainAppWindowBase
 
 
 class OneDragonRunInterface(SplitAppRunInterface):
-
     run_all_apps_signal = Signal()
+    _app_state_changed_signal = Signal()
 
-    def __init__(self, ctx: OneDragonContext,
-                 nav_text_cn: str = '一条龙运行',
-                 object_name: str = 'one_dragon_run_interface',
-                 need_multiple_instance: bool = True,
-                 help_url: str | None = None, parent=None):
+    def __init__(
+        self,
+        ctx: OneDragonContext,
+        nav_text_cn: str = '蕾米埃尔小助手运行',
+        object_name: str = 'one_dragon_run_interface',
+        need_multiple_instance: bool = True,
+        help_url: str | None = None,
+        parent=None,
+    ):
         self.config: ApplicationGroupConfig | None = None
         self._context_event_signal = ContextEventSignal()
         self.help_url: str = help_url
@@ -65,6 +69,13 @@ class OneDragonRunInterface(SplitAppRunInterface):
             object_name=object_name,
             nav_text_cn=nav_text_cn,
             parent=parent,
+        )
+        self.run_all_apps_signal.connect(self.run_app)
+        self._app_state_changed_signal.connect(
+            self._refresh_visible_app_cards, Qt.ConnectionType.QueuedConnection
+        )
+        self._context_event_signal.instance_changed.connect(
+            self._on_instance_changed, Qt.ConnectionType.QueuedConnection
         )
 
     def get_left_widget(self) -> QWidget:
@@ -89,17 +100,21 @@ class OneDragonRunInterface(SplitAppRunInterface):
         self.notify_switch = SwitchSettingCard(icon=FluentIcon.INFO, title='应用通知')
         self.notify_btn = PushButton(text=gt('设置'), icon=FluentIcon.SETTING)
         self.notify_btn.clicked.connect(self._on_notify_setting_clicked)
-        self.notify_switch.hBoxLayout.addWidget(self.notify_btn, 0, Qt.AlignmentFlag.AlignRight)
+        self.notify_switch.hBoxLayout.addWidget(
+            self.notify_btn, 0, Qt.AlignmentFlag.AlignRight
+        )
         self.notify_switch.hBoxLayout.addSpacing(16)
         run_group.addSettingCard(self.notify_switch)
 
-        self.instance_run_opt = ComboBoxSettingCard(icon=FluentIcon.PEOPLE, title='运行实例',
-                                                    options_enum=InstanceRun)
+        self.instance_run_opt = ComboBoxSettingCard(
+            icon=FluentIcon.PEOPLE, title='运行实例', options_enum=InstanceRun
+        )
         self.instance_run_opt.value_changed.connect(self._on_instance_run_changed)
         run_group.addSettingCard(self.instance_run_opt)
 
-        self.after_done_opt = ComboBoxSettingCard(icon=FluentIcon.CALENDAR, title='结束后',
-                                                  options_enum=AfterDoneOpEnum)
+        self.after_done_opt = ComboBoxSettingCard(
+            icon=FluentIcon.CALENDAR, title='结束后', options_enum=AfterDoneOpEnum
+        )
         self.after_done_opt.value_changed.connect(self._on_after_done_changed)
         run_group.addSettingCard(self.after_done_opt)
 
@@ -111,8 +126,7 @@ class OneDragonRunInterface(SplitAppRunInterface):
         :return:
         """
         self.app_run_list.set_app_list(
-            app_list=self.config.app_list,
-            instance_idx=self.ctx.current_instance_idx
+            app_list=self.config.app_list, instance_idx=self.ctx.current_instance_idx
         )
 
     def _refresh_app_config(self) -> None:
@@ -122,16 +136,27 @@ class OneDragonRunInterface(SplitAppRunInterface):
         self._init_app_list()
 
     def on_interface_shown(self) -> None:
+        was_active = self._run_page_active
         SplitAppRunInterface.on_interface_shown(self)
+        if was_active:
+            return
         if not self._runner_finished_connected:
             self.app_runner.finished.connect(self._on_app_runner_finished)
             self._runner_finished_connected = True
         self._refresh_app_config()
-        self.notify_switch.init_with_adapter(self.ctx.notify_config.get_prop_adapter('enable_notify'))
+        self.notify_switch.init_with_adapter(
+            self.ctx.notify_config.get_prop_adapter('enable_notify')
+        )
 
-        self.ctx.listen_event(ApplicationEventId.APPLICATION_START.value, self._on_app_state_changed)
-        self.ctx.listen_event(ApplicationEventId.APPLICATION_STOP.value, self._on_app_state_changed)
-        self.ctx.listen_event(ContextInstanceEventEnum.instance_active.value, self._on_instance_event)
+        self.ctx.listen_event(
+            ApplicationEventId.APPLICATION_START.value, self._on_app_state_changed
+        )
+        self.ctx.listen_event(
+            ApplicationEventId.APPLICATION_STOP.value, self._on_app_state_changed
+        )
+        self.ctx.listen_event(
+            ContextInstanceEventEnum.instance_active.value, self._on_instance_event
+        )
 
         self.instance_run_opt.blockSignals(True)
         self.instance_run_opt.setValue(self.ctx.one_dragon_config.instance_run)
@@ -139,9 +164,6 @@ class OneDragonRunInterface(SplitAppRunInterface):
         self.instance_run_opt.blockSignals(False)
 
         self.after_done_opt.setValue(self.ctx.one_dragon_config.after_done)
-
-        self._context_event_signal.instance_changed.connect(self._on_instance_changed)
-        self.run_all_apps_signal.connect(self.run_app)
 
         if self.ctx.signal.start_onedragon:
             self.ctx.signal.start_onedragon = False
@@ -155,13 +177,16 @@ class OneDragonRunInterface(SplitAppRunInterface):
             window.app_setting_manager.ready.connect(self._on_app_setting_manager_ready)
 
     def on_interface_hidden(self) -> None:
+        was_active = self._run_page_active
         SplitAppRunInterface.on_interface_hidden(self)
-        with contextlib.suppress(RuntimeError):
-            self._context_event_signal.instance_changed.disconnect(self._on_instance_changed)
+        if not was_active:
+            return
         window = self.window()
         if isinstance(window, MainAppWindowBase):
             with contextlib.suppress(RuntimeError):
-                window.app_setting_manager.ready.disconnect(self._on_app_setting_manager_ready)
+                window.app_setting_manager.ready.disconnect(
+                    self._on_app_setting_manager_ready
+                )
 
     def _on_after_done_changed(self, idx: int, value: str) -> None:
         """
@@ -194,27 +219,30 @@ class OneDragonRunInterface(SplitAppRunInterface):
         )
 
     def run_app(self) -> None:
-        if self.app_runner.isRunning():
-            log.error('已有应用在运行中')
-            return
-        self.app_runner.app_id = self.app_id
-        self.app_runner.start()
+        super().run_app()
 
     def run_app_by_item(self, app: ApplicationGroupConfigItem) -> None:
-        if self.app_runner.isRunning():
-            log.error('已有应用在运行中')
+        if not self._can_start_application():
             return
         self.app_runner.app_id = app.app_id
         self.app_runner.start()
 
     def on_context_state_changed(self) -> None:
         SplitAppRunInterface.on_context_state_changed(self)
-        self.app_run_list.update_cards_display()
+        self._refresh_visible_app_cards()
 
     def _on_app_state_changed(self, event) -> None:
-        self.app_run_list.update_cards_display()
+        """应用事件可能来自后台，只排队刷新界面。"""
+        with contextlib.suppress(RuntimeError):
+            self._app_state_changed_signal.emit()
 
-    def _on_app_list_changed(self, new_app_list: list[ApplicationGroupConfigItem]) -> None:
+    def _refresh_visible_app_cards(self) -> None:
+        if self._run_page_active:
+            self.app_run_list.update_cards_display()
+
+    def _on_app_list_changed(
+        self, new_app_list: list[ApplicationGroupConfigItem]
+    ) -> None:
         """
         应用列表改变后的回调（拖拽排序或置顶）
 
@@ -254,14 +282,16 @@ class OneDragonRunInterface(SplitAppRunInterface):
         实例变更 这是context的事件 不能改UI
         :return:
         """
-        self._context_event_signal.instance_changed.emit()
+        with contextlib.suppress(RuntimeError):
+            self._context_event_signal.instance_changed.emit()
 
     def _on_instance_changed(self) -> None:
         """
         实例变更 这是signal 可以改ui
         :return:
         """
-        self._refresh_app_config()
+        if self._run_page_active:
+            self._refresh_app_config()
 
     def _on_app_setting_manager_ready(self) -> None:
         self.ctx.app_group_manager.clear_config_cache()

@@ -1,0 +1,8 @@
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/hairline">
+    <item>
+        <selector>
+            <item android:state_checked="true" android:drawable="@color/tint" />
+            <item android:drawable="@color/surface" />
+        </selector>
+    </item>
+</ripple>

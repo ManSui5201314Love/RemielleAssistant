@@ -5,11 +5,12 @@ import uuid
 import webbrowser
 from datetime import datetime, timedelta
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QFileDialog, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QWidget
 from qfluentwidgets import (
     Dialog,
     FluentIcon,
+    HyperlinkButton,
     LineEdit,
     MessageBox,
     PrimaryPushButton,
@@ -55,26 +56,31 @@ class InstanceSettingCard(MultiPushSettingCard):
         self.instance: OneDragonInstance = instance
 
         self.instance_name_input = LineEdit()
-        self.instance_name_input.setText(self.instance.name)
-        self.instance_name_input.setFixedWidth(120)
-        self.instance_name_input.textChanged.connect(self._on_name_changed)
+        self.instance_name_input.setAccessibleName(gt('账号备注'))
+        self.instance_name_input.setPlaceholderText(gt('添加备注'))
+        self.instance_name_input.setToolTip(gt('账号备注'))
+        self.instance_name_input.setFixedWidth(158)
+        self._restore_name()
+        self.instance_name_input.editingFinished.connect(self._on_name_changed)
 
         self.run_opt = ComboBox()
         target_idx = 0
         for run_idx, opt_enum in enumerate(RunInOneDragonApp):
             opt = opt_enum.value
-            self.run_opt.addItem(text=opt.label, userData=opt.value)
+            self.run_opt.addItem(text=gt('参与多账号运行' if opt.value else '不参与多账号运行'), userData=opt.value)
             if opt.value == self.instance.active_in_od:
                 target_idx = run_idx
+        self.run_opt.setAccessibleName(gt('参与多账号运行'))
         self.run_opt.setCurrentIndex(target_idx)
         self.run_opt.currentIndexChanged.connect(self._on_run_changed)
 
-        self.active_btn = PushButton(text=gt("启用"))
+        self.active_btn = PushButton(text=gt("切换"))
         self.active_btn.clicked.connect(self._on_active_clicked)
         self.active_btn.setDisabled(self.instance.active)
         self.login_btn = PushButton(text=gt("登录"))
         self.login_btn.clicked.connect(self._on_login_clicked)
         self.delete_btn = ToolButton(FluentIcon.DELETE, parent=None)
+        self.delete_btn.setAccessibleName(gt('删除账号'))
         self.delete_btn.clicked.connect(self._on_delete_clicked)
 
         MultiPushSettingCard.__init__(
@@ -86,7 +92,7 @@ class InstanceSettingCard(MultiPushSettingCard):
                 self.login_btn,
                 self.delete_btn,
             ],
-            title=f"{self.instance.idx:02d}",
+            title=gt("账号"),
             icon=FluentIcon.PEOPLE,
         )
         self.update_title()
@@ -95,13 +101,22 @@ class InstanceSettingCard(MultiPushSettingCard):
         """
         更新显示文本
         """
-        title = f"{self.instance.idx:02d}"
-        if self.instance.active:
-            title += " " + gt("当前")
-        self.setTitle(title)
+        self.setTitle(gt('当前账号') if self.instance.active else gt('其他账号'))
+        self.titleLabel.setToolTip(gt('本地配置编号') + f' {self.instance.idx:02d}')
+        self.delete_btn.setEnabled(not self.instance.active)
+        self.delete_btn.setToolTip(gt('请先切换到其他账号' if self.instance.active else '删除账号'))
 
-    def _on_name_changed(self, text: str) -> None:
+    def _restore_name(self) -> None:
+        name = self.instance.name
+        self.instance_name_input.setText('' if name == f'{self.instance.idx:02d}' else name)
+
+    def _on_name_changed(self) -> None:
+        text = self.instance_name_input.text().strip()
+        if not text or text == self.instance.name:
+            self._restore_name()
+            return
         self.instance.name = text
+        self._restore_name()
         self.changed.emit(self.instance)
 
     def _on_run_changed(self, idx: int) -> None:
@@ -115,7 +130,7 @@ class InstanceSettingCard(MultiPushSettingCard):
         self.login.emit(self.instance.idx)
 
     def _on_delete_clicked(self) -> None:
-        dialog = Dialog(gt('警告'), gt('确定要删除吗'), self.parent())
+        dialog = Dialog(gt('删除账号'), gt('将删除该账号及其关联的本地数据，是否继续？'), self.parent())
         dialog.setTitleBarVisible(False)
         dialog.yesButton.setText(gt("确定"))
         dialog.cancelButton.setText(gt("取消"))
@@ -145,7 +160,7 @@ class SettingInstanceInterface(VerticalScrollInterface):
             content_widget=None,
             object_name="setting_instance_interface",
             parent=parent,
-            nav_text_cn="多账户管理",
+            nav_text_cn="账号管理",
         )
 
     @property
@@ -242,13 +257,11 @@ class SettingInstanceInterface(VerticalScrollInterface):
         self.instance_card_list = []
         self.content_widget.clear_widgets()
 
-        guide_opt = HelpCard(
-            url="https://one-dragon.com/zzz/zh/config.html",
-            content="点击启用后到各模块进行设置，各账户之间的设置是独立的。",
-        )
-        self.content_widget.add_widget(guide_opt)
-        self.content_widget.add_widget(self._get_instanceSettings_group())
-        self.content_widget.add_widget(self._get_instanceSwitch_group())
+        self.content_widget.v_layout.setSpacing(18)
+        self.account_group = self._get_instanceSwitch_group()
+        self.config_group = self._get_instanceSettings_group()
+        self.content_widget.add_widget(self.account_group)
+        self.content_widget.add_widget(self.config_group)
         self.content_widget.add_stretch(1)
 
     def _refresh_content_widget(self) -> None:
@@ -262,7 +275,9 @@ class SettingInstanceInterface(VerticalScrollInterface):
 
     def init_game_account_config(self) -> None:
         # 初始化账号和密码
-        self.game_path_opt.setContent(self.ctx.game_account_config.game_path)
+        if self.game_password_opt.toggle_button.isChecked():
+            self.game_password_opt.toggle_button.click()
+        self.game_path_opt.setContent(self.ctx.game_account_config.game_path or gt('未设置'))
         self.custom_win_title_opt.init_with_adapter(
             self.ctx.game_account_config.get_prop_adapter("use_custom_win_title")
         )
@@ -285,31 +300,42 @@ class SettingInstanceInterface(VerticalScrollInterface):
 
         self.set_ui_of_game_region(self.ctx.game_account_config.game_region)
 
-    def _get_instanceSwitch_group(self) -> QWidget:
-        instance_switch_group = SettingCardGroup(gt("账户列表"))
+    def _get_instanceSwitch_group(self) -> SettingCardGroup:
+        instance_switch_group = SettingCardGroup(gt("本地账号"))
 
         for instance in self.ctx.one_dragon_config.instance_list:
             instance_card = InstanceSettingCard(instance)
             self.instance_card_list.append(instance_card)
             instance_switch_group.addSettingCard(instance_card)
+            instance_card.login_btn.setVisible(self.show_login_btn)
             instance_card.changed.connect(self._on_instance_changed)
             instance_card.active.connect(self._on_instance_active)
             instance_card.login.connect(self._on_instance_login)
             instance_card.delete.connect(self._on_instance_delete)
 
-        self.add_btn = PrimaryPushButton(text=gt("新增"))
-        self.add_btn.setFixedHeight(40)  # 设置按钮的固定高度
+        header = QHBoxLayout()
+        instance_switch_group.vBoxLayout.removeWidget(instance_switch_group.titleLabel)
+        header.addWidget(instance_switch_group.titleLabel, 1)
+        header.addWidget(HyperlinkButton(
+            'https://github.com/ManSui5201314Love/RemielleAssistant/blob/main/docs/USER_GUIDE.md',
+            gt('指南'), instance_switch_group,
+        ))
+        self.add_btn = PrimaryPushButton(FluentIcon.ADD, gt("新增账号"), instance_switch_group)
         self.add_btn.clicked.connect(self._on_add_clicked)
-        instance_switch_group.addSettingCard(self.add_btn)
+        header.addWidget(self.add_btn)
+        instance_switch_group.vBoxLayout.insertLayout(0, header)
 
         return instance_switch_group
 
-    def _get_instanceSettings_group(self) -> QWidget:
-        instance_settings_group = SettingCardGroup(gt("当前账户设置"))
+    def _get_instanceSettings_group(self) -> SettingCardGroup:
+        instance_settings_group = SettingCardGroup(gt("游戏设置"))
+        instance_settings_group.titleLabel.setTextFormat(Qt.TextFormat.PlainText)
 
         self.game_path_opt = PushSettingCard(
             icon=FluentIcon.FOLDER, title="游戏路径", text="选择"
         )
+        self.game_path_opt.contentLabel.setTextFormat(Qt.TextFormat.PlainText)
+        self.game_path_opt.setProperty('wrapContent', True)
         self.game_path_opt.clicked.connect(self._on_game_path_clicked)
         instance_settings_group.addSettingCard(self.game_path_opt)
 
@@ -325,7 +351,6 @@ class SettingInstanceInterface(VerticalScrollInterface):
             password_hash=base64.b64decode("NTY2ODEwMTBiNzUzZTFhYmU1MmM0NDlkMGFhYjI5MWIyOGYxODA4YTNhOTFiNmJhZWFhNzI2ODgzYmFhZDRiMA==").decode('utf-8'),
         )
         self.custom_win_title_opt.value_changed.connect(self._update_custom_win_title)
-        self.custom_win_title_input.editingFinished.connect(self._update_custom_win_title)
         instance_settings_group.addSettingCard(self.custom_win_title_opt)
 
         self.game_region_opt = ComboBoxSettingCard(
@@ -364,7 +389,7 @@ class SettingInstanceInterface(VerticalScrollInterface):
         self.force_login_opt = SwitchSettingCard(
             icon=FluentIcon.SYNC,
             title="强制重新登录",
-            content="单账号运行且自动打开游戏时，开启后会使用当前账号配置重登，关闭时则直接使用游戏当前登录状态",
+            content="单账号自动启动游戏时，使用这里填写的账号和密码重新登录。",
         )
         self.force_login_opt.value_changed.connect(self.ctx.one_dragon_config.set_current_instance_force_login)
         instance_settings_group.addSettingCard(self.force_login_opt)

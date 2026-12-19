@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.20)
+project(RemielleCore LANGUAGES CXX)
+
+set(PYBIND11_FINDPYTHON ON)
+find_package(Python 3.11 REQUIRED COMPONENTS Interpreter Development.Module)
+find_package(pybind11 CONFIG REQUIRED)
+add_library(remielle_vision STATIC vision.cpp)
+set_target_properties(remielle_vision PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_features(remielle_vision PUBLIC cxx_std_20)
+pybind11_add_module(_native MODULE NO_EXTRAS bindings.cpp portrait.cpp)
+target_link_libraries(_native PRIVATE remielle_vision)
+if(MSVC)
+    # The extension owns no Python allocations across CRT boundaries.
+    set_property(TARGET remielle_vision _native PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    target_compile_options(remielle_vision PRIVATE /W4 /permissive- /fp:precise /utf-8)
+    target_compile_options(_native PRIVATE /W4 /permissive- /utf-8)
+endif()
+install(TARGETS _native LIBRARY DESTINATION . RUNTIME DESTINATION .)

@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 class AppRunList(DraggableList):
     """
-    一条龙应用列表
+    蕾米埃尔小助手应用列表
 
     支持通过拖拽来调整应用执行顺序，并提供应用状态管理。
 
@@ -45,7 +45,7 @@ class AppRunList(DraggableList):
 
     def __init__(self, ctx: OneDragonContext, parent=None, enable_opacity_effect: bool = True):
         """
-        初始化一条龙应用列表
+        初始化蕾米埃尔小助手应用列表
 
         Args:
             ctx: 上下文对象

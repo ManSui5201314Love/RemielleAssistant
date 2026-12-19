@@ -72,7 +72,7 @@ class ApplicationGroupManager:
         app_id: str,
         enabled: bool,
     ) -> None:
-        """更新一条龙应用状态。"""
+        """更新蕾米埃尔小助手应用状态。"""
         config.set_app_enable(app_id, enabled)
 
     def get_one_dragon_group_config(self, instance_idx: int) -> ApplicationGroupConfig:
@@ -95,7 +95,7 @@ class ApplicationGroupManager:
         need_migration = not config.is_file_exists
 
         # 运行时只加载默认组应用。update_full_app_list 会保留 YAML 中其他原始项，
-        # 但不会把 standalone、internal 或未注册应用放进一条龙运行列表。
+        # 但不会把 standalone、internal 或未注册应用放进蕾米埃尔小助手运行列表。
         config.update_full_app_list(self._default_app_id_list)
 
         # 从旧的配置文件迁移过来 2026-09-21 可删除

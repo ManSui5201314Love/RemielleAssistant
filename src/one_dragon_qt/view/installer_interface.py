@@ -494,7 +494,7 @@ class InstallerInterface(VerticalScrollInterface):
         main_layout.setSpacing(20)
 
         # 主标题
-        title_label = TitleLabel(gt('一条龙安装向导'))
+        title_label = TitleLabel(gt('蕾米埃尔小助手安装向导'))
         title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         main_layout.addWidget(title_label, stretch=1)
 
@@ -518,7 +518,7 @@ class InstallerInterface(VerticalScrollInterface):
             [self.uv_opt, self.python_opt, self.venv_opt]
             ),
             InstallStepWidget(
-            "下载项目启动器，用于启动和管理一条龙应用。",
+            "下载项目启动器，用于启动和管理蕾米埃尔小助手应用。",
             [self.launcher_opt]
             )
         ]

@@ -1,6 +1,6 @@
 # 初始化流程规范
 
-> 相关文档：[一条龙整体架构](one_dragon_architecture.md) | [应用插件系统](modules/application_plugin_system.md)
+> 相关文档：[自动化框架架构](one_dragon_architecture.md) | [应用插件系统](modules/application_plugin_system.md)
 
 需要初始化的内容划分为以下部分
 

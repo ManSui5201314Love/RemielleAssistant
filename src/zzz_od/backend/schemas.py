@@ -104,8 +104,8 @@ class RunStatusResult:
 class ApplicationInfo:
     """可通过 backend 触发运行的应用信息。
 
-    字段同时描述「一条龙组里是否启用」和「独立应用列表里是否出现」，
-    这样 MCP/HTTP 客户端能区分完整一条龙运行与单个应用运行。
+    字段同时描述「蕾米埃尔小助手组里是否启用」和「独立应用列表里是否出现」，
+    这样 MCP/HTTP 客户端能区分完整蕾米埃尔小助手运行与单个应用运行。
 
     Attributes:
         description: 应用描述(由 backend ``app_registry._app_description`` 扫 factory

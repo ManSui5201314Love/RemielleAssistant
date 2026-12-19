@@ -55,7 +55,7 @@ class CommissionAssistantRunInterface(AppRunInterface):
         content.h_layout.addLayout(right_layout)
         layout.add_widget(content)
 
-        self.help_opt = HelpCard(url='https://one-dragon.com/zzz/zh/feat/feat_game_assistant.html')
+        self.help_opt = HelpCard(url='https://github.com/ManSui5201314Love/RemielleAssistant/blob/main/docs/USER_GUIDE.md')
         left_layout.addWidget(self.help_opt)
 
         self.pause_in_background_opt = SwitchSettingCard(

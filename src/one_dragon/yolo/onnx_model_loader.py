@@ -1,11 +1,13 @@
+import hashlib
 import os
-import time
-import urllib.request
-import zipfile
+from pathlib import Path
 
 import onnxruntime as ort
 
-from one_dragon.utils import gpu_executor
+from one_dragon.base.web.common_downloader import CommonDownloaderParam
+from one_dragon.base.web.resource_integrity import get_resource_integrity
+from one_dragon.base.web.zip_downloader import ZipDownloader
+from one_dragon.utils import file_utils, gpu_executor
 from one_dragon.yolo.log_utils import log
 
 _GH_PROXY_URL = 'https://ghfast.top'
@@ -73,51 +75,42 @@ class OnnxModelLoader:
         下载模型
         :return: 是否成功下载模型
         """
-        if not os.path.exists(self.model_dir_path):
-            os.mkdir(self.model_dir_path)
+        name = f'{self.model_name}.zip'
+        integrity = get_resource_integrity(name)
+        downloader = ZipDownloader(CommonDownloaderParam(
+            save_file_path=self.model_dir_path, save_file_name=name,
+            download_urls={'github': f'{self.model_download_url}/{name}'},
+            check_existed_list=[os.path.join(self.model_dir_path, 'model.onnx')],
+            expected_sha256=integrity.sha256 if integrity else None,
+            expected_size=integrity.size if integrity else None,
+            require_integrity=True,
+        ))
+        return downloader.download(
+            proxy_url=self.personal_proxy or None,
+            ghproxy_url=self.gh_proxy_url if self.gh_proxy and not self.personal_proxy else None,
+        )
 
-        download_url = f'{self.model_download_url}/{self.model_name}.zip'
-        if self.personal_proxy is not None and len(self.personal_proxy) > 0:
-            os.environ['http_proxy'] = self.personal_proxy
-            os.environ['https_proxy'] = self.personal_proxy
-        elif self.gh_proxy:
-            download_url = f'{self.gh_proxy_url}/{self.model_download_url}/{self.model_name}.zip'
-        log.info('开始下载 %s %s', self.model_name, download_url)
-        zip_file_path = os.path.join(self.model_dir_path, f'{self.model_name}.zip')
-        last_log_time = time.time()
-
-        def log_download_progress(block_num, block_size, total_size):
-            nonlocal last_log_time
-            if time.time() - last_log_time < 1:
-                return
-            last_log_time = time.time()
-            downloaded = block_num * block_size / 1024.0 / 1024.0
-            total_size_mb = total_size / 1024.0 / 1024.0
-            progress = downloaded / total_size_mb * 100
-            log.info(f"正在下载 {self.model_name}: {downloaded:.2f}/{total_size_mb:.2f} MB ({progress:.2f}%)")
-
-        try:
-            _, _ = urllib.request.urlretrieve(download_url, zip_file_path, log_download_progress)
-            log.info('下载完成 %s', self.model_name)
-            self.unzip_model(zip_file_path)
-            return True
-        except Exception:
-            log.error('下载失败模型失败', exc_info=True)
-            return False
-
-    def unzip_model(self, zip_file_path: str):
+    def unzip_model(self, zip_file_path: str) -> None:
         """
         解压文件
         :param zip_file_path: 压缩文件路径
         :return:
         """
+        integrity = get_resource_integrity(f'{self.model_name}.zip')
+        if integrity is None:
+            raise ValueError(f'模型没有可信校验摘要：{self.model_name}')
+        archive = Path(zip_file_path)
+        with archive.open('rb') as stream:
+            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+        if archive.stat().st_size != integrity.size or digest != integrity.sha256:
+            raise ValueError(f'模型压缩包校验失败：{zip_file_path}')
         log.info('开始解压文件 %s', zip_file_path)
 
         if not os.path.exists(self.model_dir_path):
             os.mkdir(self.model_dir_path)
 
-        with zipfile.ZipFile(zip_file_path, 'r') as zip_ref:
-            zip_ref.extractall(self.model_dir_path)
+        if not file_utils.unzip_file(zip_file_path, self.model_dir_path, required_files=['model.onnx']):
+            raise ValueError(f'模型压缩包解压失败：{zip_file_path}')
 
         log.info('解压完成 %s', zip_file_path)
 

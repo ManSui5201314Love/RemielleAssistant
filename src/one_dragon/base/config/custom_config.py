@@ -124,6 +124,15 @@ class CustomConfig(YamlConfig):
         self.update('last_dynamic_background_fetch_time', new_value)
 
     @property
+    def dynamic_gradient(self) -> bool:
+        """仅控制窗口标题区的渐变，不影响 GIF 和其他用户主题选项。"""
+        return self.get('dynamic_gradient', True) is True
+
+    @dynamic_gradient.setter
+    def dynamic_gradient(self, enabled: bool) -> None:
+        self.update('dynamic_gradient', enabled)
+
+    @property
     def custom_theme_color(self) -> bool:
         """是否使用自定义主题色"""
         return self.get('custom_theme_color', False)

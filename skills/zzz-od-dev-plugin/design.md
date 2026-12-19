@@ -19,29 +19,29 @@
 
 ### 2. DEFAULT_GROUP 与 INTERNAL_APP 只表达入口范围
 
-`DEFAULT_GROUP` 只决定应用是否默认进入一条龙；`INTERNAL_APP` 只决定应用能否从 GUI、后端、HTTP、MCP 的通用独立应用入口选择。两个字段不定义业务进度或自定义运行周期。一条龙需要每日完成判断，因此父工厂依据 `DEFAULT_GROUP` 提供基础每日记录；这不禁止非一条龙应用自行提供业务记录。
+`DEFAULT_GROUP` 只决定应用是否默认进入整套任务；`INTERNAL_APP` 只决定应用能否从 GUI、后端、HTTP、MCP 的通用独立应用入口选择。两个字段不定义业务进度或自定义运行周期。整套任务需要每日完成判断，因此父工厂依据 `DEFAULT_GROUP` 提供基础每日记录；这不禁止非默认任务应用自行提供业务记录。
 
 这样保留三个明确组合：
 
-- 默认一条龙应用：`DEFAULT_GROUP=True`、`INTERNAL_APP=False`；
+- 默认默认任务应用：`DEFAULT_GROUP=True`、`INTERNAL_APP=False`；
 - standalone 应用：`DEFAULT_GROUP=False`、`INTERNAL_APP=False`；
 - 固定入口应用：`DEFAULT_GROUP=False`、`INTERNAL_APP=True`。
 
-`True/True` 没有合理含义：一个应用不能既默认进入一条龙，又要求不出现在任何通用列表，所以在加载时直接拒绝。`INTERNAL_APP` 保持可选并默认 `False`，是为了让旧 const 的 `DEFAULT_GROUP=False` 自然映射为 standalone，而不要求旧插件立即改文件。现有内置固定入口应用必须显式声明 `INTERNAL_APP=True`，避免被新语义暴露。
+`True/True` 没有合理含义：一个应用不能既默认进入整套任务，又要求不出现在任何通用列表，所以在加载时直接拒绝。`INTERNAL_APP` 保持可选并默认 `False`，是为了让旧 const 的 `DEFAULT_GROUP=False` 自然映射为 standalone，而不要求旧插件立即改文件。现有内置固定入口应用必须显式声明 `INTERNAL_APP=True`，避免被新语义暴露。
 
 internal 是产品入口限制，不是底层权限。底层 `run_application()` 必须继续允许运行已注册的 internal 应用，否则专用页面、父应用调用子应用和系统固定入口都会失效。
 
 ### 3. 基础运行记录由父工厂默认创建
 
-一条龙需要知道应用在当前游戏日是否已经成功，所以 `DEFAULT_GROUP=True` 的应用即使没有业务进度，也要有基础每日记录。父工厂为这类应用创建基础 `AppRunRecord`，并从具体工厂保存的上下文读取当前区服刷新偏移。
+整套任务需要知道应用在当前游戏日是否已经成功，所以 `DEFAULT_GROUP=True` 的应用即使没有业务进度，也要有基础每日记录。父工厂为这类应用创建基础 `AppRunRecord`，并从具体工厂保存的上下文读取当前区服刷新偏移。
 
-`DEFAULT_GROUP=False` 的应用不参与一条龙的每日跳过判断。没有自定义记录时返回 `None`，这是正常状态，不能抛出“未创建记录”之类的错误。
+`DEFAULT_GROUP=False` 的应用不参与整套任务的每日跳过判断。没有自定义记录时返回 `None`，这是正常状态，不能抛出“未创建记录”之类的错误。
 
 不修改 `ApplicationFactory.__init__()` 的构造协议。具体工厂本来就接收上下文并保存 `self.ctx`，父类只把这一事实声明为子类契约，避免为默认记录批量改造所有工厂构造函数。
 
 只有基础每日记录无法表达需求时才覆盖 `create_run_record()`，例如每周重置、业务进度、自定义完成判定。覆盖方法自身的创建异常仍要暴露，避免用空记录掩盖真实失败。
 
-手动运行与一条龙共享账号下的应用记录。记录表示应用是否完成，不表示从哪个入口完成；手动成功后允许一条龙跳过。不额外维护自动执行专用状态，避免没有明确需求就分裂业务完成语义。
+手动运行与整套任务共享账号下的应用记录。记录表示应用是否完成，不表示从哪个入口完成；手动成功后允许整套任务跳过。不额外维护自动执行专用状态，避免没有明确需求就分裂业务完成语义。
 
 ### 4. 插件开发指引文档是唯一来源，SKILL.md 只做入口
 

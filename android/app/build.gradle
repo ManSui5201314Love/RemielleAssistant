@@ -1,0 +1,65 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace 'io.github.remielle.assistant'
+    compileSdk 34
+    buildToolsVersion '36.0.0'
+
+    defaultConfig {
+        applicationId 'io.github.remielle.assistant'
+        minSdk 29
+        targetSdk 34
+        versionCode 1
+        versionName '0.1.0-alpha01'
+    }
+
+    buildFeatures { aidl true }
+    testOptions.unitTests.includeAndroidResources = true
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+    implementation 'androidx.annotation:annotation:1.3.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.13'
+}
+
+tasks.withType(Test).configureEach {
+    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    // 本地使用 Gradle 的代理时，测试框架也走同一条网络路径。
+    ['https.proxyHost', 'https.proxyPort', 'http.proxyHost', 'http.proxyPort'].each { key ->
+        if (System.getProperty(key)) systemProperty key, System.getProperty(key)
+    }
+}
+
+// 构建时复用仓库资源，APK 只包含已列出的图标和模板。
+def sharedResources = layout.buildDirectory.dir("generated/remielleRes")
+def gameAssets = [
+    remielle: 'ui/remielle/app-icon.png',
+    pose: 'ui/remielle/official/01.gif',
+    pose_night: 'ui/remielle/official/02.gif',
+    title_check: 'template/enter_game/resource_check/raw.png',
+    title_settings: 'template/enter_game/settings/raw.png',
+    title_notice: 'template/enter_game/announcement/raw.png',
+    street_guide: 'template/normal_world/compendium/raw.png',
+    street_menu: 'template/normal_world/function_menu/raw.png',
+    street_map: 'template/normal_world/map/raw.png',
+    guide_battery: 'template/compendium/battery/raw.png',
+    guide_back: 'template/menu/back/raw.png',
+]
+def copyGameAssets = tasks.register('copyGameAssets', Sync) {
+    into(sharedResources)
+    gameAssets.each { key, path ->
+        from(rootProject.file("../assets/$path")) {
+            into('drawable-nodpi')
+            rename { key + path.substring(path.lastIndexOf('.')) }
+        }
+    }
+}
+android.sourceSets.main.res.srcDir(sharedResources)
+tasks.named('preBuild').configure { dependsOn(copyGameAssets) }

@@ -145,8 +145,8 @@
             "parent": "绝区零业务系统"
         },
         {
-            "title": "一条龙编排与日常应用",
-            "purpose": "说明一条龙应用组如何按顺序调度日常任务，并归纳咖啡店、录像店营业、邮件、活跃度奖励、丽都周纪、刮刮卡、丽都城募、吼吼饼铺、兑换码和驱动盘拆解等轻量应用的共同模式。引用 src/zzz_od/application/one_dragon_app/、src/zzz_od/application/coffee/、src/zzz_od/application/random_play/ 及其他对应应用目录。",
+            "title": "蕾米埃尔小助手编排与日常应用",
+            "purpose": "说明蕾米埃尔小助手应用组如何按顺序调度日常任务，并归纳咖啡店、录像店营业、邮件、活跃度奖励、丽都周纪、刮刮卡、丽都城募、吼吼饼铺、兑换码和驱动盘拆解等轻量应用的共同模式。引用 src/zzz_od/application/one_dragon_app/、src/zzz_od/application/coffee/、src/zzz_od/application/random_play/ 及其他对应应用目录。",
             "parent": "绝区零业务系统"
         },
         {
@@ -200,7 +200,7 @@
         },
         {
             "title": "主窗口导航与页面生命周期",
-            "purpose": "按实际 create_sub_interface 顺序说明主页、游戏助手、一条龙、独立应用、画中画、开发工具、代码同步、账号管理和设置页面的导航位置，以及上下文初始化完成前后的 UI 行为。引用 src/zzz_od/gui/app.py、src/one_dragon_qt/windows/。",
+            "purpose": "按实际 create_sub_interface 顺序说明主页、游戏助手、蕾米埃尔小助手、独立应用、画中画、开发工具、代码同步、账号管理和设置页面的导航位置，以及上下文初始化完成前后的 UI 行为。引用 src/zzz_od/gui/app.py、src/one_dragon_qt/windows/。",
             "parent": "GUI 与开发工具"
         },
         {

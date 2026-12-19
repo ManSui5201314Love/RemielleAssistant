@@ -1,3 +1,4 @@
+#
 msgid ""
 msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -9,10 +10,10 @@ msgstr "Zenless Zone Zero"
 
 # ZZZ-OD UI
 msgid "ZenlessZoneZero-OneDragon"
-msgstr "Zenless Zone Zero OneDragon"
+msgstr "RemielleAssistant"
 
 msgid "ZenlessZoneZero-OneDragon-installer"
-msgstr "Zenless Zone Zero OneDragon Installer"
+msgstr "RemielleAssistant Installer"
 
 # 基础界面
 msgid "设置"
@@ -25,7 +26,9 @@ msgid "语言切换"
 msgstr "Language Switch"
 
 msgid "语言切换成功，需要重启应用程序以生效"
-msgstr "Language changed successfully. Please restart the application for changes to take effect."
+msgstr ""
+"Language changed successfully. Please restart the application for changes to"
+" take effect."
 
 msgid "界面语言"
 msgstr "UI Language"
@@ -64,8 +67,8 @@ msgstr "Off"
 msgid "请按键"
 msgstr "Press Key"
 
-msgid "启动一条龙"
-msgstr "Launch OneDragon"
+msgid "启动蕾米埃尔小助手"
+msgstr "Launch RemielleAssistant"
 
 msgid "开始运行"
 msgstr "Start Running"
@@ -134,9 +137,6 @@ msgstr "Challenge Config"
 msgid "游戏路径"
 msgstr "Game Path"
 
-msgid "游戏区服"
-msgstr "Game Server"
-
 msgid "账号"
 msgstr "Account"
 
@@ -151,12 +151,6 @@ msgstr "Toggle HDR Status"
 
 msgid "启用HDR"
 msgstr "Enable HDR"
-
-msgid "禁用HDR"
-msgstr "Disable HDR"
-
-msgid "窗口尺寸"
-msgstr "Window Size"
 
 msgid "全屏"
 msgstr "Fullscreen"
@@ -223,13 +217,8 @@ msgstr "Gamepad Type"
 msgid "单次按键持续时间(秒)"
 msgstr "Single Key Duration (seconds)"
 
-# 界面主题
-msgid "界面主题"
-msgstr "UI Theme"
-
 msgid "主页公告"
 msgstr "Homepage Announcement"
-
 
 msgid "版本海报"
 msgstr "Version Poster"
@@ -240,15 +229,12 @@ msgstr "Static Background"
 msgid "动态背景"
 msgstr "Dynamic Background"
 
-msgid "自定义主页背景"
-msgstr "Custom Homepage Background"
-
 # 导航标签
 msgid "仪表盘"
 msgstr "Dashboard"
 
-msgid "一条龙"
-msgstr "OneDragon"
+msgid "蕾米埃尔小助手"
+msgstr "RemielleAssistant"
 
 msgid "游戏设置"
 msgstr "Game Settings"
@@ -337,10 +323,13 @@ msgstr "Start Recording"
 
 # 游戏设置
 msgid "使用默认队伍名称出现错选时 可更改名字解决"
-msgstr "Change team names to resolve wrong selection when using default team names"
+msgstr ""
+"Change team names to resolve wrong selection when using default team names"
 
 msgid "本页代理人可在游戏助手中自动识别，设置仅作用于避免式舆防卫战选择配队冲突"
-msgstr "Agents on this page can be auto-recognized in game assistant, settings only work to avoid team selection conflicts in Shiyu Defense"
+msgstr ""
+"Agents on this page can be auto-recognized in game assistant, settings only "
+"work to avoid team selection conflicts in Shiyu Defense"
 
 msgid "！设置皮肤以正常使用自动战斗功能 ！"
 msgstr "! Set outfits to use auto-battle function properly !"
@@ -348,8 +337,10 @@ msgstr "! Set outfits to use auto-battle function properly !"
 msgid "切换 HDR 状态"
 msgstr "Toggle HDR Status"
 
-msgid "仅影响手动启动游戏，一条龙启动游戏会自动禁用 HDR"
-msgstr "Only affects manual game launch, OneDragon will auto-disable HDR when launching"
+msgid "仅影响手动启动游戏，蕾米埃尔小助手启动游戏会自动禁用 HDR"
+msgstr ""
+"Only affects manual game launch, RemielleAssistant will auto-disable HDR "
+"when launching"
 
 msgid "窗口尺寸"
 msgstr "Window Size"
@@ -528,11 +519,8 @@ msgid "代理地址"
 msgstr "Proxy Address"
 
 # 欢迎对话框
-msgid "欢迎使用绝区零一条龙"
-msgstr "Welcome to Zenless Zone Zero OneDragon"
-
-msgid "欢迎使用一条龙"
-msgstr "Welcome to OneDragon"
+msgid "欢迎使用蕾米埃尔小助手"
+msgstr "Welcome to RemielleAssistant"
 
 # 下载和安装相关
 msgid "未选择模型"
@@ -644,7 +632,9 @@ msgid "已同步代码"
 msgstr "Code Synced"
 
 msgid "更新后需重启脚本生效。如不能运行，尝试使用安装器更新运行依赖，或更新安装器"
-msgstr "Restart required after update. If unable to run, try updating dependencies with installer or update installer itself"
+msgstr ""
+"Restart required after update. If unable to run, try updating dependencies "
+"with installer or update installer itself"
 
 # 安装相关
 msgid "安装指南"
@@ -664,7 +654,8 @@ msgid "复制截图到剪贴板"
 msgstr "Copy Screenshot to Clipboard"
 
 msgid "按下截图按键时，自动将截图复制到剪贴板"
-msgstr "Automatically copy screenshot to clipboard when screenshot key is pressed"
+msgstr ""
+"Automatically copy screenshot to clipboard when screenshot key is pressed"
 
 msgid "Git相关"
 msgstr "Git Related"
@@ -744,3 +735,9 @@ msgstr "Custom Homepage Background"
 
 msgid "设置后重启脚本生效"
 msgstr "Restart script for changes to take effect"
+
+msgid "RemielleAssistant"
+msgstr "RemielleAssistant"
+
+msgid "安装器"
+msgstr "Installer"

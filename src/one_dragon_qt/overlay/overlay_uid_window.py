@@ -19,7 +19,7 @@ class OverlayUidWindow(QWidget):
         self._passthrough_enabled: bool = True
         self._passthrough_set: bool = False
 
-        self.setWindowTitle("OneDragon UID Mask")
+        self.setWindowTitle("蕾米埃尔小助手 · UID 遮罩")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.Tool

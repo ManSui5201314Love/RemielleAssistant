@@ -1,7 +1,11 @@
 # 开发过程产生的临时文件
+/src/remielle_core/*.pyd
+/src/remielle_core/*.so
 build/
 dist/
 zzz-od-test/
+# 界面渲染与冒烟测试的中间产物，不入库
+/work/
 .idea/
 .vscode/*
 !.vscode/launch.json
@@ -33,6 +37,13 @@ config/game.yml
 config/dodge_assistant.yml
 config/zzz_one_dragon.yml
 config/one_dragon.yml
+config/schedule.yml
+config/remielle_ai.yml
+config/remielle_ai.lock
+config/remielle_desktop_pet.json
+config/remielle_models.json
+config/ai/
+config/miyoushe/
 config/pip.yml
 config/agent_template_generator.yml
 config/push.yml
@@ -109,3 +120,6 @@ src/zzz_od/telemetry/**/__pycache__/
 telemetry_export_*.json
 telemetry_report_*.json
 privacy_report_*.json
+
+# 本地与 CI 测试报告
+/reports/

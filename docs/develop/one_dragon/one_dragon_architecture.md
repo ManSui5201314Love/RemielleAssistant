@@ -1,8 +1,8 @@
-# 一条龙架构
+# 自动化框架架构
 
 > 相关文档：[初始化流程](initialization.md) | [应用插件系统](modules/application_plugin_system.md) | [操作模块](modules/operation.md) | [通知配置](modules/notify.md) | [CV 流水线架构](modules/cv_pipeline_architecture.md)
 
-本文说明一条龙框架当前的核心组件和运行流程。应用发现、设置界面和插件开发的细节以对应专项文档为准。
+本文说明自动化框架当前的核心组件和运行流程。应用发现、设置界面和插件开发的细节以对应专项文档为准。
 
 ## 核心上下文
 
@@ -85,7 +85,7 @@ TEAM_DRAG_TIMING: DragTiming = DragTiming(press_wait=0.6, move_duration=0.3, rel
 
 ### ApplicationGroupManager
 
-`ApplicationGroupManager` 根据 `instance_idx` 和 `group_id` 加载并缓存 `ApplicationGroupConfig`。默认一条龙应用组会与当前注册的默认应用列表同步。
+`ApplicationGroupManager` 根据 `instance_idx` 和 `group_id` 加载并缓存 `ApplicationGroupConfig`。默认默认任务应用组会与当前注册的默认应用列表同步。
 
 ### GroupApplication
 
@@ -96,9 +96,9 @@ TEAM_DRAG_TIMING: DragTiming = DragTiming(press_wait=0.6, move_duration=0.3, rel
 3. 设置当前应用和应用组上下文后执行应用。
 4. 恢复上层上下文并继续下一个应用。
 
-### 一条龙结束后动作
+### 整套任务结束后动作
 
-一条龙运行界面的“结束后”配置支持无操作、关闭游戏、关机、休眠、睡眠等收尾动作。
+整套任务运行界面的“结束后”配置支持无操作、关闭游戏、关机、休眠、睡眠等收尾动作。
 GUI 使用 `after_done` 配置表达是否执行运行后操作及具体动作；CLI 则使用命令行参数描述动作（`--close-game`、`--shutdown`、`--hibernate`、`--sleep`）。CLI 在 `ApplicationRunContext.run_application()` 返回后调用 finalizer；GUI 在 `AppRunner.finished` 回调中读取当时的 `after_done` 后调用同一 finalizer，根据 `ApplicationRunResult.finish_reason` 判定。
 `COMPLETED`（正常完成）和 `FAILED`（运行失败）都会执行结束后动作，避免无人值守时失败后电脑和游戏一直开着；`STOPPED`（手动停止）与 `NOT_STARTED`（未启动）不执行。
 
@@ -119,9 +119,9 @@ GUI 使用 `after_done` 配置表达是否执行运行后操作及具体动作�
 
 `run_application_async()` 只负责把同一同步入口提交到线程池，避免阻塞调用线程。
 
-### 一条龙运行
+### 整套任务运行
 
-一条龙会按照“运行实例”的设置依次完成各账号任务，多账号运行时自动切换登录。每个账号的默认应用组配置和运行记录相互独立。切换登录只在“全部实例”运行设置下生效：国服 / B服 / 国际服是三个不同的游戏客户端，各自保留一套登录状态，只有同客户端类型的实例多于一个时才需要强制重新登录以登录到正确账号；跨客户端类型的实例直接沿用对应客户端已保存的登录状态。
+整套任务会按照“运行实例”的设置依次完成各账号任务，多账号运行时自动切换登录。每个账号的默认应用组配置和运行记录相互独立。切换登录只在“全部实例”运行设置下生效：国服 / B服 / 国际服是三个不同的游戏客户端，各自保留一套登录状态，只有同客户端类型的实例多于一个时才需要强制重新登录以登录到正确账号；跨客户端类型的实例直接沿用对应客户端已保存的登录状态。
 
 每个实例都可以在“账号管理 → 当前账户设置”中单独开启“强制重新登录”。开启后，流程进入 `EnterGame` 时会使用该实例的账号配置重新登录；如果登录信息未配置完整，则跳过强制重新登录并使用游戏当前登录状态；已经进入大世界且不需要执行登录流程时不会主动登出。
 

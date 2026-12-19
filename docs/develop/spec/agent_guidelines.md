@@ -96,5 +96,5 @@ uv run --group dev pre-commit run --files src/你修改的文件.py
 
 ## 截图区域
 - 截图区域在 `assets/game_data/screen_info/*.yml` 中声明式定义，不要硬编码在 Python 中。
-- 区域坐标是硬编码的 1080p 像素值 `[x1, y1, x2, y2]`，允许硬编码，不要建议分辨率适配。
+- 区域坐标是硬编码的 1080p 像素值 `[x1, y1, x2, y2]`，作为识别标准坐标；沿用已有截图与坐标缩放支持 16:9 窗口，不宣称云游戏支持。
 - Operation 中通过 `self.round_by_find_area`、`self.round_by_find_and_click_area`、`self.round_by_goto_screen` 等辅助方法使用。

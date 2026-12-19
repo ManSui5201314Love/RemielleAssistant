@@ -1,10 +1,10 @@
-# **ZenlessZoneZero-OneDragon 隐私政策**
+# **蕾米埃尔小助手 隐私政策**
 
 **最后更新日期：** 2025年10月15日
 
 ## **引言**
 
-欢迎使用 ZenlessZoneZero-OneDragon（以下简称“本软件”）。我们深知个人信息对您的重要性，并致力于保护您的隐私。本隐私政策旨在说明作为一款开源的游戏自动化工具，我们如何处理您的信息。
+欢迎使用蕾米埃尔小助手（以下简称“本软件”）。我们深知个人信息对您的重要性，并致力于保护您的隐私。本隐私政策旨在说明作为一款开源的游戏自动化工具，我们如何处理您的信息。
 
 请在使用本软件前，仔细阅读并充分理解本政策。使用本软件即表示您已同意本政策的全部内容。
 
@@ -64,7 +64,7 @@
 
 如果您对本隐私政策有任何疑问、意见或建议，欢迎通过以下方式与我们联系：
 
-* **GitHub Issues**: [https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/issues](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/issues)
+* **GitHub Issues**: [https://github.com/ManSui5201314Love/RemielleAssistant/issues](https://github.com/ManSui5201314Love/RemielleAssistant/issues)
 
 ### **附：第三方服务列表**
 
@@ -82,13 +82,13 @@
    * **目的**：帮助我们并分析程序错误，以提升软件稳定性。
    * **隐私政策链接**：[阿里云法律协议及隐私政策](https://terms.aliyun.com/legal-agreement/terms/suit_bu1_ali_cloud/suit_bu1_ali_cloud202112131013_69952.html)
 
-# **ZenlessZoneZero-OneDragon Privacy Policy**
+# **RemielleAssistant Privacy Policy**
 
 **Last Updated:** October 15, 2025
 
 ## **Introduction**
 
-Welcome to ZenlessZoneZero-OneDragon (hereinafter referred to as "the Software"). We understand the importance of personal information to you and are committed to protecting your privacy. This Privacy Policy is intended to explain how we, as an open-source game automation tool, handle your information.
+Welcome to RemielleAssistant (hereinafter referred to as "the Software"). We understand the importance of personal information to you and are committed to protecting your privacy. This Privacy Policy is intended to explain how we, as an open-source game automation tool, handle your information.
 
 Please read and fully understand this policy before using the Software. By using the Software, you agree to the entire contents of this policy.
 
@@ -148,7 +148,7 @@ We may revise this Privacy Policy from time to time. When significant changes ar
 
 If you have any questions, comments, or suggestions about this Privacy Policy, please feel free to contact us via:
 
-* **GitHub Issues**: [https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/issues](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/issues)
+* **GitHub Issues**: [https://github.com/ManSui5201314Love/RemielleAssistant/issues](https://github.com/ManSui5201314Love/RemielleAssistant/issues)
 
 ### **Appendix: Third-Party Service List**
 
