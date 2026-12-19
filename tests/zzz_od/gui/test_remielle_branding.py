@@ -34,8 +34,10 @@ def test_bundled_brand_and_code_source_keep_resource_compatibility():
     project = ProjectConfig(prefer_bundled_config=True)
     repo = RepoConfig(prefer_bundled_config=True)
 
+    assert project.project_name == 'RemielleAssistant'
     assert project.display_name == '蕾米埃尔小助手'
     assert project.launcher_asset_prefix == 'RemielleAssistant'
+    assert project.env_resource_name == 'ZenlessZoneZero-OneDragon'
     assert project.env_archive_name == 'ZenlessZoneZero-OneDragon-Environment.zip'
     assert project.github_homepage == 'https://github.com/ManSui5201314Love/RemielleAssistant'
     assert repo.primary_branch == 'main'

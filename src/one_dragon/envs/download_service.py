@@ -25,7 +25,7 @@ class DownloadService:
         :param progress_callback: 下载进度的回调，进度发生改变时，通过该方法通知调用方。
         :return: 是否下载成功
         """
-        download_url = f'{self.env_config.env_source}/{self.project_config.project_name}/{file_name}'
+        download_url = f'{self.env_config.env_source}/{self.project_config.env_resource_name}/{file_name}'
         return self.download_file_from_url(download_url, save_file_path, progress_callback)
 
     def download_file_from_url(self, download_url: str, save_file_path: str,

@@ -1,5 +1,5 @@
 # new-config.ps1
-# ZenlessZoneZero-OneDragon 新建配置构建脚本
+# RemielleAssistant 新建配置构建脚本
 # 设置 PYTHONPATH 到 src 目录，运行 build_utils.py 构建合并 YAML
 
 param(

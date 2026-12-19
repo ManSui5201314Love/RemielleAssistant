@@ -16,7 +16,8 @@ class ProjectConfig(YamlConfig):
         self.launcher_update_enabled: bool = self.get('launcher_update_enabled', True)
         self.python_version = self.get('python_version')
         self.github_homepage = self.get('github_homepage')
-        self.env_archive_name = f'{self.project_name}-Environment.zip'
+        self.env_resource_name: str = self.get('env_resource_name', self.project_name)
+        self.env_archive_name = f'{self.env_resource_name}-Environment.zip'
         self.game_executable_name = self.get('game_executable_name', '')
 
         self.screen_standard_width = int(self.get('screen_standard_width'))

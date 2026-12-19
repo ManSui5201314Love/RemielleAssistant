@@ -8,7 +8,7 @@ tags: [zzz, config, template, automation, powershell]
 
 # 新建配置工具
 
-用于在 ZenlessZoneZero-OneDragon 项目中快速创建新的配置模板并合并构建产物。
+用于在 RemielleAssistant 项目中快速创建新的配置模板并合并构建产物。
 
 ## 目录结构
 

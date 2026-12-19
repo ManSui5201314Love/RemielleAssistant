@@ -9,10 +9,7 @@ msgid "ZenlessZoneZero"
 msgstr "Zenless Zone Zero"
 
 # ZZZ-OD UI
-msgid "ZenlessZoneZero-OneDragon"
-msgstr "RemielleAssistant"
-
-msgid "ZenlessZoneZero-OneDragon-installer"
+msgid "RemielleAssistant-installer"
 msgstr "RemielleAssistant Installer"
 
 # 基础界面

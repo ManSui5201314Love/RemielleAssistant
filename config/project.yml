@@ -1,6 +1,8 @@
-project_name: "ZenlessZoneZero-OneDragon"
+project_name: "RemielleAssistant"
 display_name: "蕾米埃尔小助手"
 launcher_asset_prefix: "RemielleAssistant"
+# 上游 OneDragon-Env 的发布目录与环境压缩包仍以旧项目名命名，保留技术名称以兼容资源下载
+env_resource_name: "ZenlessZoneZero-OneDragon"
 launcher_update_enabled: false
 python_version: "3.11"
 github_homepage: "https://github.com/ManSui5201314Love/RemielleAssistant"
